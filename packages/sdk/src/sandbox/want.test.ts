@@ -562,6 +562,7 @@ describe('what would have to change', () => {
     expect(wantChange(refusal('mandate.over_price_period_limit', period), SELLER, terms)).toEqual({
       kind: 'raise_price_period_limit',
       to: 26,
+      period: 7n * 24n * HOUR,
     })
     expect(wantChange(refusal('mandate.ends_before_window', null), SELLER, terms)).toEqual({
       kind: 'extend_mandate',

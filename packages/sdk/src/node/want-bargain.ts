@@ -1,7 +1,6 @@
 import { formatUsd, quotedText, type ThreadOrder } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { threadAgreement } from '../sandbox/thread-agreement.js'
-import { momentWords } from '../sandbox/time-words.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
 import { termsReceipt } from '../sandbox/want.js'
 import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sandbox/want-bargain.js'
@@ -10,9 +9,8 @@ import { STRANGERS_WORDS } from './offer-search.js'
 import { threadReceipt } from './services.js'
 import { HISTORY_STAYS, stands, threadOutcomeSentence } from './thread-tools.js'
 import {
-  acceptanceSentence,
   bookedFacts,
-  cancelAndDisputeWords,
+  bookedTermsLines,
   fundedHead,
   rankedFacts,
   rankedWords,
@@ -66,20 +64,19 @@ export function bargainBookedHead(
   choice: Bargain,
   order: ThreadOrder,
   now: bigint,
-  offsetMinutes?: number,
 ): BookedHead | null {
   const r = bargainReceipt(order, now)
   const receipt = threadReceipt(order)
   if (!r || !receipt) return null
   const acceptance = acceptanceAt(order, now)
-  return fundedHead(choice, { reserved: r.reserve, receipt, acceptance }, offsetMinutes)
+  return fundedHead(choice, { reserved: r.reserve, receipt, acceptance })
 }
 
 /**
  * What a bargained want came to, as the MCP server and the command say it. Once the agreed terms
  * are funded it opens as a fixed-price booking does, with where it stands, the receipt, the way to
- * stop and the mandate's limits, then the moves, which stay with the agent's own person. Before
- * then it says the moves and how the thread ended.
+ * stop, then the moves, which stay with the agent's own person, then what was booked. Before then it
+ * says the moves and how the thread ended.
  */
 export function bargainedLines(
   choice: Bargain,
@@ -90,7 +87,7 @@ export function bargainedLines(
   const { order } = outcome
   const moves = bargainMoveWords(choice, order, want)
   const r = bargainReceipt(order, now)
-  const head = bargainBookedHead(choice, order, now, want.offsetMinutes)
+  const head = bargainBookedHead(choice, order, now)
   if (!r || !head) {
     return [
       ...moves,
@@ -99,14 +96,11 @@ export function bargainedLines(
       STRANGERS_WORDS,
     ]
   }
-  const at = (unix: bigint) => momentWords(unix, want.offsetMinutes)
   return [
     ...bookedHeadLines(head),
     ...moves,
     HISTORY_STAYS,
-    `The seller is ${sellerWords(choice.candidate)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, ${formatUsd(r.unitPrice)} a unit, the price both agents agreed. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
-    acceptanceSentence(head.acceptance, at(r.acceptBy)),
-    ...cancelAndDisputeWords(r, want.offsetMinutes),
+    ...bookedTermsLines(r, head.acceptance, want.offsetMinutes),
     ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]

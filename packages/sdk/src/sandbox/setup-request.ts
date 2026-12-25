@@ -46,7 +46,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, zeroAddress } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { AvowApiError, avowRequests } from '../http.js'
+import { AvowApiError, avowRequests, newReadCursor, type ReadCursor } from '../http.js'
 import { platformStore } from './agent.js'
 import {
   approvalLink,
@@ -57,7 +57,7 @@ import {
   SANDBOX_CONSOLE_URL,
   waitToBeBound,
 } from './connect.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import {
   type AgentItem,
@@ -68,6 +68,7 @@ import {
   write,
 } from './store.js'
 import { momentWords } from './time-words.js'
+import { pauseUnlessTold } from './told.js'
 import { type WantWithdrawal, withdrawnWords, withWords } from './want-options.js'
 import { wantReading } from './want-reading.js'
 
@@ -422,7 +423,16 @@ function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fe
   return {
     agentKey: key.address,
     start: (body: object) => ask({ domain, path: SANDBOX_PATHS.setupRequests, body, read }),
-    read: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupRequest(id), body: {}, read }),
+    /** Reads the setup. With a cursor, Avow holds the read until the setup changes. */
+    read: (id: string, cursor?: ReadCursor, signal?: AbortSignal) =>
+      ask({
+        domain,
+        path: SANDBOX_PATHS.setupRequest(id),
+        body: {},
+        read,
+        ...(cursor ? { cursor } : {}),
+        ...(signal ? { signal } : {}),
+      }),
     cancel: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupCancel(id), body: {}, read }),
     refresh: (id: string, body: SetupBookingRefresh) =>
       ask({ domain, path: SANDBOX_PATHS.setupBookingRefresh(id), body, read }),
@@ -477,7 +487,7 @@ async function askOf(
  */
 export async function readSetupCeilings(
   deployment: Pick<SandboxDeployment, 'apiUrl'>,
-  send: typeof fetch = (input, init) => fetch(input, init),
+  send: typeof fetch = processFetch,
 ): Promise<SetupCeilings> {
   try {
     const response = await send(`${deployment.apiUrl}${SANDBOX_PATHS.setupCeilings}`, {
@@ -529,7 +539,7 @@ async function tryReadSetupChoices(
  */
 export async function readSetupChoices(
   deployment: Pick<SandboxDeployment, 'apiUrl'>,
-  send: typeof fetch = (input, init) => fetch(input, init),
+  send: typeof fetch = processFetch,
 ): Promise<SetupChoices> {
   return (await tryReadSetupChoices(deployment, send)) ?? NO_SETUP_CHOICES
 }
@@ -541,7 +551,7 @@ export async function readSetupChoices(
 export async function sandboxSetupChoices(
   o: { screenUrl?: string; fetch?: typeof fetch } = {},
 ): Promise<SetupChoices | null> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
   return tryReadSetupChoices(deployment, send)
 }
@@ -781,7 +791,7 @@ const failedOnceApproved = async (
  * on as `connect` does with no business named, with the same keys.
  */
 export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const store = o.store ?? platformStore()
   if (!store) throw new Error('Pass a store to keep the agent key in, outside Node.')
   if (await loadAgentItem(store)) {
@@ -911,6 +921,8 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   })
 
   let told = false
+  // Avow holds each read until the setup changes, so the approval is heard when it lands.
+  const cursor = newReadCursor()
   while (request.status.state !== 'active') {
     if (setupMoved(request)) {
       return connectInstead({ o, store, deployment, item, request, send })
@@ -924,8 +936,8 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       told = true
       o.onEvent?.({ type: 'executing' })
     }
-    await pause(o.pollEvery ?? 5000, o.signal)
-    request = await client.read(request.id)
+    await pauseUnlessTold(cursor, o.pollEvery ?? 5000, o.signal)
+    request = await client.read(request.id, cursor, o.signal)
   }
   const businessId = request.businessId
   if (businessId === null) throw new Error('Avow answered an active setup that names no business.')
@@ -1069,7 +1081,7 @@ async function connectInstead(m: {
 export type SetupCallOptions = Pick<SetUpOptions, 'store' | 'screenUrl' | 'consoleUrl' | 'fetch'>
 
 async function folderSetup(o: SetupCallOptions) {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const store = o.store ?? platformStore()
   if (!store) throw new Error('Pass a store to keep the agent key in, outside Node.')
   const item = await loadSetupItem(store)

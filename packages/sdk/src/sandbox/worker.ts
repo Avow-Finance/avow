@@ -10,7 +10,7 @@ import { httpAvowApi } from '../http.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import type { WorkerKey } from '../slices/worker-request.js'
 import type { SandboxAgentOptions, SandboxBooking } from './agent.js'
-import { loadSandboxDeployment, madeOn } from './deployment.js'
+import { loadSandboxDeployment, madeOn, processFetch } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { loadWorkerItem, type SandboxStore, type WorkerItem } from './store.js'
 import { connectSupplier } from './suppliers.js'
@@ -49,7 +49,7 @@ export async function sandboxWorker(
     buyer: (key: WorkerKey) => AgentBuyer
   },
 ) {
-  const send = options.fetch ?? ((input, init) => fetch(input, init))
+  const send = options.fetch ?? processFetch
   const item = await loadWorkerItem(options.store)
   if (!item) throw new Error('This folder holds no worker. Its agent makes one with delegate.')
   const deployment =

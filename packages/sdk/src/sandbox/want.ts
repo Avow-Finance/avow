@@ -29,7 +29,7 @@ import type { Address } from 'viem'
 import type { ServicePreflight } from './agent.js'
 import { type CancellationTerms, cancellationTermsOf } from './cancellation.js'
 import { type LiftingChange, liftingChange } from './lifting-change.js'
-import type { MandateLimits } from './mandate-limits.js'
+import type { MandateLimits, SignedLimits } from './mandate-limits.js'
 import { type OfferSearchInput, type OfferSearchOutcome, offerSearchOf } from './offer-search.js'
 import { MandateChangeRefused, mandateChangeAsk, type NamedMandateChange } from './requests.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
@@ -134,7 +134,7 @@ export type WantChange =
   /** The mandate's price limit for one commitment, held by the SDK's check and Avow's API. */
   | { kind: 'raise_price_limit'; to: number }
   /** The mandate's limit on prices over its rolling period, held by the SDK's check and Avow's API. */
-  | { kind: 'raise_price_period_limit'; to: number }
+  | { kind: 'raise_price_period_limit'; to: number; period: bigint }
   | { kind: 'raise_payment_limit'; to: number }
   | { kind: 'extend_mandate'; until: bigint }
 
@@ -148,14 +148,24 @@ export interface PassedOver {
 /**
  * Every change one booking needs, found by checking it again under the mandate as each change
  * would leave it until the check passes. `request` asks for all of them at once, each with one
- * line saying why, and is null when one of them is a change only a new mandate signed in the
- * console makes, after which the check can't look further. Each figure is the least the booking
+ * line saying why, and is null when any of them is a change only a new mandate signed in the
+ * console makes, since no request carries that one. Each figure is the least the booking
  * needs, and the most for one commitment and the most held at once are rounded up by
  * `roundedUpWithin` as a setup's limits are.
  */
 export interface WantLift {
   changes: WantChange[]
   request: NamedMandateChange | null
+  /**
+   * The request that adds services alone, when the other changes need the console, whose page can't
+   * add them.
+   */
+  services?: NamedMandateChange
+  /**
+   * Set when the booking ends after the agent's key does. No change to this agent lets it through,
+   * so `changes` holds the end date alone, and another agent's limits start from nothing held.
+   */
+  newAgent?: true
 }
 
 /** Why the changes a want found still leave its booking refused. */
@@ -244,14 +254,26 @@ type WantFound =
       kind: 'needs_approval'
       best: PassedOver & { change: WantChange }
       lift: WantLift
+      /** The agent's key, whose page in the console is where a change no request carries is made. */
+      agentKey: Address
       passedOver: PassedOver[]
     }
   /**
    * Offers fit, and every one checked was refused for a reason no change the administrator
    * approves lifts, such as the key's daily limit, which starts again each day, or the changes a
    * fit needs still leave it refused, which `blocked` says for the best such fit.
+   *
+   * With `oneBooking`, the agent's key was set up for the one booking its person approved. That key
+   * moves no other reserve and its limit never refills, so no change to this agent lets another
+   * booking through, and none is named. Another booking takes another agent.
    */
-  | { kind: 'refused'; best: PassedOver; blocked: WantBlocked | null; passedOver: PassedOver[] }
+  | {
+      kind: 'refused'
+      best: PassedOver
+      blocked: WantBlocked | null
+      passedOver: PassedOver[]
+      oneBooking?: true
+    }
   /**
    * No standing offer fits. A later step opens a tender to sellers from the want when this
    * happens, so a seller can answer it with an offer. Nothing here does.
@@ -273,13 +295,14 @@ export interface WantDeps {
   testSellers: () => Promise<SandboxTestSellers>
   /**
    * The mandate check `check` runs on an order, which sends nothing, read under the mandate as
-   * `assume` would leave it when one is given.
+   * `assume` and `assumeSigned` would leave it when they're given.
    */
   check: (o: {
     offer: ServiceOfferVersion
     quantity: number
     builtAt: bigint
     assume?: MandateChangeTerms
+    assumeSigned?: SignedLimits
   }) => Promise<ServicePreflight>
   /** The mandate the agent holds now, which the check read. */
   mandate: () => Promise<Mandate>
@@ -298,6 +321,17 @@ export interface WantDeps {
    * later replaces the budget never changes how a want picks. Left out, it didn't.
    */
   beganAsBudget?: () => Promise<boolean>
+  /**
+   * Whether the agent's key was set up for the one booking its person approved, read on the first
+   * mandate in its chain by `isSetupBookingMandate`. Left out, it wasn't.
+   */
+  beganAsOneBooking?: () => Promise<boolean>
+  /**
+   * When the agent's key ends, in unix seconds, which is the end of the first mandate in its chain.
+   * An administrator can move a shortened mandate's end back up to it and no further. Left out, it's
+   * the end of the mandate the agent holds.
+   */
+  keyEnds?: () => Promise<bigint>
 }
 
 /** The most changes a want looks for before it stops, since each needs another check. */
@@ -482,14 +516,17 @@ export function wantChange(
     amounts.pricePeriodLimit
   ) {
     const committed = amounts.pricePeriodLimit.committed ?? 0n
-    return { kind: 'raise_price_period_limit', to: toDollars(committed + amounts.price) }
+    const { period } = amounts.pricePeriodLimit
+    return { kind: 'raise_price_period_limit', to: toDollars(committed + amounts.price), period }
   }
-  // A reserve the whole limit covers waits for what Avow already approved, to leave a daily limit's
-  // period or, under a one-time limit, never to land. No higher limit is needed for it.
-  const { dailyLimit } = amounts
-  const covered = dailyLimit === null ? refusal.layer === 'avow' : amounts.needed <= dailyLimit
-  if (code === 'mandate.over_payment_limit' && !covered) {
-    return { kind: 'raise_payment_limit', to: toDollars(amounts.needed) }
+  // A reserve the whole daily limit covers waits for what Avow already approved to leave the day, so
+  // no higher limit is needed for it. A limit that isn't a daily one never refills, and the
+  // administrator can't raise it for the same key. What the key moved today still counts under a
+  // higher limit, so the new one has room for it and this booking.
+  const { dailyLimit, dailyLeft, needed } = amounts
+  if (code === 'mandate.over_payment_limit' && dailyLimit !== null && needed > dailyLimit) {
+    const moved = dailyLeft === null ? 0n : dailyLimit - dailyLeft
+    return { kind: 'raise_payment_limit', to: toDollars(needed + moved) }
   }
   return null
 }
@@ -591,6 +628,18 @@ async function chooseAmong(
   }
   const first = passedOver[0]
   if (!first) return { kind: 'no_fit', listed: found.listed, testSellers: found.testSellers }
+  // A refusal of something else, such as a seller Avow doesn't know, isn't about what was approved.
+  const beyond = passedOver.find((p) => isAuthorityRefusal(p.refusal.code))
+  if (beyond && (await deps.beganAsOneBooking?.())) {
+    const unchanged = (p: PassedOver) => ({ ...p, change: null })
+    return {
+      kind: 'refused',
+      best: unchanged(beyond),
+      blocked: null,
+      passedOver: passedOver.map(unchanged),
+      oneBooking: true,
+    }
+  }
   let blocked: WantBlocked | null = null
   for (const passed of passedOver) {
     if (passed.change === null) continue
@@ -605,6 +654,7 @@ async function chooseAmong(
         kind: 'needs_approval',
         best: { ...passed, change: passed.change },
         lift: lifted.lift,
+        agentKey: await deps.agentKey(),
         passedOver,
       }
     }
@@ -612,6 +662,9 @@ async function chooseAmong(
   }
   return { kind: 'refused', best: blocked?.passed ?? first, blocked, passedOver }
 }
+
+/** Whether a check refused for what the mandate, its key or a person's approval allows. */
+const isAuthorityRefusal = (code: ReasonCode) => /^(?:mandate|keychain|approval)\./.test(code)
 
 /** How a want picked between fitting sellers, and the fits it checked and passed over. */
 export interface WantRanked {
@@ -660,11 +713,14 @@ function refusalOf(checked: ServicePreflight, missed: ReasonCode | null): WantRe
     : { code: checked.code, layer: checked.layer, amounts: checked.amounts }
 }
 
-/** The changes a want can put to the administrator as one `mandate_change` request. */
-type AskableChange = Exclude<
+/** The changes no request carries, which the administrator makes by signing a new mandate. */
+type SignedChange = Extract<
   WantChange,
   { kind: 'raise_price_limit' } | { kind: 'raise_payment_limit' } | { kind: 'extend_mandate' }
 >
+
+/** The changes a want can put to the administrator as one `mandate_change` request. */
+type AskableChange = Exclude<WantChange, SignedChange>
 
 const isAskable = (c: WantChange): c is AskableChange =>
   c.kind !== 'raise_price_limit' && c.kind !== 'raise_payment_limit' && c.kind !== 'extend_mandate'
@@ -674,10 +730,17 @@ const reasonLine = (line: string, fallback: string) =>
   setupReasonJson.safeParse(line).success ? line : fallback
 
 /**
- * Every change one refused fit needs, in one request. It applies the change that lifts the
- * refusal to the request, checks the booking again under the mandate as the request would leave
- * it, and repeats until the check passes, a refusal no change lifts, a change past the setup
- * ceilings or `WANT_CHANGE_STEPS` changes stops it. Each limit asked for is the least this
+ * How much later than the booking checked the assumed end of a mandate is, in seconds, since each
+ * check builds the booking afresh, a moment after the last.
+ */
+const CHECKS_TAKE = 3600n
+
+/**
+ * Every change one refused fit needs, in one request where one can carry them. It applies the
+ * change that lifts the refusal, checks the booking again under the mandate as the changes would
+ * leave it, and repeats until the check passes, a refusal no change lifts, a change past the setup
+ * ceilings or `WANT_CHANGE_STEPS` changes stops it. A change only a signed mandate makes is assumed
+ * the same way, so what the booking needs beside it is found too. Each limit asked for is the least this
  * booking needs, and a cap is rounded up by `roundedUpWithin` and held at the ceiling when only the
  * rounding passes it. It asks for nothing and the checks it runs are the ones `check` runs.
  *
@@ -686,7 +749,7 @@ const reasonLine = (line: string, fallback: string) =>
  * the budget's unit price, the most the agent agrees to, as `plannedQuote` sizes a setup.
  */
 export async function liftFor(
-  deps: Pick<WantDeps, 'check' | 'mandate' | 'ceilings' | 'clock'>,
+  deps: Pick<WantDeps, 'check' | 'mandate' | 'ceilings' | 'clock' | 'keyEnds'>,
   want: Pick<Want, 'quantity' | 'maxTotal'>,
   passed: PassedOver & { change: WantChange },
   firstTerms: ServiceTerms | null,
@@ -694,8 +757,19 @@ export async function liftFor(
   const { candidate } = passed
   const supplier = candidate.version.supplier
   const mandate = await deps.mandate()
+  const until = firstTerms?.backing.releaseDate
+  if (until !== undefined && until > mandate.expiry) {
+    // Past the key's own end no change to this agent helps, whatever else refuses, so what this
+    // agent holds or spent says nothing of what the booking needs.
+    const keyEnds = (await deps.keyEnds?.()) ?? mandate.expiry
+    if (until > keyEnds) {
+      const changes: WantChange[] = [{ kind: 'extend_mandate', until }]
+      return { ok: true, lift: { changes, request: null, newAgent: true } }
+    }
+  }
   const ceilings = await deps.ceilings()
   const asked: NamedMandateChange = { reasons: {} }
+  const signed: SignedLimits = {}
   const changes: WantChange[] = []
   const stop = (s: WantStop) => ({ ok: false as const, changes, stop: s })
   const offer = candidate.bargain ? budgetVersion(candidate.version, want) : candidate.version
@@ -713,11 +787,10 @@ export async function liftFor(
   for (let step = 0; step < WANT_CHANGE_STEPS; step++) {
     const change = wantChange(refusal, supplier, terms)
     if (!change) return stop({ kind: 'refusal', refusal })
-    if (!isAskable(change)) {
-      changes.push(change)
-      return { ok: true, lift: { changes, request: null } }
-    }
-    const added = addToRequest(asked, change, { mandate, ceilings, refusal, candidate })
+    const at = { mandate, ceilings, refusal, candidate }
+    const added = isAskable(change)
+      ? addToRequest(asked, change, at)
+      : addToSigned(signed, asked, change, at)
     if ('unaskable' in added) return stop({ kind: 'unaskable', detail: added.unaskable })
     for (const c of added) {
       // A later figure for the same limit replaces the earlier one, as it does in the request.
@@ -725,11 +798,13 @@ export async function liftFor(
       if (at === -1) changes.push(c)
       else changes[at] = c
     }
-    let assume: MandateChangeTerms
+    let assume: MandateChangeTerms | undefined
     try {
-      const ask = mandateChangeAsk(mandate, asked, { now: deps.clock(), ceilings })
-      if (ask.kind !== 'mandate_change') throw new RangeError('a change asks as mandate_change')
-      assume = ask.terms
+      if (changes.some(isAskable)) {
+        const ask = mandateChangeAsk(mandate, asked, { now: deps.clock(), ceilings })
+        if (ask.kind !== 'mandate_change') throw new RangeError('a change asks as mandate_change')
+        assume = ask.terms
+      }
     } catch (error) {
       if (error instanceof MandateChangeRefused) {
         return stop({ kind: 'over_ceiling', detail: error.message })
@@ -741,10 +816,17 @@ export async function liftFor(
       offer,
       quantity: want.quantity,
       builtAt: deps.clock(),
-      assume,
+      ...(assume ? { assume } : {}),
+      ...(changes.every(isAskable) ? {} : { assumeSigned: { ...signed } }),
     })
     terms = checked.terms
-    if (checked.passes && checked.terms) return { ok: true, lift: { changes, request: asked } }
+    if (checked.passes && checked.terms) {
+      if (changes.every(isAskable)) return { ok: true, lift: { changes, request: asked } }
+      const { categories, reasons } = asked
+      const services = categories &&
+        reasons.categories && { categories, reasons: { categories: reasons.categories } }
+      return { ok: true, lift: { changes, request: null, ...(services ? { services } : {}) } }
+    }
     refusal = refusalOf(checked, null)
   }
   return stop({ kind: 'steps' })
@@ -753,6 +835,35 @@ export async function liftFor(
 /** Whether two changes set the same field of a mandate, so the later one stands. */
 const sameField = (a: WantChange, b: WantChange) =>
   a.kind === b.kind && (a.kind !== 'raise_limit' || b.kind !== 'raise_limit' || a.limit === b.limit)
+
+/**
+ * Puts one change only a signed mandate makes into the limits the next check assumes. A price limit
+ * for one commitment above the mandate's limit over a period raises that one to match, since a
+ * mandate can't allow a higher price for one commitment than over its period.
+ */
+function addToSigned(
+  signed: SignedLimits,
+  asked: NamedMandateChange,
+  change: SignedChange,
+  at: Parameters<typeof addToRequest>[2],
+): ReturnType<typeof addToRequest> {
+  switch (change.kind) {
+    case 'raise_payment_limit':
+      signed.dailyLimit = fromDollars(change.to)
+      return [change]
+    case 'extend_mandate':
+      signed.expiry = change.until + CHECKS_TAKE
+      return [change]
+    case 'raise_price_limit': {
+      signed.priceCapPerCommitment = fromDollars(change.to)
+      const period = asked.pricePeriodLimit ?? at.mandate.pricePeriodLimit
+      if (!period || signed.priceCapPerCommitment <= period.amount) return [change]
+      const alongside = { to: change.to, period: period.period }
+      const raised = addToRequest(asked, { kind: 'raise_price_period_limit', ...alongside }, at)
+      return 'unaskable' in raised ? raised : [change, ...raised]
+    }
+  }
+}
 
 /**
  * Puts one change into the request being built, with its reason, and gives the changes as the

@@ -11,6 +11,7 @@ import { Account } from 'viem/tempo'
 import { agentRequestKey } from '../http.js'
 import { moderatoTransactionUrl } from '../moderato.js'
 import { sessionReporter } from '../sandbox/agent.js'
+import { processFetch } from '../sandbox/deployment.js'
 import { cancelSandboxCommitment, type SandboxPrompts } from '../sandbox/setup.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { liveWorld } from '../session/live-world.js'
@@ -144,7 +145,7 @@ export async function runJobSession(o: {
           verifyingContract: agent.business.lock,
         } as AvowDomain,
         apiUrl: deployment.apiUrl,
-        fetch: (input, init) => fetch(input, init),
+        fetch: processFetch,
         log: (line) => rail.quiet(line),
       })
     : () => {}

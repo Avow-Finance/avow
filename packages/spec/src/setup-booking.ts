@@ -170,6 +170,32 @@ export function setupBookingMandateProblem(
   return null
 }
 
+/**
+ * Whether a buyer's mandate is shaped as a setup that approves one booking lands it: a first
+ * mandate, replacing none, that names one supplier, holds one figure as its most for one
+ * commitment and its most held at once, hands every reserve to a person, and gives the agent's key
+ * one limit that never refills. An agent with one funds the booking its setup approved
+ * and no other. It reads the mandate alone, as `isSetupBudgetMandate` does. Read it on the first
+ * mandate in a key's chain, the one the key was put on with, since a replacement never refills the
+ * key.
+ */
+export function isSetupBookingMandate(
+  m: Pick<
+    Mandate,
+    'approvalRule' | 'capOpenReserves' | 'capPerCommitment' | 'paymentLimits' | 'suppliers'
+  > & { replaces?: unknown },
+): boolean {
+  const [limit, ...more] = m.paymentLimits
+  return (
+    m.replaces === undefined &&
+    m.approvalRule.kind === 'always' &&
+    m.suppliers.length === 1 &&
+    m.capPerCommitment === m.capOpenReserves &&
+    limit?.period === 0n &&
+    more.length === 0
+  )
+}
+
 /** What a setup's booking approval is built from: the setup, its booking and the mandate's hash. */
 export interface SetupBookingSource {
   /** The setup's request id, 32 hex characters. */

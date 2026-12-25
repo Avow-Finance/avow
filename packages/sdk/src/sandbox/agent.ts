@@ -96,11 +96,21 @@ import { findGpuQuotes, type GpuQuote, type GpuQuotes } from './booking-quotes.j
 import { type BoughtItem, boughtItem, keptSubject } from './bought.js'
 import { type CancellationStanding, cancellationStanding } from './cancellation.js'
 import { stopLink } from './connect.js'
-import { loadSandboxDeployment, madeOn, trustedFactory } from './deployment.js'
+import { loadSandboxDeployment, madeOn, processFetch, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
 import { saysRevoked } from './key-standing.js'
-import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
+import {
+  type LateCancellationSeen,
+  lateCancellationSeen,
+  lateCancellations,
+} from './late-cancellations.js'
+import {
+  type MandateLimits,
+  mandateLimitsOf,
+  type SignedLimits,
+  withSignedLimits,
+} from './mandate-limits.js'
 import { heldMandates } from './mandates.js'
 import {
   type OfferSearchInput,
@@ -454,10 +464,11 @@ export interface SandboxCommitmentRecord {
   /** The price the folder recorded, in dollars, which the lock never reads, or null for none. */
   price: number | null
   /**
-   * When Avow recorded this agent's late cancellation, as the folder kept it, or null for none kept.
-   * The lock never shows one, so null doesn't say there was none.
+   * What's known of a late cancellation of it. Avow is asked only about a booking this agent's key
+   * funded that its supplier accepted, past free cancellation, since no other can have been
+   * cancelled late and still count. Any other is `unseen` unless the folder kept one.
    */
-  cancelledAt: bigint | null
+  lateCancellation: LateCancellationSeen
   /** Why the agent chose this supplier, in the words the SDK wrote as it ordered, or null for none. */
   chosen: string | null
   /** The `#receipt=` link anyone can open to read the commitment. */
@@ -619,6 +630,12 @@ export interface SandboxAgent {
      * `book` never pass one.
      */
     assume?: MandateChangeTerms
+    /**
+     * Limits only a mandate the administrator signs in the console raises, which the check reads as
+     * though they were signed, in the same way as `assume`. A higher daily limit is read on the
+     * key's chain limit too, since the administrator sets both together.
+     */
+    assumeSigned?: SignedLimits
   }): Promise<ServicePreflight>
   /**
    * Whether the agent's mandate lets it stand behind a bid on an offer auction, as the buyer, by
@@ -805,7 +822,7 @@ export async function keyLimitNow(
 export async function agentContext(
   options: Pick<SandboxAgentOptions, 'fetch' | 'store' | 'screenUrl' | 'deployment'>,
 ) {
-  const send = options.fetch ?? ((input, init) => fetch(input, init))
+  const send = options.fetch ?? processFetch
   const store = options.store ?? platform.store?.()
   if (!store) {
     throw new Error(
@@ -1221,6 +1238,11 @@ function booker(m: {
        * as it can a GPU booking. Where it can't, such a booking is refused.
        */
       forPerson: boolean
+      /**
+       * Whether the check assumes a higher daily limit than the key has on the chain, which then
+       * says nothing of what the key could move. Avow's count of what it approved still does.
+       */
+      assumesDaily?: boolean
     },
     /** A booking Avow may have approved already, which its count then holds. */
     excluding?: Hex,
@@ -1249,7 +1271,7 @@ function booker(m: {
         })
     const [open, onChainToday, oneTimeLeft, count, inFolder] = await Promise.all([
       openAcross(h),
-      dailyLeftUnder(h),
+      ask.assumesDaily ? null : dailyLeftUnder(h),
       oneTimeLeftUnder(h),
       counted,
       countedInFolder(counting, h.mandate.message),
@@ -1475,41 +1497,60 @@ function booker(m: {
     async commitments() {
       const stored = onLock(await loadCommitments(m.store), here).commitments
       const { hash } = await current()
-      return Promise.all(
-        stored.map(async (c): Promise<SandboxCommitmentRecord> => {
+      const read = await Promise.all(
+        stored.map(async (c) => {
           const backing = await readBacking(client, lock, c.reference.commitmentId, 'buyer').catch(
             () => undefined,
           )
           return {
-            reference: c.reference,
-            link: verifyUrl(c.reference, m.screenUrl),
-            amount: toDollars(backing ? backing.amount : c.amount),
-            supplier: c.supplier,
-            madeAt: c.madeAt,
-            state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+            c,
+            backing,
             mine: backing ? isAddressEqual(backing.fundingKey, m.agentKey.accessKeyAddress) : null,
-            fundedBy: backing ? backing.fundingKey : null,
-            reported: backing === undefined ? null : (backing?.hasReport ?? false),
-            held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
-            acceptBy: backing ? backing.acceptBy : null,
-            bought: c.subject
-              ? boughtItem(c.subject, backing ? backing.termsHash : c.reference.termsHash)
-              : null,
-            price: c.price === undefined ? null : toDollars(c.price),
-            chosen: c.chosen ?? null,
-            cancelledAt: c.cancelledAt ?? null,
-            receipt: receiptUrl(
-              {
-                reference: c.reference,
-                subject: c.subject ?? null,
-                fundedIn: c.fundedIn ?? null,
-              },
-              m.screenUrl,
-            ),
-            current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
-            releaseDate: backing ? backing.releaseDate : null,
             cancellation: backing ? cancellationStanding(backing, systemClock()) : null,
           }
+        }),
+      )
+      const late = await lateCancellations(
+        asking,
+        read.flatMap(({ c, backing, mine, cancellation }) =>
+          mine && backing?.state === 'accepted' && cancellation?.kind !== 'free'
+            ? [c.reference.commitmentId]
+            : [],
+        ),
+      )
+      return read.map(
+        ({ c, backing, mine, cancellation }): SandboxCommitmentRecord => ({
+          reference: c.reference,
+          link: verifyUrl(c.reference, m.screenUrl),
+          amount: toDollars(backing ? backing.amount : c.amount),
+          supplier: c.supplier,
+          madeAt: c.madeAt,
+          state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+          mine,
+          fundedBy: backing ? backing.fundingKey : null,
+          reported: backing === undefined ? null : (backing?.hasReport ?? false),
+          held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
+          acceptBy: backing ? backing.acceptBy : null,
+          bought: c.subject
+            ? boughtItem(c.subject, backing ? backing.termsHash : c.reference.termsHash)
+            : null,
+          price: c.price === undefined ? null : toDollars(c.price),
+          chosen: c.chosen ?? null,
+          lateCancellation: lateCancellationSeen(
+            late.get(c.reference.commitmentId.toLowerCase()),
+            c.cancelledAt,
+          ),
+          receipt: receiptUrl(
+            {
+              reference: c.reference,
+              subject: c.subject ?? null,
+              fundedIn: c.fundedIn ?? null,
+            },
+            m.screenUrl,
+          ),
+          current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
+          releaseDate: backing ? backing.releaseDate : null,
+          cancellation,
         }),
       )
     },
@@ -1564,22 +1605,24 @@ function booker(m: {
       const held = await current()
       // The same check under the mandate as the change would leave it. The lock's open reserves
       // and the key's daily limit are read as they are, since no change to a mandate moves them.
-      const h = o.assume
-        ? {
-            ...held,
-            // The proof's signature no longer covers this message, which only the check reads.
-            mandate: {
-              ...held.mandate,
-              message: applyMandateChange(held.mandate.message, o.assume),
-            } as MandateProof,
-          }
-        : held
+      const changed = o.assume
+        ? applyMandateChange(held.mandate.message, o.assume)
+        : held.mandate.message
+      const message = o.assumeSigned
+        ? withSignedLimits(changed, o.assumeSigned, deployment.token)
+        : changed
+      // The proof's signature no longer covers a changed message, which only the check reads.
+      const h =
+        message === held.mandate.message
+          ? held
+          : { ...held, mandate: { ...held.mandate, message } as MandateProof }
       const { refused, amounts, price, resumesAt } = await limits(h, {
         supplier,
         category: SERVICE_CATEGORY,
         terms,
         unreachable: false,
         forPerson: false,
+        assumesDaily: o.assumeSigned?.dailyLimit !== undefined,
       })
       // Avow refuses an order a business sends itself, or one for a seller it doesn't know.
       const outright: ReasonCode | null =

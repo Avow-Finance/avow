@@ -3,7 +3,7 @@ import { type Address, isAddressEqual } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { AvowApiError } from '../http.js'
 import { moderatoClient } from '../moderato.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { loadSandboxDeployment, processFetch } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import type { AgentItem } from './store.js'
@@ -67,7 +67,7 @@ export async function folderKeyStanding(
   if (!client) {
     const deployment = await loadSandboxDeployment(
       o.screenUrl ?? SANDBOX_SCREEN_URL,
-      o.fetch ?? ((input, init) => fetch(input, init)),
+      o.fetch ?? processFetch,
     ).catch(() => null)
     if (!deployment || deployment.chainId !== item.business.chainId) return 'unread'
     // One try, since a read that fails leaves the folder's standing as it was.

@@ -1,6 +1,7 @@
 import {
   buyerStoppedSentence,
   type JobBuyer,
+  type MandateChain,
   type SandboxDeployment,
   type SupplierProfile,
   TESTNET_DEMO_PROFILE,
@@ -16,6 +17,8 @@ import {
   agentRequestKey,
   avowRequests,
   httpAvowApi,
+  newReadCursor,
+  type ReadCursor,
   requestSupplierAuthorization,
   signingRequestKey,
 } from '../http.js'
@@ -26,7 +29,7 @@ import { sendOwn, sendSponsored } from '../send.js'
 import { platformStore } from './agent.js'
 import { countedInFolder, countedLimits } from './agent-count.js'
 import { pause } from './connect.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { fundFees } from './fees.js'
 import { saysRevoked } from './key-standing.js'
 import { actingMandates } from './mandates.js'
@@ -34,6 +37,7 @@ import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from './store.js'
 import { loadSupplierItem, type SupplierItem } from './supplier-key.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
+import { pauseUnlessTold } from './told.js'
 import { trustedChainReader, trustedLockReaders } from './trusted-readers.js'
 
 /**
@@ -74,9 +78,12 @@ export interface MailboxContext {
   /**
    * Commits to a supplier's signed quote under the agent's current mandate, and funds its reserve.
    * The mandate is read from Avow and checked for each quote, since the administrator can replace
-   * it after the folder was made, and Avow names the current one in every quote it carries.
+   * it after the folder was made, and Avow names the current one in every quote it carries. A
+   * caller that has more to read passes the `acting` read it started for this very quote.
    */
-  commit(quote: SignedQuote): Promise<QuoteResult>
+  commit(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<QuoteResult>
+  /** Reads the mandates the agent acts under now, from Avow and the chain. Nothing keeps them. */
+  acting(): Promise<MandateChain>
   /**
    * Tells the mailbox a reserve landed, and answers with the order as the mailbox then holds it.
    * A node that lags can hide a reserve that landed for a few seconds, so Avow is asked again.
@@ -107,7 +114,7 @@ export interface MailboxContext {
 export const CONNECT_FIRST = 'Run avow-sandbox connect first.'
 
 export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxContext> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const maybeStore = o.store ?? platformStore()
   if (!maybeStore) throw new Error('Pass a store, outside Node.')
   const store: SandboxStore = maybeStore
@@ -141,24 +148,31 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return profile
   }
 
-  async function commit(quote: SignedQuote): Promise<QuoteResult> {
+  /** The mandates the agent acts under now, read from Avow and the chain and never kept. */
+  const acting = (): Promise<MandateChain> =>
+    actingMandates({
+      apiUrl: deployment.apiUrl,
+      client,
+      agentKey,
+      account: business.account,
+      keyAuthorizedIn: item.keyAuthorizedIn,
+      domain,
+      send,
+      isAccountSignature: tempoKeychainCheck(client),
+      enrolled: item,
+    })
+
+  async function commit(
+    quote: SignedQuote,
+    mandates: Promise<MandateChain> = acting(),
+  ): Promise<QuoteResult> {
     // The quote has to name the mandate the agent commits under, and Avow fills it with the
     // agent's current one, so the folder's mandate from enrollment would refuse every quote after
     // a replacement. A read that fails commits nothing, since the limits may have been lowered.
     let mandate: AgentItem['mandate']
     let mandateHash: Hex
     try {
-      const chain = await actingMandates({
-        apiUrl: deployment.apiUrl,
-        client,
-        agentKey,
-        account: business.account,
-        keyAuthorizedIn: item.keyAuthorizedIn,
-        domain,
-        send,
-        isAccountSignature: tempoKeychainCheck(client),
-        enrolled: item,
-      })
+      const chain = await mandates
       mandate = chain.current.proof
       mandateHash = chain.current.hash
     } catch (error) {
@@ -329,6 +343,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     held: (commitmentId) => readBacking(client, business.lock, commitmentId, 'buyer'),
     finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
     commit,
+    acting,
     reportReserved,
     needSupplier,
     accept,
@@ -354,14 +369,16 @@ type Staged = { orderId: string } & (
 )
 
 /**
- * Waits for the supplier to accept a funded order, under the lock's rules, reading the order again
- * every so often. Past the lock's deadline the reserve goes back, and the wait ends as missed.
+ * Waits for the supplier to accept a funded order, under the lock's rules. Each read is held by
+ * Avow until the order changes, and where a deployment holds no reads the order is read again
+ * every `every`. Past the lock's deadline the reserve goes back, and the wait ends as missed.
  */
 export async function awaitAccepted<Order extends Staged>(
   from: Order,
-  read: (orderId: string) => Promise<Order>,
+  read: (orderId: string, cursor: ReadCursor) => Promise<Order>,
   every: number,
   signal?: AbortSignal,
+  cursor: ReadCursor = newReadCursor(),
 ): Promise<
   | { ok: true; order: Order; acceptedIn: Hex | null }
   | { ok: false; reason: 'acceptance.missed' | 'message.invalid'; order: Order }
@@ -370,8 +387,8 @@ export async function awaitAccepted<Order extends Staged>(
   const acceptBy = current.status === 'reserved' ? current.reserve.acceptBy : 0n
   while (current.status === 'reserved') {
     if (systemClock() > acceptBy) return { ok: false, reason: 'acceptance.missed', order: current }
-    await pause(every, signal)
-    current = await read(current.orderId)
+    await pauseUnlessTold(cursor, every, signal)
+    current = await read(current.orderId, cursor)
   }
   if (current.status !== 'accepted') return { ok: false, reason: 'message.invalid', order: current }
   return { ok: true, order: current, acceptedIn: current.acceptedIn }
@@ -381,7 +398,8 @@ export async function awaitAccepted<Order extends Staged>(
 export type InboxRead = { ok: true; orders: number } | { ok: false; error: unknown }
 
 /**
- * Reads an inbox every few seconds and takes each order's next step, until the signal stops it. An
+ * Reads an inbox every few seconds, and sooner when `rest` hears of news, and takes each order's
+ * next step, until the signal stops it. An
  * order the handler declines is left to lapse, and a step that throws goes to `onError` and is
  * tried again on the next read. A read that fails goes to `onRead` and is tried again too. Once
  * the signal stops it, it finishes the step it's on and starts no other. Nothing wakes this when it
@@ -396,6 +414,11 @@ export async function listenFor<Order extends Staged, Step>(p: {
   onRead?: ((read: InboxRead) => void) | undefined
   every?: number | undefined
   signal?: AbortSignal | undefined
+  /**
+   * How the loop rests between two reads, a pause of `every` when left out. A rest that ends early
+   * when the inbox changes takes an order up when it arrives, and still reads every `every`.
+   */
+  rest?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined
 }): Promise<void> {
   for (;;) {
     if (p.signal?.aborted) return
@@ -417,6 +440,6 @@ export async function listenFor<Order extends Staged, Step>(p: {
         .sell(order, (step) => p.onStep?.(order, step))
         .catch((error: unknown) => p.onError?.(order, error))
     }
-    await pause(p.every ?? 5000, p.signal).catch(() => {})
+    await (p.rest ?? pause)(p.every ?? 5000, p.signal).catch(() => {})
   }
 }

@@ -13,6 +13,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, isAddress } from 'viem'
 import { type AvowRequestConfig, avowRequests } from '../http.js'
+import { processFetch } from './deployment.js'
 
 /** The testnet sandbox's screen, which shows a session's events and checks a shared commitment. */
 export const SANDBOX_SCREEN_URL = 'https://try.testnet.avow.finance'
@@ -140,7 +141,7 @@ export async function readSessionStanding(m: {
   sessionId: string
   fetch?: typeof fetch
 }): Promise<SessionStanding> {
-  const send = m.fetch ?? ((input, init) => fetch(input, init))
+  const send = m.fetch ?? processFetch
   const url = `${m.apiUrl.replace(/\/+$/, '')}${SANDBOX_PATHS.sessionEvents(m.sessionId)}`
   let standing: SessionStanding = { business: null, endsAt: null, lastRun: 0 }
   let after = 0

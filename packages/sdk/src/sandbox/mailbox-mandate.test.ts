@@ -22,7 +22,12 @@ import { sandboxMandate } from './mandate.js'
 import { memoryStore, saveAgentItem } from './store.js'
 
 // The key's witness on the chain, and what Avow serves as the agent's mandates.
-const chain = vi.hoisted(() => ({ witness: null as Hex | null, served: null as unknown }))
+const chain = vi.hoisted(() => ({
+  witness: null as Hex | null,
+  served: null as unknown,
+  /** How many times Avow was asked for the agent's mandates. */
+  reads: 0,
+}))
 // The account's signature as the chain checks it, with no admin keys, so only the root key signs.
 vi.mock('@avow-finance/spec', async (original) => ({
   ...(await original<typeof import('@avow-finance/spec')>()),
@@ -140,6 +145,7 @@ async function context() {
     const url = new URL(String(input))
     if (url.pathname === '/config.json') return json(wire(deployment))
     if (url.pathname === SANDBOX_PATHS.agentMandates) {
+      chain.reads += 1
       if (chain.served === 'revoked') {
         return json({ error: { reason: 'agent.revoked', message: 'The key is revoked' } }, 403)
       }
@@ -198,6 +204,27 @@ describe('funding an order after the administrator replaced the mandate', () => 
       ok: false,
       reason: 'service.unavailable',
     })
+  })
+
+  it('reads the mandates again for every quote, and never keeps one', async () => {
+    const c = await context()
+    const before = chain.reads
+    // A quote past its time stops after the mandate is read, so nothing is funded here.
+    expect(await c.commit(quoteNaming(replacementHash))).toMatchObject({
+      reason: 'message.expired',
+    })
+    // The administrator lowers a limit between two quotes, and the second is held to it.
+    chain.served = await served(first)
+    expect(await c.commit(quoteNaming(replacementHash))).toMatchObject({
+      reason: 'agreement.parties_mismatch',
+    })
+    expect(chain.reads).toBe(before + 2)
+    // One started beside the other reads for a quote is that quote's own.
+    chain.served = 'refused'
+    expect(await c.commit(quoteNaming(firstHash), c.acting())).toMatchObject({
+      reason: 'service.unavailable',
+    })
+    expect(chain.reads).toBe(before + 3)
   })
 
   it('keeps the mandate it enrolled with where Avow has no mandates route', async () => {

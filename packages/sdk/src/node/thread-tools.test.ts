@@ -344,7 +344,7 @@ describe("a bargained commitment's receipt", () => {
     expect(said).toContain('Receipt: ')
     expect(said).toContain('#receipt=')
     expect(said).toContain(
-      "It doesn't state the price, though the charge limits can reveal it, and it shows no offers or counter-offers and none of your limits.",
+      'Anyone with the link can open it. It leaves out the price, though the charge limits it shows can reveal it.',
     )
   })
 })

@@ -70,10 +70,14 @@ const now = () => BigInt(Math.floor(Date.now() / 1000))
 const want = { what: 'ping', quantity: 1, deliverBy: now() + 3600n, maxTotal: dollars(5) }
 
 /** Avow for a buyer whose orders the seller declines at once, counting each order sent. */
-async function buyer(listed: unknown = testSellersList) {
+async function buyer(
+  listed: unknown = testSellersList,
+  landed: Partial<Parameters<typeof folderWithAgent>[1]> = {},
+) {
   const { store } = await folderWithAgent(BUYER, {
     suppliers: [testPing.supplier],
     categories: [SERVICE_CATEGORY],
+    ...landed,
   })
   const sent: Record<string, unknown>[] = []
   /** What the agent told Avow of its wants, each by the path it went to. */
@@ -249,6 +253,38 @@ describe('a want from code', () => {
         request: { suppliers: { add: [testPing.supplier], remove: [] } },
       },
     })
+    expect(sent).toEqual([])
+  })
+})
+
+describe('a want from an agent set up for one booking, wired from the folder', () => {
+  it('names no change, though a newer mandate has replaced the one its key was put on with', async () => {
+    checks.mockReset()
+    checks.mockImplementation(async (o) => ({
+      passes: false,
+      code: 'mandate.over_open_reserves_cap',
+      layer: 'avow',
+      price: dollars(1),
+      amounts: null,
+      terms: serviceOfferTerms(o.offer, o.quantity, o.builtAt, settlement),
+    }))
+    const { services, sent } = await buyer(testSellersList, {
+      caps: { perCommitment: dollars(1), atOnce: dollars(1) },
+      approvalRule: { kind: 'always' },
+      oneTimeLimit: dollars(1),
+    })
+    try {
+      folderMandate = { ...mandate, capOpenReserves: dollars(900) }
+      expect(await services.want(want)).toMatchObject({
+        kind: 'refused',
+        oneBooking: true,
+        best: { change: null, refusal: { code: 'mandate.over_open_reserves_cap' } },
+      })
+    } finally {
+      folderMandate = mandate
+    }
+    // It checked once, and looked for no change to ask for.
+    expect(checks).toHaveBeenCalledTimes(1)
     expect(sent).toEqual([])
   })
 })

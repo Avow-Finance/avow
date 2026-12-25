@@ -38,7 +38,8 @@ export async function currentLock(m: {
 /**
  * Every lock on chain that one of these factories made for the account, oldest factory first. A factory
  * lets anyone create any account's lock, so more than one can be there. Which is the business's
- * comes from Avow's record or the business's own, never from this list alone.
+ * comes from Avow's record or the business's own, never from this list alone. The factories are asked
+ * at once.
  */
 export async function accountLocks(m: {
   client: Reads
@@ -46,12 +47,13 @@ export async function accountLocks(m: {
   factories: readonly Address[]
   account: Address
 }): Promise<AccountLock[]> {
-  const found: AccountLock[] = []
-  for (const factory of m.factories) {
-    const lock = await lockAddress(m.client, factory, m.account)
-    if (await onChain(m.client, lock)) found.push({ factory, lock })
-  }
-  return found
+  const each = await Promise.all(
+    m.factories.map(async (factory) => {
+      const lock = await lockAddress(m.client, factory, m.account)
+      return (await onChain(m.client, lock)) ? [{ factory, lock }] : []
+    }),
+  )
+  return each.flat()
 }
 
 /**
