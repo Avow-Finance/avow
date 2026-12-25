@@ -1493,39 +1493,41 @@ function booker(m: {
             : [],
         ),
       )
-      return read.map(({ c, backing, mine, cancellation }): SandboxCommitmentRecord => ({
-        reference: c.reference,
-        link: verifyUrl(c.reference, m.screenUrl),
-        amount: toDollars(backing ? backing.amount : c.amount),
-        supplier: c.supplier,
-        madeAt: c.madeAt,
-        state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
-        mine,
-        fundedBy: backing ? backing.fundingKey : null,
-        reported: backing === undefined ? null : (backing?.hasReport ?? false),
-        held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
-        acceptBy: backing ? backing.acceptBy : null,
-        bought: c.subject
-          ? boughtItem(c.subject, backing ? backing.termsHash : c.reference.termsHash)
-          : null,
-        price: c.price === undefined ? null : toDollars(c.price),
-        chosen: c.chosen ?? null,
-        lateCancellation: lateCancellationSeen(
-          late.get(c.reference.commitmentId.toLowerCase()),
-          c.cancelledAt,
-        ),
-        receipt: receiptUrl(
-          {
-            reference: c.reference,
-            subject: c.subject ?? null,
-            fundedIn: c.fundedIn ?? null,
-          },
-          m.screenUrl,
-        ),
-        current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
-        releaseDate: backing ? backing.releaseDate : null,
-        cancellation,
-      }))
+      return read.map(
+        ({ c, backing, mine, cancellation }): SandboxCommitmentRecord => ({
+          reference: c.reference,
+          link: verifyUrl(c.reference, m.screenUrl),
+          amount: toDollars(backing ? backing.amount : c.amount),
+          supplier: c.supplier,
+          madeAt: c.madeAt,
+          state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
+          mine,
+          fundedBy: backing ? backing.fundingKey : null,
+          reported: backing === undefined ? null : (backing?.hasReport ?? false),
+          held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
+          acceptBy: backing ? backing.acceptBy : null,
+          bought: c.subject
+            ? boughtItem(c.subject, backing ? backing.termsHash : c.reference.termsHash)
+            : null,
+          price: c.price === undefined ? null : toDollars(c.price),
+          chosen: c.chosen ?? null,
+          lateCancellation: lateCancellationSeen(
+            late.get(c.reference.commitmentId.toLowerCase()),
+            c.cancelledAt,
+          ),
+          receipt: receiptUrl(
+            {
+              reference: c.reference,
+              subject: c.subject ?? null,
+              fundedIn: c.fundedIn ?? null,
+            },
+            m.screenUrl,
+          ),
+          current: c.mandateHash.toLowerCase() === hash.toLowerCase(),
+          releaseDate: backing ? backing.releaseDate : null,
+          cancellation,
+        }),
+      )
     },
 
     async unreadableRecords() {
