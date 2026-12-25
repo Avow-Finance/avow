@@ -1,11 +1,14 @@
 import {
   type AvowDomain,
   type BusinessBooking,
+  type BusinessBookings,
+  type BusinessBookingsPlace,
   parseBusinessBookings,
   type RailState,
   type ReasonCode,
   SANDBOX_PATHS,
   type SectionDisclosure,
+  toWire,
 } from '@avow-finance/spec'
 import { readBacking } from '@avow-finance/verifier'
 import { type Address, erc20Abi, type Hex, isAddressEqual } from 'viem'
@@ -24,7 +27,7 @@ export interface BusinessBookingsInput {
   domain: AvowDomain
   send: typeof fetch
   client: SandboxClient
-  /** The token the lock holds reserves in. */
+  /** The token the business's lock holds reserves in, as its deployment names it. */
   token: Address
   /** What this agent's own folder keeps of a booking it made, by commitment id in lower case. */
   kept: ReadonlyMap<string, SectionDisclosure>
@@ -58,7 +61,7 @@ export type BusinessBookingsRead =
   | {
       seen: 'all'
       bookings: BusinessBookingRecord[]
-      /** Whether Avow holds more than it listed, so nothing here is a total. */
+      /** Whether some of the list couldn't be read, or it ran past `PAGES_MOST`, so nothing here is a total. */
       more: boolean
       /**
        * What the lock holds beyond these bookings, in dollars, at the block they were read at. Null
@@ -87,27 +90,30 @@ export async function businessBookings(m: BusinessBookingsInput): Promise<Busine
     fetch: m.send,
   })
   try {
-    const list = await ask({
-      domain,
-      path: SANDBOX_PATHS.businessBookings,
-      body: {},
-      read: parseBusinessBookings,
-    })
+    const list = await everyPage((after) =>
+      ask({
+        domain,
+        path: SANDBOX_PATHS.businessBookings,
+        body: toWire({ after }),
+        read: parseBusinessBookings,
+      }),
+    )
     const block = await client.getBlock({ blockTag: 'latest' })
+    const { token } = m
     const at = { blockNumber: block.number }
-    const [balance, ...read] = await Promise.all([
+    const [balance, read] = await Promise.all([
       client
         .readContract({
-          address: m.token,
+          address: token,
           abi: erc20Abi,
           functionName: 'balanceOf',
           args: [lock],
           ...at,
         })
         .catch(() => null),
-      ...list.bookings.map(async (b) => ({
+      fewAtOnce(list.bookings, async (b) => ({
         b,
-        backing: await readBacking(client, lock, b.commitmentId, 'buyer', at).catch(
+        backing: await readBacking(client, lock, b.commitmentId, 'buyer', { ...at, token }).catch(
           () => undefined,
         ),
       })),
@@ -135,6 +141,43 @@ export async function businessBookings(m: BusinessBookingsInput): Promise<Busine
   } catch (error) {
     return { seen: 'own_only', reason: error instanceof AvowApiError ? error.reason : null }
   }
+}
+
+/** The most pages one answer reads, which hold a thousand bookings. */
+export const PAGES_MOST = 10
+
+/** The most bookings read on the lock at the same time, so a long list doesn't crowd the node. */
+export const READS_AT_ONCE = 10
+
+/**
+ * Every booking Avow lists, page after page. A first page that fails throws. Once one was read, a
+ * later one that fails leaves the list short and says so, since the soonest come first.
+ */
+async function everyPage(
+  page: (after: BusinessBookingsPlace | null) => Promise<BusinessBookings>,
+): Promise<{ bookings: BusinessBooking[]; more: boolean }> {
+  const seen = new Map<Hex, BusinessBooking>()
+  let after: BusinessBookingsPlace | null = null
+  for (let n = 0; n < PAGES_MOST; n++) {
+    const read: BusinessBookings | null = await page(after).catch((error: unknown) => {
+      if (after === null) throw error
+      return null
+    })
+    if (read === null) break
+    for (const b of read.bookings) seen.set(b.commitmentId, b)
+    if (read.next === null) return { bookings: [...seen.values()], more: false }
+    after = read.next
+  }
+  return { bookings: [...seen.values()], more: true }
+}
+
+/** `work` over every item in order, `READS_AT_ONCE` at a time. */
+async function fewAtOnce<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const done: R[] = []
+  for (let i = 0; i < items.length; i += READS_AT_ONCE) {
+    done.push(...(await Promise.all(items.slice(i, i + READS_AT_ONCE).map(work))))
+  }
+  return done
 }
 
 type Backing = NonNullable<Awaited<ReturnType<typeof readBacking>>>

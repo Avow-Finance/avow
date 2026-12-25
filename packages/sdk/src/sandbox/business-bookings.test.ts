@@ -16,17 +16,24 @@ const NOW = 1_800_000_000n
 const chain = vi.hoisted(() => ({
   backing: {} as Record<string, unknown>,
   blocks: [] as unknown[],
+  /** Bookings being read on the lock now, and the most there were at once. */
+  now: 0,
+  most: 0,
 }))
 vi.mock('@avow-finance/verifier', async (original) => ({
   ...(await original<typeof import('@avow-finance/verifier')>()),
   readBacking: async (_c: unknown, _l: unknown, id: string, _s: unknown, at: object) => {
     chain.blocks.push(at)
+    chain.now += 1
+    chain.most = Math.max(chain.most, chain.now)
+    await new Promise((done) => setTimeout(done, 1))
+    chain.now -= 1
     const on = chain.backing[id]
     if (on === 'down') throw new Error('the node timed out')
     return on ?? null
   },
 }))
-const { businessBookings } = await import('./business-bookings.js')
+const { businessBookings, PAGES_MOST, READS_AT_ONCE } = await import('./business-bookings.js')
 
 const agentKey = Account.fromSecp256k1(generatePrivateKey(), {
   access: Account.fromSecp256k1(generatePrivateKey()).address,
@@ -66,6 +73,9 @@ const onLock = (change: object = {}) => ({
 })
 
 let balance: bigint | null
+/** The place each request to Avow read on from. */
+let asked: unknown[] = []
+const place = (n: number) => ({ asOf: NOW, releaseDate: NOW + BigInt(n), commitmentId: id(n) })
 const read = (body: unknown, status = 200, kept = new Map<string, SectionDisclosure>()) =>
   businessBookings({
     apiUrl: deployment.apiUrl,
@@ -73,7 +83,12 @@ const read = (body: unknown, status = 200, kept = new Map<string, SectionDisclos
     domain,
     token: TOKEN,
     kept,
-    send: (async () => Response.json(toWire(body), { status })) as unknown as typeof fetch,
+    send: (async (_url: unknown, init: RequestInit) => {
+      const { after } = JSON.parse(await new Response(init.body).text())
+      asked.push(after)
+      const answer = typeof body === 'function' ? body(after) : body
+      return Response.json(toWire(answer), { status: 'error' in answer ? 403 : status })
+    }) as unknown as typeof fetch,
     client: {
       getBlock: async () => ({ number: 5n, timestamp: NOW }),
       readContract: async (call: { blockNumber: bigint }) => {
@@ -92,13 +107,15 @@ const all = async (...a: Parameters<typeof read>) => {
 beforeEach(() => {
   chain.backing = {}
   chain.blocks = []
+  chain.most = 0
+  asked = []
   balance = dollars(10)
 })
 
 describe("an agent reading all of its business's bookings", () => {
   it('says each as the lock holds it, every read at one block', async () => {
     chain.backing = { [id(1)]: onLock() }
-    const got = await all({ bookings: [listed(1, { cancelledAt: 9n })], more: false })
+    const got = await all({ bookings: [listed(1, { cancelledAt: 9n })], next: null })
     expect(got).toMatchObject({ more: false, unlisted: 0 })
     expect(got.bookings).toMatchObject([
       {
@@ -109,20 +126,20 @@ describe("an agent reading all of its business's bookings", () => {
         lateCancellation: { seen: 'cancelled', at: 9n, from: 'avow' },
       },
     ])
-    expect(chain.blocks).toEqual([{ blockNumber: 5n }, { blockNumber: 5n }])
+    // The lock's token comes from the caller, so no booking's read asks the lock for it again.
+    expect(chain.blocks).toEqual([{ blockNumber: 5n }, { blockNumber: 5n, token: TOKEN }])
   })
 
   it('says what the lock holds beyond the list, and nothing of it once a read is missing', async () => {
     chain.backing = { [id(1)]: onLock() }
     balance = dollars(50)
-    expect((await all({ bookings: [listed(1)], more: false })).unlisted).toBe(40)
-    expect((await all({ bookings: [listed(1)], more: true })).unlisted).toBeNull()
+    expect((await all({ bookings: [listed(1)], next: null })).unlisted).toBe(40)
     chain.backing[id(2)] = 'down'
-    const part = await all({ bookings: [listed(1), listed(2)], more: false })
+    const part = await all({ bookings: [listed(1), listed(2)], next: null })
     expect(part.unlisted).toBeNull()
     expect(part.bookings[1]).toMatchObject({ state: 'unread', held: null, bought: null })
     balance = null
-    expect((await all({ bookings: [listed(1)], more: false })).unlisted).toBeNull()
+    expect((await all({ bookings: [listed(1)], next: null })).unlisted).toBeNull()
   })
 
   it("trusts no booking the lock says another key funded, and no words it doesn't hold", async () => {
@@ -130,7 +147,7 @@ describe("an agent reading all of its business's bookings", () => {
       [id(1)]: onLock({ fundingKey: `0x${'88'.repeat(20)}` }),
       [id(2)]: onLock({ termsHash: id(9) }),
     }
-    const got = await all({ bookings: [listed(1), listed(2)], more: false })
+    const got = await all({ bookings: [listed(1), listed(2)], next: null })
     expect(got.bookings).toMatchObject([
       { state: 'unread', held: null },
       { state: 'accepted', bought: null },
@@ -142,7 +159,7 @@ describe("an agent reading all of its business's bookings", () => {
     balance = 0n
     const got = await all({
       bookings: [listed(1, { approvalExpiry: NOW }), listed(2)],
-      more: false,
+      next: null,
     })
     expect(got.bookings).toMatchObject([{ commitmentId: id(2), state: 'none', held: 0 }])
   })
@@ -150,13 +167,36 @@ describe("an agent reading all of its business's bookings", () => {
   it("fills in only what this agent's own folder keeps of a booking Avow shows nothing of", async () => {
     chain.backing = { [id(1)]: onLock(), [id(2)]: onLock() }
     const bookings = [listed(1, { subject: null }), listed(2, { subject: null })]
-    const got = await all({ bookings, more: false }, 200, new Map([[id(1), subject]]))
+    const got = await all({ bookings, next: null }, 200, new Map([[id(1), subject]]))
     expect(got.bookings.map((b) => b.bought !== null)).toEqual([true, false])
+  })
+
+  it('reads every page, a few bookings at a time, and says when one of them fails', async () => {
+    const pages = (last: object) => (after: { commitmentId: string } | null) =>
+      after === null
+        ? { bookings: Array.from({ length: 30 }, (_, i) => listed(i + 1)), next: place(30) }
+        : last
+    for (let n = 1; n <= 31; n++) chain.backing[id(n)] = onLock()
+    balance = dollars(310)
+    const got = await all(pages({ bookings: [listed(30), listed(31)], next: null }))
+    expect(got.bookings).toHaveLength(31)
+    expect(got).toMatchObject({ more: false, unlisted: 0 })
+    expect(asked).toEqual([null, toWire(place(30))])
+    expect(chain.most).toBe(READS_AT_ONCE)
+    // One block, one balance and one read for each booking.
+    expect(chain.blocks).toHaveLength(32)
+    const cut = await all(pages({ error: { reason: 'sandbox.limit_reached', message: 'No' } }))
+    expect(cut).toMatchObject({ more: true, unlisted: null })
+    expect(cut.bookings).toHaveLength(30)
+    // A list that never ends is read so far, and said to be short.
+    asked = []
+    expect(await all({ bookings: [listed(1)], next: place(1) })).toMatchObject({ more: true })
+    expect(asked).toHaveLength(PAGES_MOST)
   })
 
   it('speaks only for itself when Avow refuses, or answers what it cannot read', async () => {
     const refused = { error: { reason: 'agent.revoked', message: 'No' } }
     expect(await read(refused, 403)).toEqual({ seen: 'own_only', reason: 'agent.revoked' })
-    expect(await read({ bookings: [{}], more: false })).toMatchObject({ seen: 'own_only' })
+    expect(await read({ bookings: [{}], next: null })).toMatchObject({ seen: 'own_only' })
   })
 })

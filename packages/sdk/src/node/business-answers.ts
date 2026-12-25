@@ -4,7 +4,6 @@ import { clockWords, dateWords, dayOf, momentWords, zoneWords } from '../sandbox
 import type { Allowance } from './commitments-allowance.js'
 import { leftSentence, naming } from './commitments-answers.js'
 import {
-  cancelledLate,
   isComing,
   isOpen,
   isUnaccounted,
@@ -72,7 +71,7 @@ function unknowns({ rows, more, unlisted }: BusinessCounted): string[] {
   const lost = rows.filter(isUnaccounted).length
   return [
     ...(lost > 0 ? [`I don't know where ${lost} more ${lost === 1 ? 'stands' : 'stand'}.`] : []),
-    ...(more ? ['There are more than Avow listed.'] : []),
+    ...(more ? ["There are more I couldn't read."] : []),
     ...(unlisted ? [`Your lock holds ${usd(unlisted)} more that I can't account for.`] : []),
     ...(unlisted === null && !more && lost === 0
       ? ["I couldn't check this against your lock."]
@@ -203,12 +202,16 @@ export function businessCancel(a: BusinessCounted): string {
   )
 }
 
-/** What the lock holds for every agent's bookings, or null where a sum would pass for the whole. */
+/**
+ * What the lock holds for every agent's bookings, or null where a sum would pass for the whole: a
+ * booking or part of the list wasn't read, or the lock's balance wasn't there to check it against.
+ */
 export function businessHeld({
   rows,
   more,
-}: Pick<BusinessCounted, 'rows' | 'more'>): number | null {
-  if (more || rows.some((r) => r.c.held === null)) return null
+  unlisted,
+}: Pick<BusinessCounted, 'rows' | 'more' | 'unlisted'>): number | null {
+  if (more || unlisted === null || rows.some((r) => r.c.held === null)) return null
   return rows.reduce((sum, r) => sum + Math.round((r.c.held ?? 0) * 1_000_000), 0) / 1_000_000
 }
 
@@ -218,16 +221,15 @@ export function businessHeldAndLeft(a: BusinessCounted): string {
   return spoken(
     [
       held === null
-        ? "I don't know how much your lock holds for all your agents."
-        : `Your lock holds ${held === 0 ? 'nothing' : usd(held)} for your agents' bookings.`,
+        ? "I couldn't read how much your lock holds for all your agents."
+        : held === 0 && a.unlisted
+          ? `Your lock holds ${usd(a.unlisted)} that I can't account for.`
+          : `Your lock holds ${held === 0 ? 'nothing' : usd(held)} for your agents' bookings.`,
     ],
     [
-      ...(a.unlisted ? [`It holds ${usd(a.unlisted)} more that I can't account for.`] : []),
+      ...(held && a.unlisted ? [`It holds ${usd(a.unlisted)} more that I can't account for.`] : []),
       leftSentence(a.allowance, 'This agent'),
     ],
     ["I can't see what your other agents have left."],
   )
 }
-
-/** Whether Avow recorded a booking as cancelled late, as the structured answer gives it. */
-export const lateFact = (r: BusinessRow) => cancelledLate(r.c)

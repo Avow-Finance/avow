@@ -15,7 +15,10 @@ import { type Parsed, parseSectionDisclosure } from './wire.js'
  * nothing.
  */
 
-/** The most bookings one answer lists, the one whose reserve comes back last first. */
+/**
+ * The most bookings one answer lists. Those whose release date is still ahead come first, the soonest
+ * first, and then any past it the lock may still hold, the latest first.
+ */
 export const BUSINESS_BOOKINGS_MAX = 100
 
 /**
@@ -49,14 +52,26 @@ export interface BusinessBooking {
   cancelledAt: bigint | null
 }
 
-export interface BusinessBookings {
-  bookings: BusinessBooking[]
-  /** Whether the business has more than the answer lists, so nothing can be totalled from it. */
-  more: boolean
+/**
+ * Where a list was read to: its last booking, with the time by Avow's clock the first read was
+ * ordered at, so a booking that passes its release date between two reads isn't skipped.
+ */
+export interface BusinessBookingsPlace {
+  asOf: bigint
+  releaseDate: bigint
+  commitmentId: Hex
 }
 
-/** What an agent sends to read the list, which names nothing. */
-export const businessBookingsReadJson = z.strictObject({})
+export interface BusinessBookings {
+  bookings: BusinessBooking[]
+  /** Where to read on from, or null when this is the last of them. */
+  next: BusinessBookingsPlace | null
+}
+
+const placeJson = z.strictObject({ asOf: u64, releaseDate: u64, commitmentId: bytes32 })
+
+/** What an agent sends to read the list: the place the last answer gave, or null for its start. */
+export const businessBookingsReadJson = z.strictObject({ after: placeJson.nullable() })
 
 const nameJson = z.string().refine((v) => isPlainText(v, AGENT_LABEL_MAX))
 
@@ -75,7 +90,7 @@ const listJson = z.strictObject({
       }),
     )
     .max(BUSINESS_BOOKINGS_MAX),
-  more: z.boolean(),
+  next: placeJson.nullable(),
 })
 
 const INVALID = { ok: false, reason: 'message.invalid' } as const
@@ -95,5 +110,5 @@ export function parseBusinessBookings(json: unknown): Parsed<BusinessBookings> {
     if (!subject.ok || subject.value.section !== 'subject') return INVALID
     bookings.push({ ...b, subject: subject.value })
   }
-  return { ok: true, value: { bookings, more: read.data.more } }
+  return { ok: true, value: { bookings, next: read.data.next } }
 }

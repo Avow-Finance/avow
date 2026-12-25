@@ -120,7 +120,7 @@ describe("what all of a person's agents committed them to", () => {
         { unlisted: null },
         "I don't know where 1 more stands.",
       ],
-      [[], { more: true, unlisted: null }, 'There are more than Avow listed.'],
+      [[], { more: true, unlisted: null }, "There are more I couldn't read."],
       [[], { unlisted: 40 }, "Your lock holds $40 more that I can't account for."],
       [[], { unlisted: null }, "I couldn't check this against your lock."],
     ]
@@ -131,8 +131,29 @@ describe("what all of a person's agents committed them to", () => {
         expect(said).toContain(why)
       }
     }
-    const lost = answer([booking(CURSOR, 'A', NOW, { state: 'unread' })], { unlisted: null })
-    expect(lost.answers.heldAndLeft).toMatch(/^I don't know how much your lock holds/)
+    // The held answer never says nothing, or gives a figure, for a check that failed.
+    const failed = [
+      answer([], { unlisted: null }),
+      answer([booking(CURSOR, 'A', NOW)], { unlisted: null }),
+      answer([booking(CURSOR, 'A', NOW, { state: 'unread' })], { unlisted: null }),
+      answer([booking(CURSOR, 'A', NOW)], { more: true, unlisted: null }),
+    ]
+    for (const { answers, structured } of failed) {
+      expect(answers.heldAndLeft).toMatch(/^I couldn't read how much your lock holds/)
+      expect(answers.heldAndLeft).not.toMatch(/nothing for|\$40/)
+      expect(structured).toMatchObject({ held: { amount: null } })
+    }
+    expect(answer([], { unlisted: 40 }).answers.heldAndLeft).toMatch(
+      /^Your lock holds \$40 that I can't account for\./,
+    )
+    expect(answer([]).answers.heldAndLeft).toMatch(/^Your lock holds nothing for your agents/)
+  })
+
+  it('says it covers every agent only when it read the whole list', () => {
+    expect(answer(five()).text).toContain('This covers every agent of your business')
+    const cut = answer(five(), { more: true, unlisted: null })
+    expect(cut.text).toContain('This covers some of what every agent')
+    expect(cut.text).not.toContain('This covers every agent')
   })
 
   it('tells apart two agents that go by one name, and names one with none by its key', () => {

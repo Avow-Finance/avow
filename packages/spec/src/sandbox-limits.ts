@@ -58,6 +58,8 @@ export const SANDBOX_LIMITS = {
     "One network address can ask which bookings were cancelled late a limited number of times each minute, and the one you're on has reached it.",
   client_business_booking_reads:
     "One network address can ask what all of a business's agents booked a limited number of times each minute, and the one you're on has reached it.",
+  network_business_booking_reads:
+    "The addresses of one network share a limited number of questions each minute about what all of a business's agents booked, and the network you're on has reached it.",
   business_booking_reads:
     "The sandbox answers a limited number of questions each minute about what all of a business's agents booked, and this minute's are taken.",
 } as const satisfies Record<string, string>

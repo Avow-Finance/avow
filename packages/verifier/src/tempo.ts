@@ -190,14 +190,15 @@ function kindOf(code: number): ChargeKind {
  * Reads what a lock holds for one side of a commitment, or null when it holds nothing. It reads
  * only the lock, so it needs no factory, and the caller decides whether the lock is Avow's. Given
  * a block number it reads the lock as of that block, and a node that doesn't have the block yet
- * refuses the read.
+ * refuses the read. Every read of one lock asks for its token too, which never changes, so a caller
+ * reading many commitments hands over the token it already read.
  */
 export async function readBacking(
   client: Client,
   lock: Address,
   commitmentId: Hex,
   side: 'buyer' | 'supplier',
-  options: { blockNumber?: bigint } = {},
+  options: { blockNumber?: bigint; token?: Address } = {},
 ): Promise<LockedBacking | null> {
   const at = options.blockNumber === undefined ? {} : { blockNumber: options.blockNumber }
   const [c, token] = await Promise.all([
@@ -208,7 +209,8 @@ export async function readBacking(
       args: [commitmentId, SIDE_CODES[side]],
       ...at,
     }),
-    readContract(client, { address: lock, abi: LOCK_ABI, functionName: 'token', ...at }),
+    options.token ??
+      readContract(client, { address: lock, abi: LOCK_ABI, functionName: 'token', ...at }),
   ])
   if (c.state === 0) return null
   const state = RAIL_STATES[c.state]

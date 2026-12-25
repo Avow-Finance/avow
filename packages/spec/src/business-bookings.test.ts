@@ -25,7 +25,7 @@ const booking = (n: string, change: Partial<BusinessBooking> = {}): BusinessBook
   cancelledAt: null,
   ...change,
 })
-const read = (bookings: unknown[], rest: object = { more: false }) =>
+const read = (bookings: unknown[], rest: object = { next: null }) =>
   parseBusinessBookings(JSON.parse(JSON.stringify(toWire({ bookings, ...rest }))))
 
 describe("what all of a business's agents booked", () => {
@@ -34,8 +34,9 @@ describe("what all of a business's agents booked", () => {
       booking('a'),
       booking('b', { subject: null, agent: { key, name: null }, cancelledAt: START + 5n }),
     ]
-    expect(read(bookings, { more: true })).toEqual({ ok: true, value: { bookings, more: true } })
-    expect(read([])).toEqual({ ok: true, value: { bookings: [], more: false } })
+    const next = { asOf: START, releaseDate: START + 9n, commitmentId: id('b') }
+    expect(read(bookings, { next })).toEqual({ ok: true, value: { bookings, next } })
+    expect(read([])).toEqual({ ok: true, value: { bookings: [], next: null } })
   })
 
   it('refuses the whole list when one booking is wrong, listed twice or carries more', () => {
@@ -50,6 +51,7 @@ describe("what all of a business's agents booked", () => {
     ]
     for (const b of wrong) expect(read([booking('a'), b]).ok).toBe(false)
     expect(read([booking('a')], {}).ok).toBe(false)
+    expect(read([booking('a')], { next: 'more' }).ok).toBe(false)
     const many = Array.from({ length: BUSINESS_BOOKINGS_MAX + 1 }, (_, i) => booking(`${i}`))
     expect(read(many).ok).toBe(false)
   })

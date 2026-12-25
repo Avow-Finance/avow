@@ -320,7 +320,7 @@ describe('the commitments tool', () => {
     const avow = (path: string) => {
       asked.push(path)
       return path === SANDBOX_PATHS.businessBookings
-        ? json({ bookings: [], more: false })
+        ? json({ bookings: [], next: null })
         : noRoute()
     }
     const own = await agent(avow).call('commitments', {})
