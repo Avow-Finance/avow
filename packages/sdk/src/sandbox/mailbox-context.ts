@@ -16,6 +16,8 @@ import {
   agentRequestKey,
   avowRequests,
   httpAvowApi,
+  newReadCursor,
+  type ReadCursor,
   requestSupplierAuthorization,
   signingRequestKey,
 } from '../http.js'
@@ -33,6 +35,7 @@ import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from './store.js'
 import { loadSupplierItem, type SupplierItem } from './supplier-key.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
+import { pauseUnlessTold } from './told.js'
 import { trustedChainReader, trustedLockReaders } from './trusted-readers.js'
 
 /**
@@ -352,14 +355,16 @@ type Staged = { orderId: string } & (
 )
 
 /**
- * Waits for the supplier to accept a funded order, under the lock's rules, reading the order again
- * every so often. Past the lock's deadline the reserve goes back, and the wait ends as missed.
+ * Waits for the supplier to accept a funded order, under the lock's rules. Each read is held by
+ * Avow until the order changes, and where a deployment holds no reads the order is read again
+ * every `every`. Past the lock's deadline the reserve goes back, and the wait ends as missed.
  */
 export async function awaitAccepted<Order extends Staged>(
   from: Order,
-  read: (orderId: string) => Promise<Order>,
+  read: (orderId: string, cursor: ReadCursor) => Promise<Order>,
   every: number,
   signal?: AbortSignal,
+  cursor: ReadCursor = newReadCursor(),
 ): Promise<
   | { ok: true; order: Order; acceptedIn: Hex | null }
   | { ok: false; reason: 'acceptance.missed' | 'message.invalid'; order: Order }
@@ -368,8 +373,8 @@ export async function awaitAccepted<Order extends Staged>(
   const acceptBy = current.status === 'reserved' ? current.reserve.acceptBy : 0n
   while (current.status === 'reserved') {
     if (systemClock() > acceptBy) return { ok: false, reason: 'acceptance.missed', order: current }
-    await pause(every, signal)
-    current = await read(current.orderId)
+    await pauseUnlessTold(cursor, every, signal)
+    current = await read(current.orderId, cursor)
   }
   if (current.status !== 'accepted') return { ok: false, reason: 'message.invalid', order: current }
   return { ok: true, order: current, acceptedIn: current.acceptedIn }
@@ -379,7 +384,8 @@ export async function awaitAccepted<Order extends Staged>(
 export type InboxRead = { ok: true; orders: number } | { ok: false; error: unknown }
 
 /**
- * Reads an inbox every few seconds and takes each order's next step, until the signal stops it. An
+ * Reads an inbox every few seconds, and sooner when `rest` hears of news, and takes each order's
+ * next step, until the signal stops it. An
  * order the handler declines is left to lapse, and a step that throws goes to `onError` and is
  * tried again on the next read. A read that fails goes to `onRead` and is tried again too. Once
  * the signal stops it, it finishes the step it's on and starts no other. Nothing wakes this when it
@@ -394,6 +400,11 @@ export async function listenFor<Order extends Staged, Step>(p: {
   onRead?: ((read: InboxRead) => void) | undefined
   every?: number | undefined
   signal?: AbortSignal | undefined
+  /**
+   * How the loop rests between two reads, a pause of `every` when left out. A rest that ends early
+   * when the inbox changes takes an order up when it arrives, and still reads every `every`.
+   */
+  rest?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined
 }): Promise<void> {
   for (;;) {
     if (p.signal?.aborted) return
@@ -415,6 +426,6 @@ export async function listenFor<Order extends Staged, Step>(p: {
         .sell(order, (step) => p.onStep?.(order, step))
         .catch((error: unknown) => p.onError?.(order, error))
     }
-    await pause(p.every ?? 5000, p.signal).catch(() => {})
+    await (p.rest ?? pause)(p.every ?? 5000, p.signal).catch(() => {})
   }
 }

@@ -34,6 +34,10 @@ import {
   type SupplierAuthorizationAnswer,
   sandboxLimitText,
   signApiRequest,
+  VERSION_HEADER,
+  WAIT_AFTER_HEADER,
+  WAIT_HEADER,
+  WAIT_SECONDS_MAX,
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
 import type { PrivateKeyAccount } from 'viem/accounts'
@@ -234,7 +238,41 @@ export interface AvowRequest<T> {
    * name, and the audience that request was signed for.
    */
   read: (json: unknown, sent: { digest: Hex; audience: string }) => Parsed<T>
+  /**
+   * Where this resource's reads stand, for a read that can wait. With one, the request asks Avow
+   * to hold it until its answer differs from the last one the cursor saw, and the cursor keeps the
+   * new answer's version. Use one cursor for one path, and only for a read, which changes nothing.
+   */
+  cursor?: ReadCursor
+  /**
+   * The most a read with a cursor waits on Avow, in milliseconds, `WAIT_SECONDS_MAX` seconds when
+   * left out and never more. With 0 Avow answers at once and still says the answer's version, for
+   * a caller that only wants to know where its next wait starts.
+   */
+  waitMs?: number
+  /** Stops the request, which then throws the signal's reason and is never sent again. */
+  signal?: AbortSignal
 }
+
+/**
+ * Where one resource's reads stand. `fresh` before any read. `told` once Avow's last answer
+ * carried a version, so it holds the next read until there's news. `untold` when the last answer
+ * carried none, from a deployment that holds no reads or one too busy to hold this one, so the
+ * caller pauses before it reads again.
+ */
+export interface ReadCursor {
+  state: 'fresh' | 'told' | 'untold'
+  /** The version of the last answer that carried one, which the next read waits past. */
+  version: string | null
+  /** When the last answer came, in epoch milliseconds, or 0 before any. */
+  readAt: number
+}
+
+/** A cursor for a resource nobody has read yet. */
+export const newReadCursor = (): ReadCursor => ({ state: 'fresh', version: null, readAt: 0 })
+
+/** How long past the seconds it asked Avow to wait an attempt is given, in milliseconds. */
+const HELD_ATTEMPT_MARGIN = 10_000
 
 /** The agent's access key as a request signer: its own address and its bare signature. */
 export function agentRequestKey(key: AgentKey): RequestKey {
@@ -322,7 +360,25 @@ export function avowRequests(config: AvowRequestConfig) {
     }
   }
 
-  return async function send<T>({ domain, path, body: value, read }: AvowRequest<T>): Promise<T> {
+  return async function send<T>(sent: AvowRequest<T>): Promise<T> {
+    const { domain, path, body: value, read, cursor, signal } = sent
+    // A read with a cursor asks Avow to hold it. The headers are outside the signature, and a
+    // deployment from before waiting reads ignores them and answers at once.
+    const waitSeconds = Math.min(
+      WAIT_SECONDS_MAX,
+      Math.max(0, Math.ceil((sent.waitMs ?? WAIT_SECONDS_MAX * 1000) / 1000)),
+    )
+    const waitHeaders: Record<string, string> = cursor
+      ? {
+          [WAIT_HEADER]: String(waitSeconds),
+          ...(cursor.version === null ? {} : { [WAIT_AFTER_HEADER]: cursor.version }),
+        }
+      : {}
+    // An attempt Avow may hold gets the seconds it asked for and a margin before it's abandoned.
+    const timeout =
+      cursor?.version == null || waitSeconds === 0
+        ? attemptTimeout
+        : Math.max(attemptTimeout, waitSeconds * 1000 + HELD_ATTEMPT_MARGIN)
     // Read when each request goes, since an MCP server learns its client after it has started.
     const client = clientLabelOf(config.client ?? requestClient)
     const clientHeader: Record<string, string> = client ? { [CLIENT_HEADER]: client } : {}
@@ -350,13 +406,16 @@ export function avowRequests(config: AvowRequestConfig) {
           method: 'POST',
           headers: {
             ...config.headers,
+            ...waitHeaders,
             authorization,
             'content-type': 'application/json',
             ...clientHeader,
           },
           body,
           redirect: 'error',
-          signal: AbortSignal.timeout(attemptTimeout),
+          signal: signal
+            ? AbortSignal.any([AbortSignal.timeout(timeout), signal])
+            : AbortSignal.timeout(timeout),
         })
         const json = readJson(await response.text())
         lastStatus = response.status
@@ -367,7 +426,15 @@ export function avowRequests(config: AvowRequestConfig) {
           lastReason = null
         } else if (response.ok) {
           const answer = read(json, { digest, audience })
-          if (answer.ok) return answer.value
+          if (answer.ok) {
+            if (cursor) {
+              const version = response.headers.get(VERSION_HEADER)
+              cursor.state = version === null ? 'untold' : 'told'
+              if (version !== null) cursor.version = version
+              cursor.readAt = Date.now()
+            }
+            return answer.value
+          }
           throw new AvowApiError(`Avow's answer can't be used: ${describeReason(answer.reason)}`, {
             status: lastStatus,
             reason: answer.reason,
@@ -399,6 +466,8 @@ export function avowRequests(config: AvowRequestConfig) {
         }
       } catch (e) {
         if (e instanceof AvowApiError) throw e
+        // Stopped by its caller, so it isn't sent again.
+        if (signal?.aborted) throw signal.reason
         last = `Avow's API didn't answer: ${describe(e)}`
         lastStatus = 0
         lastReason = null
@@ -419,6 +488,7 @@ export function avowRequests(config: AvowRequestConfig) {
         waitMs: wait,
       })
       await sleep(wait)
+      if (signal?.aborted) throw signal.reason
       wait = Math.min(wait * 2, MAX_WAIT)
     }
   }

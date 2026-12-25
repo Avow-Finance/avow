@@ -13,8 +13,9 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual } from 'viem'
-import { AvowApiError, avowRequests, routeAbsent } from '../http.js'
+import { AvowApiError, avowRequests, newReadCursor, routeAbsent } from '../http.js'
 import { openRequestKey } from './connect.js'
+import { pauseUnlessTold } from './told.js'
 
 /**
  * How a buying agent whose person has no business yet asks a seller once for a firm quote, and
@@ -92,8 +93,10 @@ const sameAsk = (a: FirmQuoteAsk, b: FirmQuoteAsk) =>
   canonicalJson(toWire(a)) === canonicalJson(toWire(b))
 
 /**
- * Asks Avow's sandbox, signed by `keyHex` under the factory, and reads the ask every `every`
- * milliseconds until the seller answers or `waitMs` passes. A refusal Avow gives with a reason is
+ * Asks Avow's sandbox, signed by `keyHex` under the factory, and reads the ask until the seller
+ * answers or `waitMs` passes. Avow holds each read until the ask changes, so the answer is heard
+ * when the seller gives it, and where a deployment holds no reads the ask is read every `every`
+ * milliseconds. A refusal Avow gives with a reason is
  * reported as refused, with that reason, and an answer it can't use, such as one for another key or
  * another ask than the one sent, as unusable, so neither reads as a seller that didn't answer.
  */
@@ -126,15 +129,21 @@ export function sandboxFirmQuoteAsker(o: {
           body: ask,
           read: readStanding,
         })
+        const cursor = newReadCursor()
         for (let waited = 0; standing.answer.kind === 'waiting' && waited < waitMs; ) {
-          await sleep(every)
-          waited += every
+          const before = Date.now()
+          const paused = await pauseUnlessTold(cursor, every, undefined, sleep)
           standing = await send({
             domain: factory,
             path: SANDBOX_PATHS.firmQuoteAsk(standing.id),
             body: {},
             read: readStanding,
+            cursor,
+            // Never held past the time this agent waits for its seller.
+            waitMs: waitMs - waited,
           })
+          // A pause counts as the caller's `every`, and a read Avow held as the time it took.
+          waited += paused ? every : Math.max(1, Date.now() - before)
         }
       } catch (error) {
         // A deployment from before firm quotes has no such route.

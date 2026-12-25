@@ -63,6 +63,8 @@ import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
 import {
   AvowApiError,
   agentRequestKey,
+  newReadCursor,
+  type ReadCursor,
   refusedOutright,
   routeAbsent,
   signingRequestKey,
@@ -157,6 +159,7 @@ import {
 } from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
+import { pauseUnlessTold, restUntilNews, type WatchedInbox, watchedInbox } from './told.js'
 import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
 import { loadWantPreference } from './want-pick.js'
@@ -200,6 +203,9 @@ export const SERVICE_ORDERS_UNSERVED = "This Avow sandbox doesn't carry service 
  * A request to the mailbox, with the answer of a sandbox that has no route for service orders said
  * plainly. Any other failure passes through as it came, a missing order included.
  */
+/** Takes whatever Avow answered, for a read whose answer only its version matters of. */
+const anyAnswer = () => ({ ok: true as const, value: null })
+
 const carried = <T>(sent: Promise<T>): Promise<T> =>
   sent.catch((error: unknown) => {
     throw routeAbsent(error) ? new Error(SERVICE_ORDERS_UNSERVED) : error
@@ -858,6 +864,14 @@ export interface SandboxServices {
    */
   firmQuoteInbox(): Promise<FirmQuoteAskStanding[]>
   /**
+   * Rests for `ms` between two passes over the inboxes, and ends the rest early when the order
+   * inbox, the thread inbox or the firm quote inbox changes, each of them once this agent has read
+   * it. Avow holds a read of each until it does. Where a deployment holds no reads, it rests the
+   * whole `ms`, so a loop that calls it reads as often as one that paused. It rejects with the
+   * signal's reason once it aborts.
+   */
+  untilNews(ms: number, signal?: AbortSignal): Promise<void>
+  /**
    * Answers one firm quote ask, only when `policy.firmQuotes` opts in, with one quote signed at the
    * price the bargaining rule picks, or a decline its buyer may hear, after the offer and every
    * check of the seller's mandate pass. The quote holds no capacity and records no sale. Where Avow
@@ -1504,11 +1518,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   const unfinished = async () => (await kept()).buying
 
-  /** Reads an order with the agent's key, or for a seller with its signing key. */
-  const read = (orderId: string) => {
+  /**
+   * Reads an order with the agent's key, or for a seller with its signing key. With a cursor,
+   * Avow holds the read until the order differs from the one the cursor last saw.
+   */
+  const read = (orderId: string, cursor?: ReadCursor, signal?: AbortSignal) => {
     const path = SANDBOX_PATHS.serviceOrder(orderId)
+    const waits = { ...(cursor ? { cursor } : {}), ...(signal ? { signal } : {}) }
     return carried(
-      asAgent({ domain, path, body: {}, read: orderReader }).catch((error: unknown) => {
+      asAgent({ domain, path, body: {}, read: orderReader, ...waits }).catch((error: unknown) => {
         const unknown = error instanceof AvowApiError && error.status === 404
         if (!unknown || !sells) throw error
         return context.needSupplier().asSupplier({ domain, path, body: {}, read: orderReader })
@@ -1535,7 +1553,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     return withdrawn
   }
 
-  async function readThread(orderId: string): Promise<ReadThread> {
+  async function readThread(orderId: string, cursor?: ReadCursor): Promise<ReadThread> {
+    const waits = cursor ? { cursor } : {}
     const read = (json: unknown) => {
       const order = parseThreadOrder(json)
       return order
@@ -1547,13 +1566,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // side from the lock a read is signed under. Under any lock but the buyer's it reads only a
     // seller's signing key, so it answers an agent key there as a signer it doesn't know, and it
     // answers a thread it doesn't hold as an order it doesn't know. Every other refusal stands.
-    const order = await asAgent({ domain, path, body: {}, read }).catch((error: unknown) => {
-      const notBuyer =
-        error instanceof AvowApiError &&
-        (error.status === 404 || error.reason === 'request.signer_unknown')
-      if (!notBuyer || !sells) throw error
-      return context.needSupplier().asSupplier({ domain, path, body: {}, read })
-    })
+    const order = await asAgent({ domain, path, body: {}, read, ...waits }).catch(
+      (error: unknown) => {
+        const notBuyer =
+          error instanceof AvowApiError &&
+          (error.status === 404 || error.reason === 'request.signer_unknown')
+        if (!notBuyer || !sells) throw error
+        return context.needSupplier().asSupplier({ domain, path, body: {}, read, ...waits })
+      },
+    )
     const threadDomain = { chainId: order.buyer.chainId, verifyingContract: order.buyer.lock }
     return { order, problem: threadProblem(order.thread, threadDomain) }
   }
@@ -1605,10 +1626,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     }
     // Sending again builds new terms, so only an order this call built itself, at no given moment.
     const mayOrderAgain = !('resume' in p) && p.builtAt === undefined
+    // Avow holds each read of the order until it changes, so the seller's quote and its acceptance
+    // are heard when they land. An order sent again is another order, with a cursor of its own.
+    let cursor = newReadCursor()
     for (;;) {
       while (current.status === 'requested') {
-        await pause(every, p.signal)
-        current = await read(mine.orderId)
+        await pauseUnlessTold(cursor, every, p.signal)
+        current = await read(mine.orderId, cursor, p.signal)
       }
       if (current.status !== 'expired' || current.quote !== null || !purchase) break
       const now = systemClock()
@@ -1639,6 +1663,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       )
       await finish(replaces)
       mine = again.request
+      cursor = newReadCursor()
       current = again.order
       purchase = again.purchase ?? purchase
       p.onStep?.({ step: 'ordered_again', order: current, replaces, purchase: purchase.first })
@@ -1657,7 +1682,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       if ('reason' in funded) return end(funded)
       current = funded.order
     }
-    return end(await awaitAcceptance(current, every, p))
+    return end(await awaitAcceptance(current, every, p, cursor))
   }
 
   /** Checks the quote and funds it, unless the lock already holds it, and tells the mailbox. */
@@ -1774,8 +1799,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     from: ServiceOrder,
     every: number,
     p: Parameters<SandboxServices['buy']>[0],
+    cursor: ReadCursor,
   ): Promise<ServiceBuyOutcome> {
-    const waited = await awaitAccepted(from, read, every, p.signal)
+    const waited = await awaitAccepted(
+      from,
+      (orderId, at) => read(orderId, at, p.signal),
+      every,
+      p.signal,
+      cursor,
+    )
     if (!waited.ok) return waited
     await intents.accepted(from.commitmentId)
     p.onStep?.({ step: 'accepted', acceptedIn: waited.acceptedIn })
@@ -1783,6 +1815,26 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
 
   // The supplier's side.
+
+  /**
+   * The three lists a selling agent reads, each with where its reads stand. A pass reads a list at
+   * once and notes its version, and the rest between passes ends early when one of them changes.
+   */
+  const heldInbox = (path: string) =>
+    watchedInbox((cursor, waitMs, signal) =>
+      context
+        .needSupplier()
+        .asSupplier({ domain, path, body: {}, read: anyAnswer, cursor, waitMs, signal }),
+    )
+  const watched = {
+    orders: heldInbox(SANDBOX_PATHS.serviceInbox),
+    threads: heldInbox(SANDBOX_PATHS.threadInbox),
+    asks: heldInbox(SANDBOX_PATHS.firmQuoteInbox),
+  }
+  /** What a pass's own read of a list carries: its cursor, and no wait. */
+  const seenAt = (inbox: WatchedInbox) => ({ cursor: inbox.cursor, waitMs: 0 })
+  const untilNews = (ms: number, signal?: AbortSignal) =>
+    restUntilNews(Object.values(watched), ms, signal)
 
   async function inbox(): Promise<ServiceOrder[]> {
     const { asSupplier } = context.needSupplier()
@@ -1795,6 +1847,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           const read = parseServiceInbox(json)
           return read ? { ok: true, value: read.orders } : { ok: false, reason: 'message.invalid' }
         },
+        ...seenAt(watched.orders),
       }),
     )
   }
@@ -2158,7 +2211,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const quotes = async () => (await kept()).quoted
 
   const listen = (p: Parameters<SandboxServices['listen']>[0] = {}) =>
-    listenFor<ServiceOrder, ServiceSellStep>({ ...p, inbox, sell })
+    listenFor<ServiceOrder, ServiceSellStep>({ ...p, inbox, sell, rest: untilNews })
 
   // A thread's moves, built and checked here and signed by the side that makes them.
   let buyerChecks: Promise<SandboxAgent> | null = null
@@ -2512,6 +2565,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         const read = parseThreadInbox(json)
         return read ? { ok: true, value: read.orders } : { ok: false, reason: 'message.invalid' }
       },
+      ...seenAt(watched.threads),
     }).catch((error: unknown) => {
       if (routeAbsent(error)) return []
       throw error
@@ -2561,6 +2615,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           ? { ok: true, value: read.data.asks }
           : { ok: false, reason: 'message.invalid' }
       },
+      ...seenAt(watched.asks),
     }).catch((error: unknown) => {
       if (routeAbsent(error)) return []
       throw error
@@ -2651,7 +2706,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           (error: unknown) => p.onFirmQuoteError?.(ask, error),
         )
       }
-      await pause(p.every ?? 5000, p.signal).catch(() => {})
+      await untilNews(p.every ?? 5000, p.signal).catch(() => {})
     }
   }
 
@@ -2673,6 +2728,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const threads = listenFor<ThreadOrder, ThreadSellStep>({
       ...rest,
       inbox: threadInbox,
+      rest: untilNews,
       sell: (order, onStep) => sellingThreads.sellThread(order, onStep, policy),
     })
     // A seller that never opted in reads no firm quote ask, and so answers none.
@@ -2799,6 +2855,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     sellThread: sellingThreads.sellThread,
     listenThreads,
     firmQuoteInbox,
+    untilNews,
     sellFirmQuote,
     answerFirmQuotes,
   }
