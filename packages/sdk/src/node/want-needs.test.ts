@@ -53,7 +53,10 @@ describe('an agent whose person approved one booking, asked for another', () => 
     ['another seller', RESERVE, want, 'mandate.supplier_not_allowed'],
   ])('says so first and names no limit to raise, with %s', async (_, open, w, code) => {
     const sellers = w === h100Want ? { sellers: tinderbrook } : {}
-    const { choice, lines, facts } = await asked({ mandate: oneBookingMandate, open, ...sellers }, w)
+    const { choice, lines, facts } = await asked(
+      { mandate: oneBookingMandate, open, ...sellers },
+      w,
+    )
     expect(lines[0]).toBe(opens)
     expect(lines[1]).toMatch(
       /^The new agent is one made with npx avow-sandbox init .+, and its connect tool gets the link you approve it on\.$/,

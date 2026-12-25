@@ -294,7 +294,11 @@ function refusalWords(r: WantRefusal): string {
  * One change that lets a refused offer through, as a sentence of what the business would do. The
  * seller is named as every answer names one, and a price limit with the two layers that hold it.
  */
-export function wantChangeSentence(c: WantChange, seller: SellerOf, offsetMinutes?: number): string {
+export function wantChangeSentence(
+  c: WantChange,
+  seller: SellerOf,
+  offsetMinutes?: number,
+): string {
   const layers = "a limit the SDK's check and Avow's API hold it to"
   const to = (dollars: number) => formatUsd(fromDollars(dollars))
   switch (c.kind) {
@@ -332,7 +336,8 @@ const anotherAgentWords = (anotherAgent: string): string =>
   `The new agent is ${anotherAgent}, and its connect tool gets the link you approve it on.`
 
 /** The code a check refused with and where it's explained, after everything a person reads. */
-const codeWords = (code: ReasonCode): string => `Reason code ${code}, explained at ${reasonUrl(code)}`
+const codeWords = (code: ReasonCode): string =>
+  `Reason code ${code}, explained at ${reasonUrl(code)}`
 
 /**
  * What an agent set up for one booking says when it's asked for another. Its key can never hold
@@ -377,9 +382,7 @@ function liftLines(
   anotherAgent: string,
 ): string[] {
   const { lift, best } = choice
-  const said = lift.changes.map((c) =>
-    wantChangeSentence(c, best.candidate, want.offsetMinutes),
-  )
+  const said = lift.changes.map((c) => wantChangeSentence(c, best.candidate, want.offsetMinutes))
   const n = lift.changes.length
   if (lift.request) {
     return [

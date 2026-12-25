@@ -172,9 +172,9 @@ export function setupBookingMandateProblem(
 
 /**
  * Whether a buyer's mandate is shaped as a setup that approves one booking lands it: a first
- * mandate, replacing none, that names one supplier for services alone, holds one figure as its most
- * for one commitment and its most held at once, hands every reserve to a person, and gives the
- * agent's key one limit that never refills. An agent with one funds the booking its setup approved
+ * mandate, replacing none, that names one supplier, holds one figure as its most for one
+ * commitment and its most held at once, hands every reserve to a person, and gives the agent's key
+ * one limit that never refills. An agent with one funds the booking its setup approved
  * and no other. It reads the mandate alone, as `isSetupBudgetMandate` does. Read it on the first
  * mandate in a key's chain, the one the key was put on with, since a replacement never refills the
  * key.
@@ -182,12 +182,7 @@ export function setupBookingMandateProblem(
 export function isSetupBookingMandate(
   m: Pick<
     Mandate,
-    | 'approvalRule'
-    | 'capOpenReserves'
-    | 'capPerCommitment'
-    | 'categories'
-    | 'paymentLimits'
-    | 'suppliers'
+    'approvalRule' | 'capOpenReserves' | 'capPerCommitment' | 'paymentLimits' | 'suppliers'
   > & { replaces?: unknown },
 ): boolean {
   const [limit, ...more] = m.paymentLimits
@@ -195,8 +190,6 @@ export function isSetupBookingMandate(
     m.replaces === undefined &&
     m.approvalRule.kind === 'always' &&
     m.suppliers.length === 1 &&
-    m.categories.length === 1 &&
-    m.categories[0] === SERVICE_CATEGORY &&
     m.capPerCommitment === m.capOpenReserves &&
     limit?.period === 0n &&
     more.length === 0

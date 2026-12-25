@@ -400,7 +400,9 @@ describe("checking a service order before it's sent", () => {
     expect(await agent.checkOrder({ ...order, assumeSigned: both })).toMatchObject({
       passes: true,
     })
-    expect(await agent.checkOrder({ ...order, assumeSigned: { ...both, expiry: 1n } })).toMatchObject({
+    expect(
+      await agent.checkOrder({ ...order, assumeSigned: { ...both, expiry: 1n } }),
+    ).toMatchObject({
       passes: false,
       code: 'mandate.expired',
     })

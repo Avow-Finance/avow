@@ -1648,7 +1648,9 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       changes: [{ kind: 'name_supplier', supplier: testPing.supplier }],
       request: { kind: 'change', add_suppliers: [testPing.supplier] },
     })
-    expect(asked.text).toMatch(/^1 ping, by .+\n\nThe line above .+\n\nThis agent's limits don't allow this booking, so nothing was booked\./s)
+    expect(asked.text).toMatch(
+      /^1 ping, by .+\n\nThe line above .+\n\nThis agent's limits don't allow this booking, so nothing was booked\./s,
+    )
     expect(asked.text).toContain('call request_change with these arguments')
     expect(asked.text).toContain('Test Seller One (test business)')
     expect(asked.text).toContain('Nothing was asked yet.')

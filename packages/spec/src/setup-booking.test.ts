@@ -7,8 +7,8 @@ import {
   setupCompletionBookingProblem,
 } from './setup-approval.js'
 import {
-  isSetupBookingMandate,
   BOUND_SIGNATURE,
+  isSetupBookingMandate,
   type SetupBooking,
   sameSetupBooking,
   setupBookingApprovalExpiry,
@@ -191,7 +191,6 @@ describe('isSetupBookingMandate', () => {
     ['one that replaced another', { replaces: SALT }],
     ['a rule of never', { approvalRule: { kind: 'never' } }],
     ['two suppliers', { suppliers: [...mandate.suppliers, 'sandbox-other'] }],
-    ['compute', { categories: ['compute'] }],
     ['more held at once than for one', { capOpenReserves: mandate.capOpenReserves + 1n }],
     [
       'a daily limit',

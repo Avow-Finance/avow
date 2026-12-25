@@ -1029,9 +1029,7 @@ export function wantSetupTool(o: {
         told.text,
         // A setup its person moved carried quotes that went before that business approved this agent.
         ...withdrawnWords(pending.withdrawnQuotes ?? []),
-        moved
-          ? movedWords(businessId)
-          : `This agent is connected to ${businessId}.`,
+        moved ? movedWords(businessId) : `This agent is connected to ${businessId}.`,
       ].join(' '),
     }
   }

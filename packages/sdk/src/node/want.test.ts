@@ -364,9 +364,7 @@ describe('what a want says when nothing was sent', () => {
       'mandate.supplier_not_allowed',
     )
     expect(wantRefusal({ kind: 'no_fit', listed: true, testSellers: true })).toBeNull()
-    expect(
-      wantFacts(needs, null, NOW),
-    ).toMatchObject({
+    expect(wantFacts(needs, null, NOW)).toMatchObject({
       status: 'needs_approval',
       best: {
         supplier: TINDERBROOK,
