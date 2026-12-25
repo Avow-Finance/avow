@@ -39,13 +39,13 @@ Each booking also comes with its receipt link, which anyone you send it to can o
 | Your lock | The state, the reserve, what's held, when cancelling is free and when the reserve comes back. It also records the key that funded each booking. The agent reads your business's own lock alone, whatever its folder says |
 | Your lock and the agent's folder | What was bought and when it's due. The folder keeps the words, and the answer uses them only when they match the terms hash on the lock |
 | The agent's folder | The seller, the price, when it booked and why it chose the seller. Its own count toward a limit over a period stands in where the deployment serves none, and the answer says so. When Avow's count can't be read, the answer says it doesn't know what's left |
-| Avow | The agent's newest limits, and what counts toward a limit over a period. It also records a late cancellation, which your lock never shows |
+| Avow | The agent's newest limits, and what counts toward a limit over a period. It also says which of the agent's own bookings you cancelled late, which your lock never shows. Such a booking still counts as open, since your lock holds its reserve until a charge is paid or the release date comes |
 
 ## What it can't tell you
 
 - **Your other agents.** An agent reads its own bookings alone, and its workers keep theirs in their own folders. Ask each agent.
 - **A reason nobody recorded.** An agent keeps a reason when `want`, a setup or an award chose the seller. An order from an offer you handed it holds none, and neither does a booking made before 0.18.0.
-- **A late cancellation the agent has no record of.** The agent's folder keeps one the sample run made. It says so as the folder's record, and still counts the booking as open, since your lock does. For any other accepted booking past free cancellation, it says it can't see whether you cancelled it late.
+- **A late cancellation, when Avow doesn't answer.** The agent asks Avow about each accepted booking of its own past free cancellation. When Avow doesn't answer, or your business stopped the agent, it uses the record its folder kept of one, and otherwise says it can't see whether you cancelled late. `avow-sandbox` up to 0.19.0 never asks, so it always says that.
 - **A booking another key funded.** The answer counts one agent key only. An agent you connect again gets a new key, and what its earlier key booked is on that key's own page in Avow's console. When the folder records such a booking, the answer says how many it left out and gives the link to that page. A new folder knows of none, so it says where to look.
 - **Anything a failed read left out.** The answer then says "I don't know" and counts what it couldn't read. It gives no total and never says there's nothing.
 
