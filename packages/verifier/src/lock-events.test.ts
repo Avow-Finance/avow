@@ -185,7 +185,11 @@ describe('tempoLockEventSource', () => {
         return r && { transactionHash: r.hash, blockNumber: hex(r.block), logs: whole(r) }
       }
       if (method !== 'eth_getLogs') throw new Error(`Not a method this node has: ${method}`)
-      const { topics = [], fromBlock, toBlock } = first as {
+      const {
+        topics = [],
+        fromBlock,
+        toBlock,
+      } = first as {
         topics?: (Hex | Hex[] | null)[]
         fromBlock: Hex
         toBlock: Hex
@@ -193,7 +197,9 @@ describe('tempoLockEventSource', () => {
       return held
         .filter((r) => r.block >= Number(fromBlock) && r.block <= Number(toBlock))
         .flatMap(whole)
-        .filter((l) => topics.every((t, i) => t === null || [t].flat().includes(l.topics[i] as Hex)))
+        .filter((l) =>
+          topics.every((t, i) => t === null || [t].flat().includes(l.topics[i] as Hex)),
+        )
     }
     const client = createClient({ transport: custom({ request }, { retryCount: 0 }) })
     return { source: tempoLockEventSource(client, 42431), asked }
