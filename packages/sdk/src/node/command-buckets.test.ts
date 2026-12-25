@@ -396,7 +396,7 @@ describe('mcp add with nothing choosing its agent', () => {
     expect(words).toBe(
       [
         `mcp add gives a client the agent kept in this folder's .avow, and ${work} keeps none, so it adds nothing.`,
-        'For your main agent, run npx avow-sandbox init claude-code.',
+        'For your main agent, run npx avow-sandbox init --name agent claude-code.',
         'For an agent just for this project, run npx avow-sandbox init --name <name> claude-code.',
       ].join('\n'),
     )

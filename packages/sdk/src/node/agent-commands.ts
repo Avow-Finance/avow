@@ -415,7 +415,7 @@ function listAgents(deps: AgentCommandDeps): number {
       return h.at === 'agent' && h.agent.kind === 'home' && h.agent.name === name
     }).map((c) => CLIENT_NAMES[c])
   if (names.length === 0) {
-    deps.print('You have no named agents yet. npx avow-sandbox@latest init makes one.')
+    deps.print('You have no named agents yet. npx avow-sandbox agent create <name> makes one.')
   } else {
     deps.print(`Your agents, kept in ${agentsRoot(deps.home)}:`)
     const width = Math.max(...names.map((n) => n.length))

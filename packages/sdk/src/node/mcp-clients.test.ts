@@ -569,18 +569,21 @@ describe('what mcp add says to ask the agent next', () => {
 
 describe('the folder mcp add runs in', () => {
   it('sends a person who ran it in their home folder to init or a new empty folder', () => {
-    expect(folderNote('/Users/someone', '/Users/someone')).toContain(
-      'Run npx avow-sandbox init instead, which keeps a named agent apart in .avow/agents, or make a new empty folder for the agent and run this command there.',
+    expect(folderNote('cursor', '/Users/someone', '/Users/someone')).toContain(
+      'Run npx avow-sandbox init --name <name> cursor instead, which keeps a named agent apart in .avow/agents, or make a new empty folder for the agent and run this command there.',
     )
-    expect(folderNote('/Users/someone/', '/Users/someone')).not.toBeNull()
-    expect(folderNote('/Users/someone/avow-agent', '/Users/someone')).toBeNull()
+    expect(folderNote('cursor', '/Users/someone/', '/Users/someone')).not.toBeNull()
+    expect(folderNote('cursor', '/Users/someone/avow-agent', '/Users/someone')).toBeNull()
   })
 
   it('says nothing about the folder when the add failed', () => {
     const home = '/Users/someone'
     const ok = { ok: true, message: 'Added.' }
-    expect(addedLines(ok, home, home)).toEqual(['Added.', folderNote(home, home)])
-    expect(addedLines({ ok: false, message: 'Failed.' }, home, home)).toEqual(['Failed.'])
-    expect(addedLines(ok, `${home}/avow-agent`, home)).toEqual(['Added.'])
+    expect(addedLines(ok, 'cursor', home, home)).toEqual([
+      'Added.',
+      folderNote('cursor', home, home),
+    ])
+    expect(addedLines({ ok: false, message: 'Failed.' }, 'cursor', home, home)).toEqual(['Failed.'])
+    expect(addedLines(ok, 'cursor', `${home}/avow-agent`, home)).toEqual(['Added.'])
   })
 })
