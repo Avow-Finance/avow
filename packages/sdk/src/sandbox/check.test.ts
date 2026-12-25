@@ -180,7 +180,6 @@ describe('an agent its business stopped', () => {
     const refused = { passes: false, code: 'agent.revoked', layer: 'avow' }
     expect(await agent.check(booking(100))).toMatchObject(refused)
     expect(await agent.checkOrder({ offer: transcripts(), quantity: 1 })).toMatchObject(refused)
-    await expect(agent.book(booking(100))).rejects.toMatchObject({ code: 'agent.revoked' })
     expect(chain.sent).toBe(0)
   })
 

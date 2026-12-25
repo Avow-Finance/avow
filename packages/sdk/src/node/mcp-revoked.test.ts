@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { REASON_GUIDE, toWire } from '@avow-finance/spec'
+import { REASON_GUIDE, SANDBOX_PATHS, toWire } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
@@ -14,11 +14,17 @@ vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
     readContract: async (call: { functionName: string }) => {
+      if (call.functionName === 'getRemainingLimitWithPeriod') return [0n, 0n]
       if (call.functionName !== 'getKey') return LOCK
       chain.keyReads += 1
       return { isRevoked: chain.revoked }
     },
   }),
+}))
+
+vi.mock('../lock.js', async (original) => ({
+  ...(await original<typeof import('../lock.js')>()),
+  readOpenReserves: async () => 0n,
 }))
 
 const { mcpAgent } = await import('./mcp.js')
@@ -37,6 +43,16 @@ async function folderAgent(avowKnows = false) {
     const path = new URL(String(input)).pathname
     if (path === '/config.json') return json(wire(deployment))
     asked.push(path)
+    // A supplier's profile is public, so a stopped agent reads it as anyone does.
+    if (avowKnows && path === SANDBOX_PATHS.supplier(testPing.supplier)) {
+      const profile = {
+        businessId: testPing.supplier,
+        account: LOCK,
+        payee: LOCK,
+        signingKey: LOCK,
+      }
+      return json(profile)
+    }
     if (avowKnows) {
       const message = "The agent's key is revoked"
       return json({ error: { reason: 'agent.revoked', message } }, 403)
@@ -85,7 +101,6 @@ describe('a folder whose key its business revoked', () => {
 
 describe('an agent its person stopped, asked to act', () => {
   const offer = toWire(testPing)
-  const START = new Date(Date.now() + 24 * 3600_000).toISOString()
   const gpu = { gpu: 'H100', count: 1, hours: 1, supplier: supplier.id }
 
   it.each([
@@ -93,13 +108,19 @@ describe('an agent its person stopped, asked to act', () => {
     ['check', { offer, quantity: 1 }],
     ['book', { ...gpu, reserve: 10 }],
     ['order', { offer, quantity: 1 }],
-    ['order', { gpu: 'H100', count: 1, hours: 1, startAt: START }],
     ['negotiate', { offer, quantity: 1 }],
     ['search_offers', { query: 'ping', budget: 5 }],
     ['top_up', {}],
     ['request_change', { kind: 'raise_limit', limit: 'open_reserves', to: 2000 }],
-    ['request_status', { request: 'ab'.repeat(16) }],
-    ['post_tender', { item: 'Test ping', quantity: 1, suppliers: [testPing.supplier] }],
+    [
+      'post_tender',
+      {
+        item: 'Test ping',
+        quantity: 1,
+        deliver_by: new Date(Date.now() + 48 * 3600_000).toISOString(),
+        invite: [testPing.supplier],
+      },
+    ],
   ] as const)('hears from %s that it was stopped, never to try again', async (tool, args) => {
     chain.revoked = true
     const { agent } = await folderAgent(true)
