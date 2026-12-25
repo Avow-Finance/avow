@@ -657,8 +657,7 @@ export const approvalRequestJson = z
       // A booking is funded by the agent's reserve or the person's passkey. It has no change of its
       // own to land.
       .refine(
-        ({ status: s }) =>
-          s.state !== 'executing' && s.state !== 'failed',
+        ({ status: s }) => s.state !== 'executing' && s.state !== 'failed',
         'a booking has no change to land',
       )
       .refine(

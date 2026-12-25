@@ -119,7 +119,7 @@ describe('an order the mandate hands to a person', () => {
     })
   })
 
-  it("gives the approval back once the person approved it, and none under another mandate", async () => {
+  it('gives the approval back once the person approved it, and none under another mandate', async () => {
     await decide().catch(() => {})
     standing = approved()
     expect(await decide()).toMatchObject({ ok: true, humanApproval: { signature: '0x01' } })
@@ -131,7 +131,7 @@ describe('an order the mandate hands to a person', () => {
     [{ state: 'declined', at: NOW }, 'approval.human_required'],
     [{ state: 'expired', approvedAt: null }, 'approval_request.expired'],
     [{ state: 'stale', at: NOW }, 'approval_request.stale'],
-  ] as const)('ends with nothing funded when its request is %j', async (status, reason) => {
+  ] as const)('ends with nothing funded when its request ended, $1', async (status, reason) => {
     await decide().catch(() => {})
     standing = { status }
     expect(await decide()).toEqual({ ok: false, reason })

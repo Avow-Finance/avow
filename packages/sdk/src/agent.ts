@@ -1096,7 +1096,13 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
       }
       const allowed = await mandateResult(requestOf(a.commitmentId, supplier, a.category, terms))
       if (allowed.result === 'denied') return { ok: false, reason: allowed.reason }
-      const agreement = await signAsBuyer({ supplier, agreement: a, supplierSignature, terms, salt })
+      const agreement = await signAsBuyer({
+        supplier,
+        agreement: a,
+        supplierSignature,
+        terms,
+        salt,
+      })
       if (typeof agreement === 'string') return { ok: false, reason: agreement }
       return {
         ok: true,

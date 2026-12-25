@@ -10,6 +10,7 @@ import {
   describeReason,
   formatPeriod,
   formatUsd,
+  GPU_RESERVATION,
   isApprovalRequestId,
   isJobOfferVersion,
   isOrderId,
