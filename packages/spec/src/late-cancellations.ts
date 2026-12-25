@@ -45,15 +45,15 @@ export function parseLateCancellations(
   const waiting = new Set(asked.map((id) => id.toLowerCase()))
   const found: LateCancellation[] = []
   for (const { commitmentId, ...answer } of list.data.cancellations) {
-    if (!waiting.delete(commitmentId)) return INVALID
+    // This read cancels nothing, so every entry has to name the request that did.
+    if (!waiting.delete(commitmentId) || answer.cancelledBy === undefined) return INVALID
     const read = parseCancellationAnswer(answer, {
       ...deployment,
       commitmentId,
-      // This read cancels nothing, so an entry that names no request of its own is refused below.
+      // Never compared, since the entry names its own request.
       requestHash: commitmentId,
     })
     if (!read.ok) return read
-    if (!read.value.cancelledBy) return INVALID
     found.push({ commitmentId, cancelledAt: read.value.cancelledAt })
   }
   return { ok: true, value: found }

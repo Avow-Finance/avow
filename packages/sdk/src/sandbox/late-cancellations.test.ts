@@ -12,7 +12,7 @@ import { Account } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import { agentRequestKey } from '../http.js'
 import { deployment, domain } from '../test/sandbox-business.js'
-import { cancelledLateOf, lateCancellations } from './late-cancellations.js'
+import { lateCancellationSeen, lateCancellations } from './late-cancellations.js'
 
 const root = Account.fromSecp256k1(generatePrivateKey())
 const agentKey = Account.fromSecp256k1(generatePrivateKey(), { access: root.address })
@@ -93,14 +93,11 @@ describe('an agent asking Avow for its late cancellations', () => {
   })
 
   it("keeps the folder's record where Avow says nothing, or names none", () => {
-    expect(cancelledLateOf(undefined, undefined)).toEqual({
-      cancelledAt: null,
-      cancelledFrom: null,
-    })
-    expect(cancelledLateOf(null, undefined)).toEqual({ cancelledAt: null, cancelledFrom: 'avow' })
-    expect(cancelledLateOf(7n, 5n)).toEqual({ cancelledAt: 7n, cancelledFrom: 'avow' })
+    expect(lateCancellationSeen(undefined, undefined)).toEqual({ seen: 'unseen' })
+    expect(lateCancellationSeen(null, undefined)).toEqual({ seen: 'none' })
+    expect(lateCancellationSeen(7n, 5n)).toEqual({ seen: 'cancelled', at: 7n, from: 'avow' })
     for (const said of [undefined, null]) {
-      expect(cancelledLateOf(said, 5n)).toEqual({ cancelledAt: 5n, cancelledFrom: 'folder' })
+      expect(lateCancellationSeen(said, 5n)).toEqual({ seen: 'cancelled', at: 5n, from: 'folder' })
     }
   })
 })

@@ -35,9 +35,22 @@ let made = 0
 function record(
   item: string,
   state: RailState | 'unread',
-  o: Partial<SandboxCommitmentRecord> & { due?: bigint; freeUntil?: bigint } = {},
+  o: Partial<SandboxCommitmentRecord> & {
+    due?: bigint
+    freeUntil?: bigint
+    /** When it was cancelled late, as the folder kept it unless `avow` says Avow answered. */
+    cancelledAt?: bigint
+    /** Whether Avow answered about it, with a late cancellation or with none. */
+    avow?: boolean
+  } = {},
 ): SandboxCommitmentRecord {
-  const { due = at('2026-12-26T08:00:00Z'), freeUntil = NOW - 60n, ...rest } = o
+  const {
+    due = at('2026-12-26T08:00:00Z'),
+    freeUntil = NOW - 60n,
+    cancelledAt,
+    avow = false,
+    ...rest
+  } = o
   made += 1
   const over = ['released', 'charged', 'resolved', 'none'].includes(state)
   const read = state !== 'unread' && state !== 'none'
@@ -58,8 +71,10 @@ function record(
     state,
     reported: state === 'unread' ? null : state === 'charge_pending' || state === 'paused',
     held: state === 'unread' ? null : over ? 0 : 190,
-    cancelledAt: null,
-    cancelledFrom: rest.cancelledAt === undefined ? null : 'folder',
+    lateCancellation:
+      cancelledAt === undefined
+        ? { seen: avow ? 'none' : 'unseen' }
+        : { seen: 'cancelled', at: cancelledAt, from: avow ? 'avow' : 'folder' },
     mine: read ? true : null,
     fundedBy: read ? (o.mine === false ? EARLIER_KEY : THIS_KEY) : null,
     acceptBy: read ? NOW + 300n : null,
@@ -324,7 +339,7 @@ describe("what's due tomorrow", () => {
 
   it("says a late cancellation as Avow's record, and hedges nothing once Avow said there's none", () => {
     const due = at('2026-12-24T03:00:00Z')
-    const late = { cancelledAt: NOW - 30n, cancelledFrom: 'avow' as const }
+    const late = { cancelledAt: NOW - 30n, avow: true }
     const cancelled = answer([record('A', 'accepted', { due, ...late })])
     expect(cancelled.answers.dueTomorrow).toBe(
       'Nothing this agent booked is due tomorrow, Thu 24 Dec (UTC+9). This skips 1 Avow recorded as cancelled late.',
@@ -339,7 +354,7 @@ describe("what's due tomorrow", () => {
       open: true,
       fromAvow: ['cancelledLate'],
     })
-    const kept = answer([record('A', 'accepted', { due, cancelledFrom: 'avow' })])
+    const kept = answer([record('A', 'accepted', { due, avow: true })])
     expect(kept.answers.dueTomorrow).toMatch(/^1 booking is due tomorrow/)
     expect(kept.text).not.toContain('cancelled it late')
     expect(kept.commitments[0]).toMatchObject({ cancelledLate: 'no' })
@@ -629,8 +644,8 @@ describe('the spoken part', () => {
       () => record(long, 'accepted', { due, freeUntil: NOW + 60n }),
       () => record(long, 'accepted', { bought: null, price: null }),
       () => record('Short', 'accepted', { due, cancelledAt: NOW }),
-      () => record('Short', 'accepted', { due, cancelledAt: NOW, cancelledFrom: 'avow' }),
-      () => record(long, 'accepted', { due, cancelledFrom: 'avow' }),
+      () => record('Short', 'accepted', { due, cancelledAt: NOW, avow: true }),
+      () => record(long, 'accepted', { due, avow: true }),
       () => record('Short', 'accepted', { due: NOW - 90_000n, releaseDate: NOW }),
       () => record('Short', 'accepted', { due, reported: true }),
       () => record('Short', 'accepted', { due, mine: false }),

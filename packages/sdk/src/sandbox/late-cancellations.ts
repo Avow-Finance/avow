@@ -59,15 +59,25 @@ export async function lateCancellations(
 }
 
 /**
+ * What's known of a booking's late cancellation, which the lock never shows. `cancelled` is Avow's
+ * record of one, as Avow answered just now or as the folder kept it when Avow recorded it. `none`
+ * is Avow's answer, just now, that it holds none. `unseen` says nothing either way.
+ */
+export type LateCancellationSeen =
+  | { seen: 'cancelled'; at: bigint; from: 'avow' | 'folder' }
+  | { seen: 'none' }
+  | { seen: 'unseen' }
+
+/**
  * A booking's late cancellation from what Avow just said of it, undefined where it said nothing,
  * and what the folder kept. The folder keeps only what Avow told it, so one it holds stands even
  * where Avow's answer names none.
  */
-export function cancelledLateOf(
+export function lateCancellationSeen(
   said: bigint | null | undefined,
   kept: bigint | undefined,
-): { cancelledAt: bigint | null; cancelledFrom: 'avow' | 'folder' | null } {
-  if (said != null) return { cancelledAt: said, cancelledFrom: 'avow' }
-  if (kept !== undefined) return { cancelledAt: kept, cancelledFrom: 'folder' }
-  return { cancelledAt: null, cancelledFrom: said === null ? 'avow' : null }
+): LateCancellationSeen {
+  if (said != null) return { seen: 'cancelled', at: said, from: 'avow' }
+  if (kept !== undefined) return { seen: 'cancelled', at: kept, from: 'folder' }
+  return { seen: said === null ? 'none' : 'unseen' }
 }
