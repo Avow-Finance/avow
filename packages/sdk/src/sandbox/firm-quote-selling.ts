@@ -91,8 +91,23 @@ export interface FirmQuoteSellingDeps {
     standing: SellerStanding,
     sale: { askId: string; terms: ServiceTerms; offer: ServiceOfferVersion; buyer: string },
   ): Promise<void>
-  /** Sends the one answer to Avow. */
-  answer(id: string, body: FirmQuoteAnswerBody): Promise<void>
+  /**
+   * Whether this agent goes on to read the reserves a buyer's passkey funds on its quotes and
+   * accepts them, as a listener does. A quote is then sent saying so, and Avow lets a passkey fund
+   * only a quote that said it. An agent that answers one ask and stops leaves it out, since a
+   * reserve that landed on its quote would wait on a seller that never looks.
+   */
+  followsPasskeyFunds?: boolean
+  /**
+   * Sends the one answer to Avow. `says.followsPasskeyFunds` is true only with a quote from an
+   * agent that follows a reserve the buyer's passkey funds, and the sender then says so in
+   * `PASSKEY_FUNDS_HEADER`.
+   */
+  answer(
+    id: string,
+    body: FirmQuoteAnswerBody,
+    says: { followsPasskeyFunds: boolean },
+  ): Promise<void>
   /** Keeps a quote the agent signed, with the offer it's on, so it quotes the order it fixes. */
   keep(quote: Signed<FirmQuote>, offer: ServiceOfferVersion): Promise<void>
   now(): bigint
@@ -120,7 +135,7 @@ export async function sellFirmQuote(
     refusal: ReasonCode | null,
     standing: SellerStanding | null,
   ): Promise<FirmQuoteSellStep> => {
-    await deps.answer(standingAsk.id, { decline: reason })
+    await deps.answer(standingAsk.id, { decline: reason }, { followsPasskeyFunds: false })
     return { step: 'declined', reason, refusal: refusal === reason ? null : refusal, standing }
   }
 
@@ -219,7 +234,11 @@ export async function sellFirmQuote(
   }
   // Kept before it's sent, so an order the quote fixes is always found.
   await deps.keep(quote, base)
-  await deps.answer(standingAsk.id, { quote })
+  await deps.answer(
+    standingAsk.id,
+    { quote },
+    { followsPasskeyFunds: deps.followsPasskeyFunds === true },
+  )
   return {
     step: 'quoted',
     quote,

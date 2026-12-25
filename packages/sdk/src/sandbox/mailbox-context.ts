@@ -19,7 +19,14 @@ import {
   requestSupplierAuthorization,
   signingRequestKey,
 } from '../http.js'
-import { type AcceptableQuote, acceptJob } from '../job/accept.js'
+import {
+  type AcceptableQuote,
+  type AcceptableReserve,
+  acceptJob,
+  acceptReserve,
+  type JobAcceptance,
+  type JobAcceptanceDeps,
+} from '../job/accept.js'
 import { moderatoClient, moderatoUsdToken } from '../moderato.js'
 import type { ReportChain } from '../report.js'
 import { sendOwn, sendSponsored } from '../send.js'
@@ -94,6 +101,14 @@ export interface MailboxContext {
    * transaction, or null when an earlier run's acceptance was already on the lock. A refusal throws.
    */
   accept(customer: JobBuyer, quote: AcceptableQuote): Promise<Hex | null>
+  /**
+   * Accepts a reserve the supplier signed no agreement for, as one a buyer's passkey funded on a
+   * firm quote, through the same authorization and the same checks. It answers what came of it and
+   * throws only when the outcome is unknown, so the caller says what a refusal means.
+   */
+  acceptReserve(reserve: AcceptableReserve): Promise<JobAcceptance>
+  /** A reader of any lock from a factory the SDK trusts, a buyer's among them. */
+  chain: ChainReader
   /**
    * What filing a report of a charge needs from the chain, with the supplier's own signing key:
    * the verifier's settings, the trusted reader, the chain's times, and a send the signing key pays
@@ -244,45 +259,47 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     return { asSupplier, signing, supplier: supplierItem }
   }
 
-  async function accept(customer: JobBuyer, quote: AcceptableQuote): Promise<Hex | null> {
+  /** What an acceptance on a buyer's lock runs with: this supplier's settings, keys and sender. */
+  async function acceptanceDeps(lock: Address): Promise<JobAcceptanceDeps> {
     const { signing, supplier } = needSupplier()
     const approvalKey = await client.readContract({
-      address: customer.lock,
+      address: lock,
       abi: APPROVAL_KEY_ABI,
       functionName: 'approvalKey',
     })
     await fundFees(client, signing.address)
     const sender = Account.fromSecp256k1(supplier.signingKey)
-    const accepted = await acceptJob(
-      {
-        config: {
-          chainId: deployment.chainId,
-          avowKeys: [approvalKey as Address],
-          businessId: supplier.profile.businessId,
-          payee: supplier.profile.payee,
-          acceptedTokens: [moderatoUsdToken(deployment.token)],
-          profile: TESTNET_DEMO_PROFILE,
-          acceptTestData: true,
-          account: supplier.profile.account,
-          signingKey: supplier.profile.signingKey,
-        },
-        // A buyer's lock can come from any factory the SDK trusts.
-        chain: trustedChain,
-        dependencies: { readers: lockReaders },
-        authorize: (commitment) =>
-          requestSupplierAuthorization(
-            { baseUrl: deployment.apiUrl, key: signingRequestKey(signing), fetch: send },
-            commitment,
-          ),
-        signingKey: signing,
-        send: async (call) => {
-          const receipt = await sendOwn({ client, account: sender, calls: [call] })
-          return { transactionHash: receipt.transactionHash, blockNumber: receipt.blockNumber }
-        },
-        now: systemClock,
+    return {
+      config: {
+        chainId: deployment.chainId,
+        avowKeys: [approvalKey as Address],
+        businessId: supplier.profile.businessId,
+        payee: supplier.profile.payee,
+        acceptedTokens: [moderatoUsdToken(deployment.token)],
+        profile: TESTNET_DEMO_PROFILE,
+        acceptTestData: true,
+        account: supplier.profile.account,
+        signingKey: supplier.profile.signingKey,
       },
-      { customer, quote },
-    )
+      // A buyer's lock can come from any factory the SDK trusts.
+      chain: trustedChain,
+      dependencies: { readers: lockReaders },
+      authorize: (commitment) =>
+        requestSupplierAuthorization(
+          { baseUrl: deployment.apiUrl, key: signingRequestKey(signing), fetch: send },
+          commitment,
+        ),
+      signingKey: signing,
+      send: async (call) => {
+        const receipt = await sendOwn({ client, account: sender, calls: [call] })
+        return { transactionHash: receipt.transactionHash, blockNumber: receipt.blockNumber }
+      },
+      now: systemClock,
+    }
+  }
+
+  async function accept(customer: JobBuyer, quote: AcceptableQuote): Promise<Hex | null> {
+    const accepted = await acceptJob(await acceptanceDeps(customer.lock), { customer, quote })
     if (!accepted.ok) {
       // A buyer whose business stopped its agent leaves every commitment already accepted in
       // force, so the seller hears that beside the refusal.
@@ -330,6 +347,9 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     reportReserved,
     needSupplier,
     accept,
+    acceptReserve: async (reserve) =>
+      acceptReserve(await acceptanceDeps(reserve.customer.lock), reserve),
+    chain: trustedChain,
     reporting,
   }
 }

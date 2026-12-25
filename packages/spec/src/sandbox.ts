@@ -262,6 +262,20 @@ export const SANDBOX_PATHS = {
    */
   firmQuoteFunded: '/v1/sandbox/firm-quote-inbox/funded',
   /**
+   * Where a selling agent says its acceptance of a funded firm quote is on the buyer's lock, signed
+   * by its enrolled key under its own lock, with the transaction or null as an order's `accepted`
+   * takes it. Avow then reads the lock itself and lists the quote as funded no longer.
+   */
+  firmQuoteFundedAccepted: (id: string) =>
+    `/v1/sandbox/firm-quote-inbox/${approvalRequestId(id)}/accepted`,
+  /**
+   * Where a selling agent says it won't accept a reserve that landed on its firm quote, signed the
+   * same way, with a `FirmQuoteFundedDecline`. Avow lists the quote as funded no longer. Nothing is
+   * released by it.
+   */
+  firmQuoteFundedDecline: (id: string) =>
+    `/v1/sandbox/firm-quote-inbox/${approvalRequestId(id)}/decline`,
+  /**
    * Where a selling agent answers one ask, once, signed by its enrolled key under its lock, with a
    * `FirmQuoteAnswerBody`: a firm quote its signing key signed, or a decline its buyer may hear.
    */

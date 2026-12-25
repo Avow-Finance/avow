@@ -15,6 +15,7 @@ import {
 } from '@avow-finance/spec'
 import {
   type AcceptanceConfig,
+  type AcceptanceRequest,
   acceptCall,
   type ChainReader,
   type DependencyDeps,
@@ -34,6 +35,46 @@ import { landedReverted, SendError, sendErrorIn } from '../send.js'
 export type AcceptableQuote = Pick<QuoteRequest, 'salt' | 'agreement' | 'supplierSignature'> & {
   terms: QuoteRequest['terms'] | Terms
   disclosed?: readonly unknown[]
+}
+
+/** Avow's answer when it authorizes a supplier, with the approval and the buyer's mandate. */
+export type Authorized = Extract<SupplierAuthorizationAnswer, { ok: true }>
+
+/**
+ * A reserve a supplier can accept, as its own records hold the commitment: whose lock it's on, what
+ * the supplier agreed to, and its own terms. A quoted order gives these from the agreement the
+ * supplier signed. A reserve that landed with no agreement, as one a buyer's passkey funded on a
+ * firm quote, gives the buyer and its mandate as Avow named them, which the checks then hold to the
+ * lock, Avow's authorization and the mandate the buyer's account signed.
+ */
+export interface AcceptableReserve {
+  customer: Pick<JobBuyer, 'chainId' | 'lock'>
+  agreed: AcceptanceRequest['agreed']
+  terms: QuoteRequest['terms'] | Terms
+  disclosed?: readonly unknown[]
+  /**
+   * A check of the supplier's own, run once every check of the verifier's has passed and before
+   * anything is signed, so it reads an approval the lock holds and a mandate the buyer's account
+   * signed. It answers the reason it refuses with, or null.
+   */
+  also?: (answer: Authorized) => ReasonCode | null
+}
+
+/** The reserve a quoted order's acceptance is for, from the agreement the supplier signed. */
+const reserveOf = (job: { customer: JobBuyer; quote: AcceptableQuote }): AcceptableReserve => {
+  const a = job.quote.agreement
+  return {
+    customer: job.customer,
+    agreed: {
+      commitmentId: a.commitmentId,
+      termsHash: a.termsHash,
+      category: a.category,
+      buyerBusinessId: a.buyerBusinessId,
+      mandateHash: a.mandateHash,
+    },
+    terms: job.quote.terms,
+    ...(job.quote.disclosed ? { disclosed: job.quote.disclosed } : {}),
+  }
 }
 
 /** What accepting a job's commitment needs, which the job process wires once. */
@@ -110,18 +151,27 @@ const MAY_BE_ACCEPTED: readonly ReasonCode[] = [
  * accepted reads the lock, and a commitment it shows accepted under this supplier's account and
  * signing key, for the quote's terms, counts as accepted, since only that key can accept it.
  */
-export async function acceptJob(
+export const acceptJob = (
   deps: JobAcceptanceDeps,
   job: { customer: JobBuyer; quote: AcceptableQuote },
+): Promise<JobAcceptance> => acceptReserve(deps, reserveOf(job))
+
+/**
+ * Accepts a reserve on the buyer's lock by every check `acceptJob` names, for a commitment the
+ * supplier holds in its own records with or without an agreement it signed.
+ */
+export async function acceptReserve(
+  deps: JobAcceptanceDeps,
+  reserve: AcceptableReserve,
 ): Promise<JobAcceptance> {
-  const outcome = await signAndSend(deps, job)
+  const outcome = await signAndSend(deps, reserve)
   if (outcome.ok || !MAY_BE_ACCEPTED.includes(outcome.code)) return outcome
-  return (await acceptedEarlier(deps, job)) ?? outcome
+  return (await acceptedEarlier(deps, reserve)) ?? outcome
 }
 
 async function signAndSend(
   deps: JobAcceptanceDeps,
-  job: { customer: JobBuyer; quote: AcceptableQuote },
+  reserve: AcceptableReserve,
 ): Promise<JobAcceptance> {
   const refuse = (
     code: ReasonCode,
@@ -129,14 +179,13 @@ async function signAndSend(
     block: PinnedBlock | null = null,
     index: number | null = null,
   ): Refused => ({ ok: false, code, layer, block, index })
-  const { customer, quote } = job
-  const a = quote.agreement
+  const { customer, agreed } = reserve
   let answer: SupplierAuthorizationAnswer
   try {
     answer = await deps.authorize({
       chainId: customer.chainId,
       lock: customer.lock,
-      commitmentId: a.commitmentId,
+      commitmentId: agreed.commitmentId,
     })
   } catch (error) {
     if (error instanceof AvowApiError && error.definite && error.reason) {
@@ -151,15 +200,9 @@ async function signAndSend(
       authorization: toWire(answer.authorization),
       approval: toWire(answer.approval),
       mandate: toWire(answer.mandate),
-      agreed: {
-        commitmentId: a.commitmentId,
-        termsHash: a.termsHash,
-        category: a.category,
-        buyerBusinessId: a.buyerBusinessId,
-        mandateHash: a.mandateHash,
-      },
-      terms: quote.terms,
-      disclosed: quote.disclosed ?? [],
+      agreed,
+      terms: reserve.terms,
+      disclosed: reserve.disclosed ?? [],
       now: deps.now(),
     },
     { config: deps.config, chain: deps.chain, dependencies: deps.dependencies },
@@ -169,6 +212,9 @@ async function signAndSend(
       ? refuse(prepared.reason, 'service', prepared.block, prepared.index)
       : refuse(prepared.reason, 'service')
   }
+  // The supplier's own check reads an answer the verifier has held to the lock.
+  const own = reserve.also?.(answer) ?? null
+  if (own) return refuse(own, 'service')
   // The job process accepts on the developer's behalf, so it confirms the disclosure it was given.
   const disclosureId = prepared.disclosure.id
   const acceptance = await signAcceptance(prepared, deps.signingKey, { disclosureId })
@@ -192,26 +238,25 @@ async function signAndSend(
  */
 async function acceptedEarlier(
   deps: JobAcceptanceDeps,
-  job: { customer: JobBuyer; quote: AcceptableQuote },
+  reserve: AcceptableReserve,
 ): Promise<JobAcceptance | null> {
-  const { customer, quote } = job
-  const a = quote.agreement
-  const held = await deps.chain.backing(customer.lock, a.commitmentId, 'buyer')
+  const { customer, agreed, terms } = reserve
+  const held = await deps.chain.backing(customer.lock, agreed.commitmentId, 'buyer')
   if (
     held?.state !== 'accepted' ||
     !isAddressEqual(held.supplierSigner, deps.config.signingKey) ||
     !isAddressEqual(held.supplier, deps.config.account) ||
-    held.termsHash.toLowerCase() !== a.termsHash.toLowerCase()
+    held.termsHash.toLowerCase() !== agreed.termsHash.toLowerCase()
   ) {
     return null
   }
   // Terms that rely on no booking have nothing more to read.
-  if (!isChainedTerms(quote.terms)) return { ok: true, sent: null, checks: [] }
+  if (!isChainedTerms(terms)) return { ok: true, sent: null, checks: [] }
   const relied = await verifyDependencies(
     {
-      terms: quote.terms,
+      terms,
       approval: { side: 'buyer', supplier: held.supplier },
-      disclosed: quote.disclosed ?? [],
+      disclosed: reserve.disclosed ?? [],
       now: deps.now(),
     },
     deps.dependencies,
@@ -219,7 +264,7 @@ async function acceptedEarlier(
   if (!relied.ok) {
     const at = relied.block ? ` at block ${relied.block.number}` : ''
     throw new Error(
-      `The customer's lock shows commitment ${a.commitmentId} accepted under your signing key, but the compute booking it relies on doesn't stand${at} (${relied.reason}).`,
+      `The customer's lock shows commitment ${agreed.commitmentId} accepted under your signing key, but the compute booking it relies on doesn't stand${at} (${relied.reason}).`,
     )
   }
   return { ok: true, sent: null, checks: relied.checked }

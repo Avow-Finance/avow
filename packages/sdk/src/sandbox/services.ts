@@ -5,6 +5,7 @@ import {
   type DeclineReason,
   discloseSection,
   type FirmQuoteAskStanding,
+  type FundedFirmQuote,
   firmQuoteInboxJson,
   firmQuoteOptInStandingJson,
   type HumanApproval,
@@ -84,6 +85,7 @@ import {
   sendFirmQuoteOptIn,
   syncFirmQuoteOptIn,
 } from './firm-quote-opt-in.js'
+import { type FundedQuoteStep, fundedQuoteSelling } from './firm-quote-funded.js'
 import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
 import { type FundedBooking, type FundedFollow, followFunded } from './funded-follow.js'
 import {
@@ -858,6 +860,13 @@ export interface SandboxServices {
      * null when nothing needed sending, or the error that stopped it.
      */
     onFirmQuoteOptIn?: (sent: { step: FirmQuoteOptInStep | null } | { error: unknown }) => void
+    /**
+     * Where a firm quote a buyer's passkey funded is reported, once the agent accepted its reserve
+     * on the buyer's lock, declined it or left it alone. The listener reads them only when
+     * `policy.firmQuotes` opts in.
+     */
+    onFundedQuote?: (listed: FundedFirmQuote, step: FundedQuoteStep) => void
+    onFundedQuoteError?: (listed: FundedFirmQuote, error: unknown) => void
     every?: number
     signal?: AbortSignal
   }): Promise<void>
@@ -874,6 +883,22 @@ export interface SandboxServices {
    * before it signs or sends anything.
    */
   sellFirmQuote(ask: FirmQuoteAskStanding, policy?: BargainPolicy): Promise<FirmQuoteSellStep>
+  /**
+   * The firm quotes of this business that Avow lists as funded by a buyer's passkey and not yet
+   * accepted. The list is a notice. A deployment whose setup page funds no booking lists nothing.
+   */
+  fundedFirmQuotes(): Promise<FundedFirmQuote[]>
+  /**
+   * Accepts, on the buyer's lock, the reserve a buyer's passkey funded on a firm quote this folder
+   * signed and kept, with no order and no agreement in between. It reads the lock itself, holds
+   * the sale to the seller's mandate in force with the buyer known and to the offer's day, and
+   * accepts through Avow's authorization and the verifier's checks. A refusal by the seller's
+   * mandate, a withdrawn offer and a full day are declined with a reason the buyer may hear. A
+   * missing mandate, mandates that don't read and a revoked key throw before anything is sent.
+   * `listenThreads` does this by itself for an agent whose policy answers firm quotes, and only a
+   * quote sent from that listener says the agent follows a funded quote.
+   */
+  acceptFundedQuote(listed: FundedFirmQuote): Promise<FundedQuoteStep>
   /**
    * Signs, with the agent's signing key, the business's word on whether it answers firm quote asks,
    * and sends it to Avow, which routes asks to the business only while the newest one it keeps says
@@ -2618,11 +2643,32 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     })
   }
 
-  const sellFirmQuote = (ask: FirmQuoteAskStanding, policy: BargainPolicy = {}) => {
+  // A reserve a buyer's passkey funded on one of this agent's firm quotes.
+  const fundedQuotes = fundedQuoteSelling({
+    context,
+    store,
+    published: publishedServices,
+    sellerStanding,
+    settlement,
+    places: (change) =>
+      keep(async (k) => {
+        const quoted = await change(k.quoted)
+        return quoted ? { quoted } : {}
+      }),
+    now: systemClock,
+  })
+
+  /** Answers one ask. Only the listener, which reads its funded quotes too, says it follows them. */
+  const sellFirmQuote = (
+    ask: FirmQuoteAskStanding,
+    policy: BargainPolicy = {},
+    followsPasskeyFunds = false,
+  ) => {
     const { asSupplier, signing } = context.needSupplier()
     return answerFirmQuote(
       {
         businessId: business.businessId,
+        followsPasskeyFunds,
         published: publishedServices,
         sellerStanding,
         signing,
@@ -2643,8 +2689,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             },
             systemClock(),
           ),
-        answer: async (id, body) => {
-          await asSupplier({
+        answer: async (id, body, says) => {
+          await (says.followsPasskeyFunds ? fundedQuotes.sayingItFollows : asSupplier)({
             domain,
             path: SANDBOX_PATHS.firmQuoteAnswer(id),
             body,
@@ -2688,7 +2734,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
 
   const answerFirmQuotes = (answers: boolean) => sendFirmQuoteOptIn(optInDeps(), answers)
 
-  /** Reads the firm quote inbox every few seconds and answers each ask, until the signal stops it. */
+  /**
+   * Reads the firm quote inbox every few seconds and answers each ask, then accepts each reserve a
+   * buyer's passkey funded on a quote of its own, until the signal stops it.
+   */
   async function listenFirmQuotes(
     p: Parameters<SandboxServices['listenThreads']>[0] & { policy: BargainPolicy },
   ): Promise<void> {
@@ -2697,9 +2746,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const asks = await firmQuoteInbox().catch(() => [])
       for (const ask of asks) {
         if (p.signal?.aborted) return
-        await sellFirmQuote(ask, p.policy).then(
+        await sellFirmQuote(ask, p.policy, true).then(
           (step) => p.onFirmQuote?.(ask, step),
           (error: unknown) => p.onFirmQuoteError?.(ask, error),
+        )
+      }
+      for (const listed of await fundedQuotes.funded().catch(() => [])) {
+        if (p.signal?.aborted) return
+        await fundedQuotes.accept(listed).then(
+          (step) => p.onFundedQuote?.(listed, step),
+          (error: unknown) => p.onFundedQuoteError?.(listed, error),
         )
       }
       await pause(p.every ?? 5000, p.signal).catch(() => {})
@@ -2712,6 +2768,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       onFirmQuote: _told,
       onFirmQuoteError: _failed,
       onFirmQuoteOptIn: _optedIn,
+      onFundedQuote: _accepted,
+      onFundedQuoteError: _refused,
       ...rest
     } = p
     // Avow's opt-in follows the agent's own switch: on when the policy answers firm quotes, and
@@ -2851,7 +2909,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     sellThread: sellingThreads.sellThread,
     listenThreads,
     firmQuoteInbox,
-    sellFirmQuote,
+    sellFirmQuote: (ask, policy) => sellFirmQuote(ask, policy),
+    fundedFirmQuotes: fundedQuotes.funded,
+    acceptFundedQuote: fundedQuotes.accept,
     answerFirmQuotes,
   }
 }

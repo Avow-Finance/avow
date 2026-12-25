@@ -8,6 +8,7 @@ import {
 } from '@avow-finance/spec'
 import { loadRequestItem } from '../sandbox/connect.js'
 import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
+import type { FundedQuoteStep } from '../sandbox/firm-quote-funded.js'
 import type { FirmQuoteSellStep } from '../sandbox/firm-quote-selling.js'
 import { sandboxMailbox } from '../sandbox/mailbox.js'
 import type { InboxRead } from '../sandbox/mailbox-context.js'
@@ -701,6 +702,7 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       }
       await reportWaited()
     }
+    const saidOfFunded = new Set<string>()
     // A thread order's steps say what the agent bargained, in their own words.
     const toldThreads = {
       ...told,
@@ -716,6 +718,17 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
       },
       onFirmQuoteError: (ask: { id: string }, error: unknown) => {
         out.error(`Firm quote ask ${ask.id}: ${message(error)}`)
+      },
+      // Avow lists a funded quote until it's accepted or declined, so the same line is said once.
+      onFundedQuote: (listed: { id: string }, step: FundedQuoteStep) => {
+        const line = fundedQuoteSentence(listed.id, step)
+        if (!saidOfFunded.has(line)) out.log(line)
+        saidOfFunded.add(line)
+      },
+      onFundedQuoteError: (listed: { id: string }, error: unknown) => {
+        const line = `Funded firm quote ${listed.id}: ${message(error)}`
+        if (!saidOfFunded.has(line)) out.error(line)
+        saidOfFunded.add(line)
       },
       onFirmQuoteOptIn: (sent: { step: FirmQuoteOptInStep | null } | { error: unknown }) => {
         if ('error' in sent) {
@@ -773,6 +786,31 @@ export function firmQuoteSellSentence(askId: string, step: FirmQuoteSellStep): s
   }
   if (step.step === 'declined') return `Firm quote ask ${askId}: declined as ${step.reason}.`
   return null
+}
+
+const FUNDED_LEFT: Record<Extract<FundedQuoteStep, { step: 'left' }>['why'], string> = {
+  not_kept: "this folder keeps no such quote signed by its key, so it isn't this agent's to accept",
+  not_on_lock: "the buyer's lock isn't one the SDK trusts or holds no such commitment",
+  not_reserved: "the reserve was released or cancelled, or it's past its acceptance deadline",
+  other_reserve: "the reserve on the buyer's lock isn't the one the quote fixes",
+}
+
+/**
+ * What came of a firm quote a buyer's passkey funded. It says accepted only once the acceptance is
+ * on the buyer's lock, and a decline releases nothing.
+ */
+export function fundedQuoteSentence(askId: string, step: FundedQuoteStep): string {
+  if (step.step === 'accepted') {
+    const landed = step.acceptedIn
+      ? `in transaction ${step.acceptedIn}`
+      : 'by an earlier run of this agent'
+    return `Funded firm quote ${askId}: the buyer's passkey reserved it, and this agent accepted on the buyer's lock ${landed}. It's a commitment now.`
+  }
+  if (step.step === 'declined') {
+    const own = step.refusal ? ` This agent's own reason is ${step.refusal}.` : ''
+    return `Funded firm quote ${askId}: not accepted, and the buyer hears ${step.reason}.${own} The reserve stays on the buyer's lock until its acceptance deadline or until the buyer takes it back.`
+  }
+  return `Funded firm quote ${askId}: left alone, since ${FUNDED_LEFT[step.why]}. Nothing was signed.`
 }
 
 /**

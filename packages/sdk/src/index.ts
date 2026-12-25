@@ -112,6 +112,13 @@ export {
   sandboxFirmQuoteAsker,
 } from './sandbox/firm-quote-buying.js'
 export {
+  acceptFundedQuote,
+  type FundedQuoteDeps,
+  type FundedQuoteLeft,
+  FundedQuoteRefused,
+  type FundedQuoteStep,
+} from './sandbox/firm-quote-funded.js'
+export {
   type FirmQuoteSellingDeps,
   type FirmQuoteSellStep,
   NO_BUSINESS_YET,

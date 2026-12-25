@@ -8,6 +8,7 @@ import {
   type ServiceOfferVersion,
   type ServiceOrderRequest,
   type Signed,
+  toWire,
 } from '@avow-finance/spec'
 import { inTurn, readJson, type SandboxStore, write } from './store.js'
 
@@ -49,6 +50,24 @@ export const keepFirmQuote = (
     const kept = await keptQuotes(store, now)
     await write(store, 'firm-quotes', { quotes: [...kept, { offer, signed }] })
   })
+
+/**
+ * The folder's own copy of a quote someone else shows it, with the offer it's on, or null when the
+ * folder keeps no quote that reads exactly the same and that `signingKey` signed. A caller acts on
+ * the copy it kept and never on the one it was shown.
+ */
+export async function keptFirmQuote(
+  store: SandboxStore,
+  shown: Signed<FirmQuote>,
+  o: { signingKey: string; now: bigint },
+): Promise<QuotedBooking | null> {
+  const wanted = JSON.stringify(toWire(shown))
+  for (const kept of await keptQuotes(store, o.now)) {
+    if (!same(kept.signed.message.signingKey, o.signingKey)) continue
+    if (JSON.stringify(toWire(kept.signed)) === wanted) return kept
+  }
+  return null
+}
 
 /**
  * The version an order books when it's the exact booking a kept quote fixes, or null when it isn't
