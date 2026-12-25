@@ -3,8 +3,8 @@ import { type Address, decodeFunctionData, keccak256, stringToHex } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
 import { agentKeyTerms, authorizeKeyCall } from './agent-key.js'
-import { SignOnlyKeyRefused, signOnlyKeyTerms } from './sign-only-key.js'
 import { RESERVE_SELECTOR } from './lock.js'
+import { SignOnlyKeyRefused, signOnlyKeyTerms } from './sign-only-key.js'
 
 const LOCK: Address = '0x00000000000000000000000000000000000010c4'
 const TOKEN: Address = '0x20c0000000000000000000000000000000000001'
@@ -50,7 +50,7 @@ function putOn(terms: ReturnType<typeof signOnlyKeyTerms>) {
   return { key, restrictions, witness }
 }
 
-describe("a key that only signs", () => {
+describe('a key that only signs', () => {
   it('can make no call, so it never reserves, cancels, approves a token or changes a key', () => {
     const { restrictions } = putOn(signOnlyKeyTerms(mandate, DOMAIN))
     expect(restrictions.allowAnyCalls).toBe(false)

@@ -101,7 +101,12 @@ function deps(
     ceilings: async () => ceilings,
     settlement: async () => SETTLEMENT,
     payeeOf: async () => PAYEE,
-    choices: async () => ({ budget: true, options: true, businessOptional: false, passkeyFunds: false }),
+    choices: async () => ({
+      budget: true,
+      options: true,
+      businessOptional: false,
+      passkeyFunds: false,
+    }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}`,
   }
 }

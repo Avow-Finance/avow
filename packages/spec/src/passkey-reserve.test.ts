@@ -1,15 +1,16 @@
 import { zeroAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { Approval } from './eip712.js'
+import { mandateHash } from './eip712.js'
 import { firmQuoteFundedJson } from './firm-quote-ask.js'
 import {
   connectorMandateProblem,
   followsPasskeyFunding,
   PASSKEY_FUNDING_KEY,
+  PASSKEY_FUNDS_READ,
   passkeyBookingJson,
   passkeyReserveAskJson,
   passkeyReserveProblem,
-  PASSKEY_FUNDS_READ,
 } from './passkey-reserve.js'
 import { SANDBOX_PATHS } from './sandbox.js'
 import { setupBookingAnswerJson } from './setup-approval.js'
@@ -25,7 +26,6 @@ import {
   SALT,
   TOKEN,
 } from './test-helpers.js'
-import { mandateHash } from './eip712.js'
 import { toWire } from './wire.js'
 
 const agent = newKey()
@@ -128,13 +128,17 @@ describe('what a page asks with', () => {
 
   it('sends nothing more for a booking request, which already holds its terms', () => {
     expect(passkeyReserveAskJson.safeParse({ kind: 'booking' }).success).toBe(true)
-    expect(passkeyReserveAskJson.safeParse({ kind: 'booking', account: account.address }).success).toBe(false)
+    expect(
+      passkeyReserveAskJson.safeParse({ kind: 'booking', account: account.address }).success,
+    ).toBe(false)
     expect(passkeyReserveAskJson.safeParse({ kind: 'sale' }).success).toBe(false)
   })
 
   it('sends a funded booking as its transaction alone, with no approval beside it', () => {
     expect(passkeyBookingJson.safeParse({ transaction: '0x76aa' }).success).toBe(true)
-    expect(passkeyBookingJson.safeParse({ transaction: '0x76aa', humanApproval: {} }).success).toBe(false)
+    expect(passkeyBookingJson.safeParse({ transaction: '0x76aa', humanApproval: {} }).success).toBe(
+      false,
+    )
     expect(passkeyBookingJson.safeParse({}).success).toBe(false)
   })
 
@@ -163,7 +167,9 @@ describe('an agent that follows a booking the passkey funded', () => {
     expect(funded.success && funded.data.fundedIn).toBe(id('funded'))
     const plain = setupBookingAnswerJson.safeParse({ booking: null })
     expect(plain.success && plain.data.fundedIn).toBeUndefined()
-    expect(setupBookingAnswerJson.safeParse({ booking: null, fundedIn: '0x12' }).success).toBe(false)
+    expect(setupBookingAnswerJson.safeParse({ booking: null, fundedIn: '0x12' }).success).toBe(
+      false,
+    )
   })
 
   it("lets a seller read the quotes whose reserve landed, each by its ask's id", () => {
@@ -183,7 +189,9 @@ describe("a hosted connector's mandate", () => {
   it.each([{ kind: 'never' }, { kind: 'above', amount: 0n }] as const)(
     'is refused when a reserve could pass without a person, $kind',
     (approvalRule) => {
-      expect(connectorMandateProblem({ ...fits, approvalRule })).toMatch(/every booking to a person/)
+      expect(connectorMandateProblem({ ...fits, approvalRule })).toMatch(
+        /every booking to a person/,
+      )
     },
   )
 

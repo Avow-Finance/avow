@@ -20,8 +20,7 @@ export type PasskeyReserveStanding = 'carried' | 'absent' | 'altered'
 const sameCall = (
   a: { to?: Address | undefined; data?: Hex | undefined },
   b: { to: Address; data: Hex },
-) =>
-  a.to?.toLowerCase() === b.to.toLowerCase() && a.data?.toLowerCase() === b.data.toLowerCase()
+) => a.to?.toLowerCase() === b.to.toLowerCase() && a.data?.toLowerCase() === b.data.toLowerCase()
 
 /**
  * Reads whether a signed transaction funds the reserve Avow approved, by the very calls
@@ -99,9 +98,14 @@ export function passkeyBookingCheck(
     return no("The account's root key didn't sign the transaction")
   }
   if (tx.validBefore === undefined || tx.nonceKey !== EXPIRING_NONCE_KEY) {
-    return no("The transaction isn't on Tempo's expiring nonce lane, with a time it stops being good")
+    return no(
+      "The transaction isn't on Tempo's expiring nonce lane, with a time it stops being good",
+    )
   }
-  if (tx.calls.length !== 2 || passkeyReserveIn(sent.transaction, c.reserve, c.domain) !== 'carried') {
+  if (
+    tx.calls.length !== 2 ||
+    passkeyReserveIn(sent.transaction, c.reserve, c.domain) !== 'carried'
+  ) {
     return no("The transaction doesn't fund exactly the reserve Avow approved, and nothing else")
   }
   return { ok: true, transaction: keccak256(sent.transaction), validBefore: BigInt(tx.validBefore) }

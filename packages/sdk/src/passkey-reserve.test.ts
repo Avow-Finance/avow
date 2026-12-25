@@ -102,7 +102,11 @@ const setsUp: Call[] = [
   { to: '0xaaaaaaaa00000000000000000000000000000000', data: '0x12345678' },
   approveSupplierCall(LOCK, supplier),
 ]
-const digest = digestCall({ account: root.address, digest: id('setup approval'), token: TOKEN.token })
+const digest = digestCall({
+  account: root.address,
+  digest: id('setup approval'),
+  token: TOKEN.token,
+})
 
 describe('the reserve in a transaction the passkey signed', () => {
   const standing = async (calls: Call[], approval = reserve) =>

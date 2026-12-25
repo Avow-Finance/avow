@@ -27,5 +27,10 @@ export class SignOnlyKeyRefused extends Error {
 export function signOnlyKeyTerms(mandate: Mandate, d: AvowDomain): AgentKeyTerms {
   if (mandate.approvalRule.kind !== 'always') throw new SignOnlyKeyRefused()
   if (mandate.expiry > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('Expiry out of range')
-  return { expiry: Number(mandate.expiry), limits: [], scopes: [], witness: mandateHash(mandate, d) }
+  return {
+    expiry: Number(mandate.expiry),
+    limits: [],
+    scopes: [],
+    witness: mandateHash(mandate, d),
+  }
 }
