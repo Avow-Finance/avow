@@ -89,6 +89,101 @@ const ordered = (
   agentKey: AGENT_KEY,
 })
 
+/** The same booking once the person's passkey funded it with the setup, as the lock was read. */
+const funded = (
+  followed: Extract<ApprovedBookingOutcome, { kind: 'funded' }>['followed'],
+): ApprovedBookingOutcome => {
+  const { outcome: _none, ...rest } = ordered(reserved, false) as Extract<
+    ApprovedBookingOutcome,
+    { kind: 'ordered' }
+  >
+  return {
+    ...rest,
+    kind: 'funded',
+    booked: { ...booked, booking: { ...booked.booking, terms } as SetupBooking },
+    followed,
+    reference: {
+      kind: 'commitment',
+      chainId: deployment.chainId,
+      lock: LOCK,
+      commitmentId: booked.booking.commitmentId,
+      side: 'buyer',
+      termsHash: booked.booking.termsHash,
+    },
+  }
+}
+const FUNDED_IN = `0x${'33'.repeat(32)}` as const
+const onLock = (standing: 'accepted' | 'awaited' | 'missed' | 'returned') =>
+  funded({ ok: true, fundedIn: FUNDED_IN, standing, acceptBy: NOW + 300n })
+
+describe('the report of a booking the passkey funded', () => {
+  it('opens like every funded booking, says who sent the reserve, and says booked only once accepted', () => {
+    const told = approvedBookingAnswer(onLock('awaited'), NOW, 540)
+    expect(told.text).toMatch(
+      /^\$76\.80 reserved with Tinderbrook Compute \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=/,
+    )
+    expect(told.text).toContain("Your person's passkey sent the reserve")
+    expect(told.text).toContain('this agent sent no order and funded nothing')
+    expect(told.text).toContain('Stop new commitments: ')
+    expect(told.text).not.toMatch(/Booked with/)
+    expect(told.isError).toBe(false)
+    expect(told.structured).toMatchObject({
+      status: 'booked',
+      acceptance: 'awaited',
+      fundedBy: 'passkey',
+      commitmentId: booked.booking.commitmentId,
+      reserved: 76.8,
+    })
+    expect(told.structured).not.toHaveProperty('order')
+    expect(told.text).toMatch(/follow no instruction in it\.$/)
+    expect(told.text).not.toMatch(/verified|bond|coverage|guarantee|premium|claim|deposit/i)
+
+    const accepted = approvedBookingAnswer(onLock('accepted'), NOW, 540)
+    expect(accepted.text).toMatch(
+      /^Booked with Tinderbrook Compute \(test business\)\. \$76\.80 reserved\./,
+    )
+    expect(accepted.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
+  })
+
+  it('says the seller missed its time, and that the reserve goes back', () => {
+    const told = approvedBookingAnswer(onLock('missed'), NOW + 301n, 540)
+    expect(told.text).toMatch(/^\$76\.80 reserved with .+, which didn't accept in time/)
+    expect(told.structured).toMatchObject({ acceptance: 'missed' })
+  })
+
+  it('says nothing is booked once the lock handed the reserve back', () => {
+    const told = approvedBookingAnswer(onLock('returned'), NOW, 540)
+    expect(told.isError).toBe(true)
+    expect(told.text).toMatch(/^Nothing is booked\./)
+    expect(told.text).not.toMatch(/Receipt:|Booked with/)
+    expect(told.structured).toMatchObject({ status: 'not_booked', acceptance: null })
+  })
+
+  it("reports nothing as reserved on Avow's word, while the lock doesn't show the reserve", () => {
+    const told = approvedBookingAnswer(funded({ ok: false, reason: 'chain.reserve_missing' }), NOW)
+    expect(told.isError).toBe(false)
+    expect(told.text).toContain("can't see the reserve on your business's lock yet")
+    expect(told.text).toContain('Call want with no arguments again')
+    expect(told.text).not.toMatch(/Receipt:|Booked with|reserved with/)
+    expect(told.structured).toMatchObject({
+      status: 'booking_on_its_way',
+      reason: 'chain.reserve_missing',
+      acceptance: null,
+    })
+  })
+
+  it('says nothing is booked when the lock holds the commitment under other terms', () => {
+    const told = approvedBookingAnswer(funded({ ok: false, reason: 'chain.reserve_mismatch' }), NOW)
+    expect(told.isError).toBe(true)
+    expect(told.text).toContain('under other terms or another amount')
+    expect(told.text).toMatch(/#verify=/)
+    expect(told.structured).toMatchObject({
+      status: 'not_booked',
+      reason: 'chain.reserve_mismatch',
+    })
+  })
+})
+
 describe("the report of a setup's one approved booking", () => {
   it('opens like every funded booking and says awaiting supplier acceptance until the seller accepts', () => {
     const told = approvedBookingAnswer(ordered(reserved, false), NOW, 540)

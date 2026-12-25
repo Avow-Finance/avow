@@ -9,6 +9,7 @@ import {
   fundedBookingProblem,
   fundedStanding,
 } from './funded-follow.js'
+import { unitsOf } from './intents.js'
 
 const { booking } = first
 const FUNDED_IN: Hex = `0x${'f0'.repeat(32)}`
@@ -51,7 +52,7 @@ function chain(reads: (LockedBacking | null)[], o: { deskFails?: boolean; kept?:
       },
       accepted: async () => desk('accepted'),
     },
-    goods: (offer, quantity) => ({ supplier: offer.supplier, item: offer.item.name, quantity }),
+    goods: unitsOf,
     record: async () => {
       calls.push('record')
     },
@@ -81,7 +82,9 @@ describe('where the seller stands on a reserve the lock shows', () => {
 
   it('is awaited until the acceptance deadline, and missed after it', () => {
     expect(fundedStanding({ state: 'reserved', acceptBy: ACCEPT_BY }, ACCEPT_BY)).toBe('awaited')
-    expect(fundedStanding({ state: 'reserved', acceptBy: ACCEPT_BY }, ACCEPT_BY + 1n)).toBe('missed')
+    expect(fundedStanding({ state: 'reserved', acceptBy: ACCEPT_BY }, ACCEPT_BY + 1n)).toBe(
+      'missed',
+    )
   })
 
   it('is returned once the lock has handed the reserve back', () => {
@@ -142,7 +145,7 @@ describe('following a booking the passkey funded', () => {
     expect(c.calls).toEqual([])
   })
 
-  it("says the seller missed its time once the deadline passes with the reserve still there", async () => {
+  it('says the seller missed its time once the deadline passes with the reserve still there', async () => {
     const c = chain([reserved])
     expect(await c.follow({ pollEvery: 600_000 })).toMatchObject({ ok: true, standing: 'missed' })
     expect(c.calls).not.toContain('accepted')

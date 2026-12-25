@@ -10,6 +10,7 @@ import {
   type OfferQuote,
   offerQuote,
   quotedText,
+  SERVICE,
   SETUP_ASKED_WORDS_RULE,
   SETUP_BOOKING_REFRESHES_MAX,
   type SetupBooking,
@@ -27,6 +28,7 @@ import { SANDBOX_DAILY_LIMIT } from '../sandbox/daily-limit.js'
 import { AlreadyBought } from '../sandbox/intents.js'
 import { letBoughtGo, letWantGo, wantClaim } from '../sandbox/kept-want.js'
 import type { OrderClaim, TakenAs } from '../sandbox/order-claim.js'
+import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import {
   type SetupBusinessNeeded,
   sandboxSetupChoices,
@@ -34,7 +36,6 @@ import {
   setupBusinessNeeded,
   setupLinkWaitsSentence,
 } from '../sandbox/setup-request.js'
-import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { momentWords } from '../sandbox/time-words.js'
@@ -533,7 +534,7 @@ export function approvedBookingAnswer(
       isError: true,
     }
   }
-  if (ended.kind === 'funded') return fundedBookingAnswer(ended, now, offsetMinutes, passedOver)
+  if (ended.kind === 'funded') return fundedBookingAnswer(ended, offsetMinutes, passedOver)
   const { booked, outcome } = ended
   const b = booked.booking
   const order = outcome.order
@@ -608,7 +609,6 @@ const PASSKEY_SENT =
  */
 function fundedBookingAnswer(
   ended: Extract<ApprovedBookingOutcome, { kind: 'funded' }>,
-  now: bigint,
   offsetMinutes?: number,
   passedOver?: string,
 ): ToolAnswer {
@@ -642,6 +642,10 @@ function fundedBookingAnswer(
       },
       isError: !missing,
     }
+  }
+  // A setup's booking is a seller's service, which is all `want` proposes one for.
+  if (b.terms.template !== SERVICE) {
+    throw new RangeError("A setup's booking is a service, and this one isn't.")
   }
   const r = termsReceipt(b.terms)
   const receipt = receiptUrl({

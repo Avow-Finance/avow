@@ -67,6 +67,7 @@ import {
   routeAbsent,
   signingRequestKey,
 } from '../http.js'
+import { moderatoUsdToken } from '../moderato.js'
 import { quoteService } from '../service/quote.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
@@ -75,9 +76,7 @@ import { awardedClearing } from './awarded-sale.js'
 import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
-import { moderatoUsdToken } from '../moderato.js'
 import { pause } from './connect.js'
-import { type FundedBooking, type FundedFollow, followFunded } from './funded-follow.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
   type FirmQuoteOptInDeps,
@@ -86,6 +85,7 @@ import {
   syncFirmQuoteOptIn,
 } from './firm-quote-opt-in.js'
 import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
+import { type FundedBooking, type FundedFollow, followFunded } from './funded-follow.js'
 import {
   type BuyingIntent,
   type EarlierPurchase,

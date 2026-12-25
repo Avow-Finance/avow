@@ -55,18 +55,17 @@ import {
   type FirmQuoteWithdrawn,
   sandboxFirmQuoteAsker,
 } from './firm-quote-buying.js'
+import type { FundedFollow } from './funded-follow.js'
 import type { BuyingIntent } from './intents.js'
 import type { MandateLimits } from './mandate-limits.js'
 import type { OrderClaim } from './order-claim.js'
 import { bookingAvowHolds, bookingFromQuote } from './quoted-booking.js'
 import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
-import type { FundedFollow } from './funded-follow.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import {
   cancelSetup,
   prepareSetupKey,
-  readSetupBooking,
   readSetupBookingAnswer,
   readSetupCeilings,
   readSetupChoices,

@@ -236,6 +236,7 @@ export {
   type EarlierLink,
   prepareSetupKey,
   readSetupBooking,
+  readSetupBookingAnswer,
   readSetupCeilings,
   readSetupStanding,
   type SetUpOptions,

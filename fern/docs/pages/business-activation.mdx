@@ -184,6 +184,21 @@ In beta a budget books nothing that relies on another commitment, GPU time from 
 
 A business set up this way can keep the name the page offers, `defaultBusinessName`, which is "Test business" and the first four characters of the setup's request id. Renaming a business in the console is coming too, and until it lands the name stays as set up.
 
+### A booking the passkey funds (coming)
+
+A setup page can fund the booking itself, in the one transaction the passkey signs, so the reserve lands with the business and nobody waits on the agent. No deployment does it yet. This section is the open packages' side of it.
+
+- **The page asks first.** It posts a `PasskeyReserveAsk` of kind `setup` to `SANDBOX_PATHS.passkeyReserve(id)`, naming the account, its lock, the picked booking by its commitment id and the buyer's mandate. Avow answers with a `ReserveApproval` whose `fundingKey` is `PASSKEY_FUNDING_KEY`, the zero address, which the lock reads as the account's root key. An agent that got hold of that approval could do nothing with it.
+- **The page checks the answer.** `passkeyReserveProblem` holds the approval to the booking on screen: its commitment, mandate, supplier, signing key, payee, token and every term the lock enforces. It also refuses an approval that ends before the transaction does.
+- **One transaction carries it.** The page adds `reserveCalls(approval, domain)` to the key's calls and the digest call. Avow reads the proof's transaction with `passkeyReserveIn`, which answers `carried` only for exactly that reserve, `absent` for a setup the agent funds as before, and `altered` for anything else.
+- **Both agents say they follow it.** A buying agent sends `PASSKEY_FUNDS_HEADER` on its setup ask and reads, and a selling agent on its answer to the firm quote ask. A deployment says its page can do it with `passkeyFunds: true` in its setup choices, and lets the passkey fund a booking only where both agents said so. An older buying agent would try to fund the booking again, and an older selling agent would never look for the reserve.
+- **The buying agent follows.** `SetupBookingAnswer` carries `fundedIn`, the transaction Avow says the reserve landed in. The agent then sends no order and asks for no reserve. `followFunded` on `sandboxServices` reads the business's own lock, holds the commitment to the terms hash and reserve the person approved, keeps it with the agent's commitments, and waits for the seller. Avow's word alone is never reported as a reserve, and the report says booked only once the acceptance is on the lock.
+- **The selling agent accepts.** It reads `SANDBOX_PATHS.firmQuoteFunded` for its quotes whose reserve landed. That read is a notice. The seller reads the lock and asks Avow for its authorization before it accepts.
+
+What this proves is narrow. The passkey's signature covers the reserve's exact terms, since they're in the call it signs, and the lock takes that reserve from no other key. It doesn't show that a person approved, for the reasons [The passkey](#the-passkey) gives.
+
+A `booking` request can be funded the same way, for an agent whose key only signs. The page asks with kind `booking`, and sends the signed transaction as a `PasskeyBooking` to `SANDBOX_PATHS.passkeyBooking(id)`. There the reserve is the approval, so no `HumanApproval` is signed, and `passkeyBookingCheck` takes only a transaction the root key signed that makes the reserve's two calls and nothing else, on Tempo's expiring nonce lane. `signOnlyKeyTerms` gives such an agent's key no calls and an enforced empty list of limits, so it can order and bargain and can't fund a reserve, pay a fee or change a key.
+
 ### Several bookings to pick from (coming)
 
 Once Avow takes them, a setup can offer its person up to three bookings, each a different seller's, as `alternatives` beside its `booking`, which `setupAlternativesJson` reads. Each alternative carries its booking, fixed with its own commitment id, salt and exact terms, the buyer's mandate allowing it once and a reason for each of that mandate's limits. A setup with one booking carries none, so its terms hash byte for byte as before. `setupTermsProblem` holds every alternative to the checks a setup's own booking passes, its mandate, the person's ask, its firm quote, the ceilings and the budget beside it, so whichever the person picks can be approved.

@@ -8,7 +8,10 @@ import {
 } from '@avow-finance/spec'
 import type { LockedBacking } from '@avow-finance/verifier'
 import type { Hex } from 'viem'
-import type { BuyingIntent, Goods } from './intents.js'
+import type { BuyingIntent, unitsOf } from './intents.js'
+
+/** What a booking buys, as the purchases desk compares purchases. */
+type Goods = ReturnType<typeof unitsOf>
 
 /**
  * Following a booking the person's passkey funded. The reserve landed in the transaction that set
@@ -40,7 +43,12 @@ export type FundedFollow =
   | { ok: false; reason: Extract<ReasonCode, 'chain.reserve_missing' | 'chain.reserve_mismatch'> }
 
 /** The lock states that only follow the seller's acceptance. */
-const ACCEPTED: readonly LockedBacking['state'][] = ['accepted', 'charge_pending', 'paused', 'charged']
+const ACCEPTED: readonly LockedBacking['state'][] = [
+  'accepted',
+  'charge_pending',
+  'paused',
+  'charged',
+]
 
 /** Where the seller stands on what the lock shows at `now`. */
 export function fundedStanding(
@@ -117,7 +125,10 @@ export interface FundedBooking {
  * deadline passes, or `signal` stops it, which leaves the booking awaited. Calling it again reads
  * the lock again and keeps nothing twice.
  */
-export async function followFunded(deps: FundedFollowDeps, p: FundedBooking): Promise<FundedFollow> {
+export async function followFunded(
+  deps: FundedFollowDeps,
+  p: FundedBooking,
+): Promise<FundedFollow> {
   const { booking, fundedIn } = p
   const id = booking.commitmentId
   const every = p.pollEvery ?? 2000
@@ -128,7 +139,8 @@ export async function followFunded(deps: FundedFollowDeps, p: FundedBooking): Pr
     held = await deps.held(id)
   }
   const problem = fundedBookingProblem(held, booking, deps.decimals)
-  if (problem !== null || held === null) return { ok: false, reason: problem ?? 'chain.reserve_missing' }
+  if (problem !== null || held === null)
+    return { ok: false, reason: problem ?? 'chain.reserve_missing' }
 
   // The reserve is on the lock whatever the desk answers, so a note that fails changes no report.
   const note = (kept: Promise<unknown>) => kept.catch(() => {})
