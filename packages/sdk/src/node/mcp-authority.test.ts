@@ -26,11 +26,13 @@ async function agentWith(
   approvalRule?: ApprovalRule,
   /** What Avow answers when it's asked what it counts, or no such route when left out. */
   count?: () => Response,
+  oneTimeLimit?: bigint,
 ) {
   const made = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
     categories: ['compute'],
     ...(approvalRule ? { approvalRule } : {}),
+    ...(oneTimeLimit === undefined ? {} : { oneTimeLimit }),
   })
   const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-authority-'))
   const text = await made.store.read('agent')
@@ -62,6 +64,30 @@ describe("what authority says when Avow's count fails", () => {
       movedOnceLeft: null,
       countedBy: 'unread',
     })
+  })
+})
+
+describe('a key with a one-time limit and no daily one', () => {
+  it('is told of that limit alone, in authority and in check', async () => {
+    const agent = await agentWith(undefined, undefined, dollars(300))
+    const authority = await agent.call('authority', {})
+    expect(authority.structured).toMatchObject({ movedPerDay: { limit: null, left: null } })
+    expect(authority.text).toMatch(
+      /Its key has a one-time limit, with \$[\d,]+ of it left for good\./,
+    )
+    const check = await agent.call('check', { supplier: supplier.id, reserve: 100 })
+    expect(check.structured).toMatchObject({ status: 'would_pass' })
+    for (const { text } of [authority, check]) {
+      expect(text).not.toMatch(/no limit a day|today's/)
+    }
+  })
+
+  it('says both figures of a daily limit where there is one', async () => {
+    const agent = await agentWith()
+    const authority = await agent.call('authority', {})
+    expect(authority.text).toMatch(/Its key moves at most \$[\d,]+ a day, .* of today's is left\./)
+    const check = await agent.call('check', { supplier: supplier.id, reserve: 100 })
+    expect(check.text).toMatch(/held at once, and its key \$[\d,]+ of today's \$[\d,]+\./)
   })
 })
 

@@ -18,8 +18,15 @@ import { avow } from '../test/want-setup-avow.js'
 import { type AgentCommandDeps, agentCommand, initCommand, sayNext } from './agent-commands.js'
 import { agentsRoot, existingHomeAgent, folderHoldsAgent, homeAgentNames } from './agent-home.js'
 import { clientAgents } from './client-agents.js'
+import { clientNoAgentLines } from './command-buckets.js'
 import type { KeptServer } from './lasting-server.js'
-import { CLIENT_NAMES, claudeCodeConfig, MCP_CLIENTS, type McpClient } from './mcp-clients.js'
+import {
+  CLIENT_NAMES,
+  claudeCodeConfig,
+  folderNote,
+  MCP_CLIENTS,
+  type McpClient,
+} from './mcp-clients.js'
 import { fileStore } from './platform.js'
 import { setupWaits } from './setup-waits.js'
 
@@ -412,6 +419,35 @@ describe('init over a client that starts an agent already', () => {
     expect(w.text()).toContain(`${CLIENT_NAMES[c]} now uses the agent in /work/shop`)
     expect(w.text()).toContain(`agent use <name> ${c} switches`)
   })
+
+  /** Runs an `init` or `agent` line some advice gave, with a name for the one it asks for. */
+  const follow = async (w: ReturnType<typeof world>, advice: string, line: RegExp) => {
+    const said = line.exec(advice)?.[1]
+    if (said === undefined) throw new Error(`No line to follow in: ${advice}`)
+    const [command, ...args] = said.replace('<name>', 'buyer').split(' ')
+    return command === 'init' ? initCommand(args, w.deps) : agentCommand(args, w.deps)
+  }
+
+  it.each(MCP_CLIENTS)(
+    "gives advice that works where %s starts a folder's agent, when it's followed as it stands",
+    async (c) => {
+      // `mcp add` in the home folder, whose agent the client then starts.
+      const added = starting(c, '--dir', '/home/dev')
+      const note = folderNote(c, '/home/dev', '/home/dev') ?? ''
+      expect(await follow(added, note, /Run npx avow-sandbox (init.*?) instead/)).toBe(0)
+      expect(given(added, c)).toEqual(['--agent', 'buyer'])
+      // The main agent, offered to someone who has none by name.
+      const main = starting(c, '--dir', '/work/shop')
+      const [offer = ''] = clientNoAgentLines(c, main.home)
+      expect(await follow(main, offer, /run npx avow-sandbox (.*)\.$/)).toBe(0)
+      expect(given(main, c)).toEqual(['--agent', 'agent'])
+      const list = starting(c, '--dir', '/work/shop')
+      await agentCommand(['list'], list.deps)
+      const none = list.printed.find((l) => l.includes('no named agents')) ?? ''
+      expect(await follow(list, none, /npx avow-sandbox(?:@latest)? (.*) makes one/)).toBe(0)
+      expect(homeAgentNames(list.home)).toEqual(['buyer'])
+    },
+  )
 
   it.each(MCP_CLIENTS)('makes the agent named agent where %s starts none', async (c) => {
     const w = over(() => [])

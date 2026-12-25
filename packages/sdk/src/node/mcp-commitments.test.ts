@@ -288,6 +288,9 @@ describe('the commitments tool', () => {
     expect(told.text).toContain('can reserve nothing more right now')
     const authority = await agent.call('authority', {})
     expect(authority.structured).toMatchObject({ canCommitNow: 0, movedOnceLeft: 0 })
+    // The key has no daily limit, so nothing is said of one.
+    expect(authority.text).toContain('Its key has a one-time limit, with $0 of it left for good.')
+    expect(authority.text).not.toMatch(/no limit a day|of today's/)
   })
 
   it('says an account with nothing booked, and an agent with no business, hold nothing', async () => {

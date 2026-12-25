@@ -232,6 +232,20 @@ const periodSentenceOf = (p: ReturnType<typeof periodLimit>) =>
     ? []
     : periodLimitSentence({ limit: p.limit, periodSeconds: BigInt(p.periodSeconds) }, p.committed)
 
+/** What a check read as left, held at once and, for a key with a daily limit, of today's. */
+const leftNowSentence = (
+  a: Record<
+    'heldAtOnceLeft' | 'heldAtOnce' | 'movedTodayLeft' | 'movedPerDay',
+    number | null
+  > | null,
+) => {
+  const today =
+    a === null || a.movedPerDay === null
+      ? ''
+      : `, and its key ${usd(a.movedTodayLeft)} of today's ${usd(a.movedPerDay)}`
+  return `Your agent has ${usd(a?.heldAtOnceLeft ?? null)} left of its ${usd(a?.heldAtOnce ?? null)} held at once${today}.`
+}
+
 /** What a mandate's price limit means for the agent, in a sentence, or that it has none. */
 const priceLimitSentence = (dollars: number | null) =>
   dollars === null
@@ -650,10 +664,17 @@ export function mcpAgentOn(host: McpHost) {
           ? "How much more your agent can commit right now isn't known, since Avow's count of what it committed and had approved can't be read. Try again in a minute."
           : `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
-        `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain${read ? `, and ${usd(dailyLeft)} of today's is left` : ''}.`,
+        // A key with a one-time limit has no daily one, so nothing is said of a day.
+        ...(agent.dailyLimit === null
+          ? []
+          : [
+              `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain${read ? `, and ${usd(dailyLeft)} of today's is left` : ''}.`,
+            ]),
         ...(oneTimeLeft === null
           ? []
-          : [`Its key has a one-time limit too, with ${usd(oneTimeLeft)} of it left for good.`]),
+          : [
+              `Its key has a one-time limit${agent.dailyLimit === null ? '' : ' too'}, with ${usd(oneTimeLeft)} of it left for good.`,
+            ]),
         priceLimitSentence(agent.priceCapPerCommitment),
         ...periodLimitSentence(agent.pricePeriodLimit, committed, read?.by),
         suppliers.length === 0
@@ -715,7 +736,7 @@ export function mcpAgentOn(host: McpHost) {
           `It would reserve ${usd(amounts?.needed ?? null)}, which is what your mandate's reserve limits count. The price is ${usd(price)}, paid outside the lock.`,
           priceLimitSentence(amounts?.pricePerCommitment?.limit ?? null),
           ...periodSentenceOf(amounts?.pricePerPeriod ?? null),
-          `Your agent has ${usd(amounts?.heldAtOnceLeft ?? null)} left of its ${usd(amounts?.heldAtOnce ?? null)} held at once, and its key ${usd(amounts?.movedTodayLeft ?? null)} of today's ${usd(amounts?.movedPerDay ?? null)}.`,
+          leftNowSentence(amounts),
           unchecked,
         ].join(' '),
         structured: {
@@ -792,7 +813,7 @@ export function mcpAgentOn(host: McpHost) {
       return {
         text: [
           `Booking ${usd(reserve)} with ${supplier} for ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
-          `Your agent has ${usd(amounts.heldAtOnceLeft)} left of its ${usd(amounts.heldAtOnce)} held at once, and its key ${usd(amounts.movedTodayLeft)} of today's ${usd(amounts.movedPerDay)}.`,
+          leftNowSentence(amounts),
           `Its price comes to ${usd(amounts.price)} at the supplier's rate, paid outside the lock.`,
           priceLimitSentence(amounts.pricePerCommitment?.limit ?? null),
           ...periodSentenceOf(amounts.pricePerPeriod),

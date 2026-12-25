@@ -485,11 +485,12 @@ export function nextAfterAdd(hasAgent: boolean, client: McpClient): string {
 
 /**
  * What `mcp add` says when it runs in the home folder, where the agent's key would sit in `.avow`
- * beside everything else the person keeps there, or null anywhere else.
+ * beside everything else the person keeps there, or null anywhere else. The client starts this
+ * folder's agent by then, and a plain `init` would keep it, so the line gives a name.
  */
-export function folderNote(dir: string, home: string): string | null {
+export function folderNote(client: McpClient, dir: string, home: string): string | null {
   return resolve(dir) === resolve(home)
-    ? "This is your home folder, so this agent's key goes in .avow here and the agent works here. Run npx avow-sandbox init instead, which keeps a named agent apart in .avow/agents, or make a new empty folder for the agent and run this command there."
+    ? `This is your home folder, so this agent's key goes in .avow here and the agent works here. Run npx avow-sandbox init --name <name> ${client} instead, which keeps a named agent apart in .avow/agents, or make a new empty folder for the agent and run this command there.`
     : null
 }
 
@@ -497,8 +498,8 @@ export function folderNote(dir: string, home: string): string | null {
  * What `mcp add` prints once it has tried, the client's answer and then the note on the folder,
  * which only an add that worked carries, since a failed one has set nothing up there.
  */
-export function addedLines(added: Added, dir: string, home: string): string[] {
-  const note = added.ok ? folderNote(dir, home) : null
+export function addedLines(added: Added, client: McpClient, dir: string, home: string): string[] {
+  const note = added.ok ? folderNote(client, dir, home) : null
   return note ? [added.message, note] : [added.message]
 }
 

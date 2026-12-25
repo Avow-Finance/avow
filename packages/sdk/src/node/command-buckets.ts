@@ -213,7 +213,8 @@ export function clientNoAgentLines(
   return noAgentChosenLines(
     {
       use: (name) => `npx avow-sandbox agent use ${name} ${to}`,
-      makeMain: `npx avow-sandbox init ${to}`,
+      // Named, since a plain `init` keeps whatever agent the client starts already.
+      makeMain: `npx avow-sandbox init --name ${DEFAULT_AGENT} ${to}`,
       own: `npx avow-sandbox init --name <name> ${to}`,
     },
     home,
