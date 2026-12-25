@@ -592,6 +592,20 @@ export const SANDBOX_PATHS = {
    */
   lateCancellations: '/v1/sandbox/late-cancellations',
   /**
+   * Where an active agent reads the bookings every agent of its business made, with an empty object
+   * signed by its enrolled key under its business's lock. Avow answers `BusinessBookings`, at most
+   * `BUSINESS_BOOKINGS_MAX` of them, and says when there are more. It leaves out one whose reserve
+   * it knows never landed or went back, and the lock says where each of the others stands.
+   *
+   * A revoked agent is refused as `agent.revoked` or `mandate.revoked`, one past its mandate's end
+   * as `mandate.expired`, one of a frozen business as `business.frozen`, and one whose key the
+   * chain shows stopped as `chain.agent_key_inactive`. When Avow can't read the chain it answers
+   * `service.unavailable`. A worker's key is `request.signer_unknown`. One client's reads are
+   * limited each minute, and so are everyone's together, as `sandbox.limit_reached`. It grants and
+   * records nothing, and a deployment from before it has no such route.
+   */
+  businessBookings: '/v1/sandbox/business/bookings',
+  /**
    * Where an award's winner declines it, with `{ awardHash }` signed by the key that signed the
    * winning bid under its business's lock: a supplier's signing key on a tender and a buyer's agent
    * key on an auction. Avow ends the award as declined at once, so the next read of the notice makes
