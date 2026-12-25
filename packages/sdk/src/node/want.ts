@@ -317,7 +317,7 @@ export function wantChangeSentence(
     case 'raise_payment_limit':
       return `Raise the most its key may move in a day to ${to(c.to)}.`
     case 'extend_mandate':
-      return `Approve it until at least ${momentWords(c.until, offsetMinutes)}.`
+      return `Let it run until at least ${momentWords(c.until, offsetMinutes)}.`
   }
 }
 
@@ -335,9 +335,27 @@ const heldFor = (c: WantCandidate, want: Want): string =>
 const anotherAgentWords = (anotherAgent: string): string =>
   `The new agent is ${anotherAgent}, and its connect tool gets the link you approve it on.`
 
+/** What a refusal over a limit says whenever it names one, since the fix is never two smaller asks. */
+const NEVER_SPLIT = 'Never split a booking to fit under a limit.'
+
+/** `NEVER_SPLIT` when any of the changes a booking needs is a higher limit. */
+const splitWords = (changes: readonly WantChange[]): string[] =>
+  changes.some((c) => c.kind.startsWith('raise_')) ? [NEVER_SPLIT] : []
+
+/** What another agent's limits have to allow for this booking, with nothing held or spent yet. */
+const newLimitsWords = (c: WantCandidate, want: Want, until?: bigint): string => {
+  const price = c.bargain ? `up to ${formatUsd(want.maxTotal)}` : formatUsd(c.quote.total)
+  const lasts =
+    until === undefined ? '' : `, and last until at least ${momentWords(until, want.offsetMinutes)}`
+  return `Its limits have to allow ${heldFor(c, want)} held in reserve and a price of ${price}, for services from ${sellerName(c)}${lasts}.`
+}
+
 /** The code a check refused with and where it's explained, after everything a person reads. */
 const codeWords = (code: ReasonCode): string =>
   `Reason code ${code}, explained at ${reasonUrl(code)}`
+
+/** The code alone, where its page gives another way past the refusal than the answer does. */
+const bareCode = (code: ReasonCode): string => `Reason code ${code}.`
 
 /**
  * What an agent set up for one booking says when it's asked for another. Its key can never hold
@@ -347,7 +365,7 @@ function oneBookingLines(c: WantCandidate, want: Want, anotherAgent: string): st
   return [
     'You approved one booking, and this would be another, so nothing was booked. To book it, connect a new agent to your business and approve that one with your passkey.',
     anotherAgentWords(anotherAgent),
-    `Its limits have to allow ${heldFor(c, want)} held in reserve, for services from ${sellerName(c)}.`,
+    newLimitsWords(c, want),
     "Raising this agent's limits can't help, since its key could hold money for that one booking only, so don't call request_change.",
   ]
 }
@@ -382,7 +400,18 @@ function liftLines(
   anotherAgent: string,
 ): string[] {
   const { lift, best } = choice
-  const said = lift.changes.map((c) => wantChangeSentence(c, best.candidate, want.offsetMinutes))
+  const sentences = (changes: readonly WantChange[]) =>
+    changes.map((c) => wantChangeSentence(c, best.candidate, want.offsetMinutes))
+  if (lift.newAgent) {
+    const ends = lift.changes.find((c) => c.kind === 'extend_mandate')
+    return [
+      "This agent's approval ends before this booking would, and its key can't last longer, so nothing was booked. To book it, connect a new agent to your business and approve that one with your passkey.",
+      anotherAgentWords(anotherAgent),
+      newLimitsWords(best.candidate, want, ends?.until),
+      NEVER_SPLIT,
+    ]
+  }
+  const said = [...sentences(lift.changes), ...splitWords(lift.changes)]
   const n = lift.changes.length
   if (lift.request) {
     return [
@@ -392,11 +421,16 @@ function liftLines(
       `Nothing was asked yet. To ask, call request_change with these arguments, or ${ASK_CHANGE_FROM_FILE}. ${JSON.stringify(changeInputArgs(lift.request))}`,
     ]
   }
-  if (lift.changes.some((c) => c.kind === 'extend_mandate')) {
+  // The page can't add services, so that change is asked for apart from the ones made there.
+  if (lift.services) {
+    const isServices = (c: WantChange) => c.kind === 'allow_category'
+    const there = lift.changes.filter((c) => !isServices(c))
     return [
-      "This agent's approval ends before this booking would, so nothing was booked. An end date can't move later, so to book it, connect a new agent to your business and approve that one with your passkey.",
-      anotherAgentWords(anotherAgent),
-      ...said,
+      `${LIMITS_REFUSE} Your business can allow it with its passkey, by making ${there.length === 1 ? 'one change' : `${there.length} changes`} on this agent's page and approving one request that adds services.`,
+      `Open the page: ${stopLink(choice.agentKey)}`,
+      ...sentences(there),
+      ...splitWords(there),
+      `Nothing was asked yet. To ask for services, call request_change with these arguments, or ${ASK_CHANGE_FROM_FILE}. ${JSON.stringify(changeInputArgs(lift.services))}`,
     ]
   }
   const onPage = `Your business can allow it by making ${n === 1 ? 'one change' : `${n} changes`} on this agent's page, with its passkey.`
@@ -404,7 +438,7 @@ function liftLines(
     `${LIMITS_REFUSE} ${onPage}`,
     `Open the page: ${stopLink(choice.agentKey)}`,
     ...said,
-    `Nothing was asked, since request_change can't carry ${n === 1 ? 'this' : 'all of this'}.${lift.changes.some((c) => c.kind === 'allow_category') ? " The page can't add services, so ask for that one with request_change." : ''}`,
+    `Nothing was asked, since request_change can't carry ${n === 1 ? 'this' : 'all of this'}.`,
   ]
 }
 
@@ -415,6 +449,7 @@ const evenWith = (b: WantBlocked, seller: SellerOf, offsetMinutes?: number): str
     : [
         `It would need ${b.changes.length === 1 ? 'this change' : `these ${b.changes.length} changes`}.`,
         ...b.changes.map((c) => wantChangeSentence(c, seller, offsetMinutes)),
+        ...splitWords(b.changes),
       ]
 
 /** Why the changes the best fit needs still leave it refused. */
@@ -422,6 +457,13 @@ function blockedLines(b: WantBlocked, seller: SellerOf, offsetMinutes?: number):
   const even = evenWith(b, seller, offsetMinutes)
   switch (b.stop.kind) {
     case 'refusal':
+      // Avow couldn't be read, so nobody knows whether the check would pass.
+      if (b.stop.refusal.code === 'service.unavailable') {
+        return [
+          ...even,
+          "Avow couldn't be read after that, so this agent didn't finish checking, and the booking may need more.",
+        ]
+      }
       return [
         ...even,
         `${even.length > 0 ? 'Even then your' : 'Your'} agent's check would still refuse it with ${b.stop.refusal.code}, which no request from this agent lifts. ${refusalWords(b.stop.refusal)}`,
@@ -511,7 +553,9 @@ export function unsentLines(
       return [
         ...liftLines(choice, want, anotherAgent),
         candidateWords(choice.best.candidate, want),
-        codeWords(choice.best.refusal.code),
+        choice.lift.changes.some((c) => c.kind === 'extend_mandate')
+          ? bareCode(choice.best.refusal.code)
+          : codeWords(choice.best.refusal.code),
         STRANGERS_WORDS,
       ]
     case 'refused': {
@@ -521,7 +565,7 @@ export function unsentLines(
         return [
           ...oneBookingLines(candidate, want, anotherAgent),
           candidateWords(candidate, want),
-          codeWords(refusal.code),
+          bareCode(refusal.code),
           STRANGERS_WORDS,
         ]
       }
@@ -610,6 +654,8 @@ export function wantFacts(
       best: passed(choice.best),
       changes: lift.changes.map(change),
       request: lift.request && changeInputArgs(lift.request),
+      ...(lift.services ? { services: changeInputArgs(lift.services) } : {}),
+      ...(lift.newAgent ? { newAgent: true } : {}),
       passedOver: choice.passedOver.map(passed),
     }
   }

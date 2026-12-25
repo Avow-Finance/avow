@@ -156,7 +156,7 @@ export function afterLateCancelWords(
 /**
  * What a booking's terms say about cancelling, told when the booking is made: until when it's free,
  * the most a late cancellation or a no-show can take from the reserve, how long the reserve is held
- * and who cancels. `beforeCancelWords` and `afterLateCancelWords` say the rest once a person asks to
+ * and who cancels. The console cancels only while it's free, so nothing says it cancels late. `beforeCancelWords` and `afterLateCancelWords` say the rest once a person asks to
  * cancel.
  */
 export function cancellationTermsWords(terms: CancellationTerms, at: MomentWords): string[] {
@@ -173,6 +173,6 @@ export function cancellationTermsWords(terms: CancellationTerms, at: MomentWords
         ]
   return [
     `Your lock holds ${formatUsd(terms.amount)} until ${at(terms.releaseDate)}, then it comes back if nothing was charged.`,
-    `Cancelling is free until ${at(terms.freeCancelBy)}. ${charges.length > 0 ? `After that the seller can ask for ${charges.join(', or ')}.` : 'The terms set no charge after that.'} Only your person can cancel, in Avow's console.`,
+    `Only your person can cancel, free in Avow's console until ${at(terms.freeCancelBy)}. ${charges.length > 0 ? `After that the seller can ask for ${charges.join(', or ')}.` : 'The terms set no charge after that.'}`,
   ]
 }

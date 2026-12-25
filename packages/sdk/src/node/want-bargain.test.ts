@@ -185,7 +185,7 @@ describe("a bargained booking's report", () => {
     expect(late[0]).toBe(
       "$76.80 reserved with Tinderbrook Compute (test business), which didn't accept in time, so the reserve goes back to your business.",
     )
-    expect(late.join(' ')).not.toMatch(/awaiting|has until|Cancelling is free/)
+    expect(late.join(' ')).not.toMatch(/awaiting|has until|can cancel/)
     expect(bargainFacts(tinderbrook, order('reserved'), want, AT + 901n)).toMatchObject({
       acceptance: 'missed',
     })

@@ -156,6 +156,16 @@ export interface PassedOver {
 export interface WantLift {
   changes: WantChange[]
   request: NamedMandateChange | null
+  /**
+   * The request that adds services alone, when the other changes need the console, whose page can't
+   * add them.
+   */
+  services?: NamedMandateChange
+  /**
+   * Set when the booking ends after the agent's key does. No change to this agent lets it through,
+   * so `changes` holds the end date alone, and another agent's limits start from nothing held.
+   */
+  newAgent?: true
 }
 
 /** Why the changes a want found still leave its booking refused. */
@@ -316,6 +326,12 @@ export interface WantDeps {
    * mandate in its chain by `isSetupBookingMandate`. Left out, it wasn't.
    */
   beganAsOneBooking?: () => Promise<boolean>
+  /**
+   * When the agent's key ends, in unix seconds, which is the end of the first mandate in its chain.
+   * An administrator can move a shortened mandate's end back up to it and no further. Left out, it's
+   * the end of the mandate the agent holds.
+   */
+  keyEnds?: () => Promise<bigint>
 }
 
 /** The most changes a want looks for before it stops, since each needs another check. */
@@ -733,7 +749,7 @@ const CHECKS_TAKE = 3600n
  * the budget's unit price, the most the agent agrees to, as `plannedQuote` sizes a setup.
  */
 export async function liftFor(
-  deps: Pick<WantDeps, 'check' | 'mandate' | 'ceilings' | 'clock'>,
+  deps: Pick<WantDeps, 'check' | 'mandate' | 'ceilings' | 'clock' | 'keyEnds'>,
   want: Pick<Want, 'quantity' | 'maxTotal'>,
   passed: PassedOver & { change: WantChange },
   firstTerms: ServiceTerms | null,
@@ -741,6 +757,16 @@ export async function liftFor(
   const { candidate } = passed
   const supplier = candidate.version.supplier
   const mandate = await deps.mandate()
+  const until = firstTerms?.backing.releaseDate
+  if (until !== undefined && until > mandate.expiry) {
+    // Past the key's own end no change to this agent helps, whatever else refuses, so what this
+    // agent holds or spent says nothing of what the booking needs.
+    const keyEnds = (await deps.keyEnds?.()) ?? mandate.expiry
+    if (until > keyEnds) {
+      const changes: WantChange[] = [{ kind: 'extend_mandate', until }]
+      return { ok: true, lift: { changes, request: null, newAgent: true } }
+    }
+  }
   const ceilings = await deps.ceilings()
   const asked: NamedMandateChange = { reasons: {} }
   const signed: SignedLimits = {}
@@ -795,7 +821,11 @@ export async function liftFor(
     })
     terms = checked.terms
     if (checked.passes && checked.terms) {
-      return { ok: true, lift: { changes, request: changes.every(isAskable) ? asked : null } }
+      if (changes.every(isAskable)) return { ok: true, lift: { changes, request: asked } }
+      const { categories, reasons } = asked
+      const services = categories &&
+        reasons.categories && { categories, reasons: { categories: reasons.categories } }
+      return { ok: true, lift: { changes, request: null, ...(services ? { services } : {}) } }
     }
     refusal = refusalOf(checked, null)
   }

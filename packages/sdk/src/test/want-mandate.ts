@@ -123,6 +123,10 @@ export function mandateDeps(o: {
   open: bigint
   ceilings?: SetupCeilings
   dailyLeft?: bigint
+  /** When the agent's key ends, the mandate's own end unless given. */
+  keyEnds?: bigint
+  /** The check, counting from 1, from which Avow can't be read. */
+  unreadFrom?: number
   /** What the agent committed in its mandate's period, for a mandate that limits one. */
   committed?: bigint
   /** The test sellers' offers, Bramblecote's extract alone unless given. */
@@ -145,6 +149,7 @@ export function mandateDeps(o: {
     mandate: async () => o.mandate,
     ceilings: async () => o.ceilings ?? NO_SETUP_CEILINGS,
     agentKey: async () => AGENT_KEY,
+    keyEnds: async () => o.keyEnds ?? o.mandate.expiry,
     beganAsOneBooking: async () => isSetupBookingMandate(o.mandate),
     check: async (asked): Promise<ServicePreflight> => {
       const { offer, quantity, builtAt, assume, assumeSigned } = asked
@@ -192,6 +197,9 @@ export function mandateDeps(o: {
         profile: TESTNET_DEMO_PROFILE,
       })
       const price = amounts.price ?? 0n
+      if (o.unreadFrom !== undefined && assumed.length >= o.unreadFrom) {
+        return { passes: false, code: 'service.unavailable', layer: 'avow', price, amounts, terms }
+      }
       if (checked.result !== 'approved') {
         return { passes: false, code: checked.reason, layer: 'sdk', price, amounts, terms }
       }

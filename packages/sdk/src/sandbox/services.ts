@@ -2204,6 +2204,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const item = await loadAgentItem(store)
       return item !== null && isSetupBookingMandate(item.mandate.message)
     },
+    // The keychain holds the key to the end its first mandate set, which the folder keeps.
+    keyEnds: async () => {
+      const item = await loadAgentItem(store)
+      return (item?.mandate ?? (await buyerAgent()).mandate).message.expiry
+    },
   }
   const findForWant = (w: Want) => chooseForWant(wantDeps, w)
   const reportWant = wantReporter({

@@ -124,7 +124,7 @@ describe('the terms as a booking tells them', () => {
   it('says until when it holds the reserve and cancelling is free, what it can cost and who cancels', () => {
     expect(cancellationTermsWords(DEMO, at)).toEqual([
       'Your lock holds $76.80 until T+1500m, then it comes back if nothing was charged.',
-      "Cancelling is free until T+15m. After that the seller can ask for up to $76.80 of it for a late cancellation or a no-show. Only your person can cancel, in Avow's console.",
+      "Only your person can cancel, free in Avow's console until T+15m. After that the seller can ask for up to $76.80 of it for a late cancellation or a no-show.",
     ])
   })
 
