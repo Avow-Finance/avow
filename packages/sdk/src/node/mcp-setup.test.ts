@@ -610,7 +610,10 @@ describe("a setup that starts from Avow's figures", () => {
           ? json(JSON.parse(new TextDecoder().decode(encodeApiBody(choices))))
           : json({}, 503)
       }
-      if (path === '/test-sellers.json') return json(testSellersList([testPing()]))
+      if (path === '/config.json') {
+        const file = JSON.parse(new TextDecoder().decode(encodeApiBody(deployment)))
+        return json({ ...file, testSellers: testSellersList })
+      }
       return avow.fetch(i, init)
     }) as typeof globalThis.fetch
     return { ...avow, fetch }
