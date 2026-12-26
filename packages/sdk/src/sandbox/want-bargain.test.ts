@@ -328,18 +328,19 @@ describe('a buying agent bargaining for a want', () => {
     expect(m.funded).toEqual([])
   })
   it('never agrees above the budget’s unit price, even where a sub-cent price fits the total', async () => {
-    // $2.0815 for 192 units is $399.648, within $400, but over the $2.08 a setup is sized for, so
+    // $2.0815 for 192 units is $399.648, which the seller rounds up to $399.72 with $2.081875 a unit.
+    // Both are within $400 and over the $2.08 a setup is sized for, so
     // the agent works up under $2.08 and withdraws when the seller holds.
     const m = market(2_081_500n)
     const outcome = await bargainForWant(m.deps, { offer: h100, want, pollEvery: 1 })
     const steps = bargainSteps(outcome.order.thread)
     expect(steps.map((s) => [s.side, s.kind, s.unitPrice])).toEqual([
       ['buyer', 'propose', opening],
-      ['supplier', 'counter', 2_081_500n],
+      ['supplier', 'counter', 2_081_875n],
       ['buyer', 'counter', midway(opening, last, 10_000n)],
-      ['supplier', 'counter', 2_081_500n],
+      ['supplier', 'counter', 2_081_875n],
       ['buyer', 'counter', last],
-      ['supplier', 'counter', 2_081_500n],
+      ['supplier', 'counter', 2_081_875n],
       ['buyer', 'decline', 0n],
     ])
     expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
@@ -463,11 +464,11 @@ describe('a buying agent bargaining for an item under a dollar', () => {
     const steps = bargainSteps(outcome.order.thread)
     expect(steps.map((s) => [s.side, s.kind, s.unitPrice])).toEqual([
       ['buyer', 'propose', opening],
-      ['supplier', 'counter', 18_004n],
+      ['supplier', 'counter', 18_010n],
       ['buyer', 'counter', midway(opening, last, 100n)],
-      ['supplier', 'counter', 18_004n],
+      ['supplier', 'counter', 18_010n],
       ['buyer', 'counter', last],
-      ['supplier', 'counter', 18_004n],
+      ['supplier', 'counter', 18_010n],
       ['buyer', 'decline', 0n],
     ])
     expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })

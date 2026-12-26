@@ -36,6 +36,18 @@ export const priceStep = (listed: bigint): bigint => {
   return step
 }
 
+/**
+ * The step a unit price moves by for `quantity` units to total whole cents, 625 micros for 192. Null
+ * where no such step divides the listing's `priceStep`, since a price held to it could then pass a
+ * buyer's budget that the price before it was within.
+ */
+export function wholeCentStep(listed: bigint, quantity: number): bigint | null {
+  let [a, b] = [CENT, BigInt(quantity)]
+  while (b > 0n) [a, b] = [b, a % b]
+  const step = CENT / a
+  return priceStep(listed) % step === 0n ? step : null
+}
+
 /** `micros` rounded down to a whole number of `step`. */
 export const downTo = (micros: bigint, step: bigint) => (micros / step) * step
 export const atMost = (a: bigint, b: bigint) => (a < b ? a : b)

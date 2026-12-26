@@ -9,6 +9,7 @@ import {
 import { type Hex, keccak256, stringToHex, zeroHash } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { acceptAtOf, floorOf, privateAcceptAt, sellerBargainMove } from './seller-bargain.js'
+import { budgetUnitPrice, wholeCentStep } from './want-opening.js'
 
 const HOUR = 3600n
 
@@ -287,5 +288,68 @@ describe("a selling agent's bargaining rule", () => {
         mandate: null,
       }),
     ).toEqual({ move: 'accept' })
+  })
+})
+
+describe('a counter-offer that totals whole cents', () => {
+  const CENT = 10_000n
+  /** The seller's counter to `offered`, as its first answer or its last. */
+  const counter = (
+    listed: bigint,
+    quantity: number,
+    acceptAt: bigint,
+    offered: bigint,
+    proposals = 1,
+  ) => {
+    const head = move('buyer', offered, { quantity })
+    const picked = sellerBargainMove({
+      base: { ...base, unitPrice: listed },
+      moves: [{ move: head }],
+      head,
+      proposals,
+      rules: { proposalsMax: THREAD_PROPOSALS_MAX },
+      mandate: mandate(['unitPrice'], 1n),
+      policy: { acceptAt },
+    } as Parameters<typeof sellerBargainMove>[0])
+    return picked.move === 'counter' ? picked.change.unitPrice : picked.move
+  }
+
+  it('rounds up to the next price that does, for its accept-at price and a halfway one', () => {
+    expect(wholeCentStep(2_000_000n, 192)).toBe(625n)
+    // The live run's kind of price, 192 at $1.720001, was $330.240192 in all.
+    expect(counter(2_000_000n, 192, 1_720_001n, 1_400_000n)).toBe(1_720_625n)
+    expect((1_720_625n * 192n) % CENT).toBe(0n)
+    // Halfway from $1.413 to $2 is $1.7065, over a $1.50 accept-at price.
+    expect(counter(2_000_000n, 192, 1_500_000n, 1_413_001n)).toBe(1_706_875n)
+    // One that totals whole cents already stays as it is.
+    expect(counter(2_000_000n, 192, 1_720_000n, 1_400_000n)).toBe(1_720_000n)
+  })
+
+  it('never asks above the listing, and still accepts at its accept-at price', () => {
+    expect(counter(2_000_001n, 192, 2_000_001n, 1_400_000n)).toBe(2_000_001n)
+    expect(counter(2_000_000n, 192, 1_720_001n, 1_720_001n)).toBe('accept')
+  })
+
+  it('leaves the price alone where whole cents would take too big a step', () => {
+    // Seven calls at two cents move by a cent each to total whole cents, half the listing.
+    expect(wholeCentStep(20_000n, 7)).toBeNull()
+    expect(counter(20_000n, 7, 17_001n, 12_000n)).toBe(17_001n)
+  })
+
+  it('never passes a budget the accept-at price was within', () => {
+    for (const listed of [2_000_000n, 990_000n, 20_000n]) {
+      for (const quantity of [1, 3, 7, 16, 100, 192, 1_000]) {
+        for (let i = 1n; i <= 40n; i++) {
+          const acceptAt = (listed * i) / 41n
+          const maxTotal = ((listed * 9n) / 10n) * BigInt(quantity)
+          const budget = budgetUnitPrice({ unitPrice: listed }, { maxTotal, quantity })
+          if (acceptAt <= 1n || acceptAt > budget) continue
+          const last = counter(listed, quantity, acceptAt, 1n, THREAD_PROPOSALS_MAX - 1)
+          const at = `${listed} ${quantity} ${acceptAt}`
+          expect(last, at).toBeGreaterThanOrEqual(acceptAt)
+          expect(last, at).toBeLessThanOrEqual(budget)
+        }
+      }
+    }
   })
 })
