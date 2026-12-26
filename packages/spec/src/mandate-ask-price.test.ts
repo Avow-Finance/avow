@@ -27,7 +27,12 @@ import { parseMandateProof } from './mandate-proof.js'
 import { TESTNET_DEMO_PROFILE } from './profiles.js'
 import { type ServiceOfferVersion, serviceOfferTerms } from './service.js'
 import { mandateCarriesSetupBuyer } from './setup-approval.js'
-import { isSetupBudgetMandate, parseSetupChoices, SETUP_BUDGET_CATEGORIES } from './setup-budget.js'
+import {
+  isSetupBudgetMandate,
+  parseSetupChoices,
+  SETUP_BUDGET_CATEGORIES,
+  SETUP_BUDGET_WEEK,
+} from './setup-budget.js'
 import type { SetupBuyer } from './setup-proposal.js'
 import {
   NO_SETUP_CEILINGS,
@@ -203,7 +208,9 @@ describe('a mandate that asks above a price', () => {
       expiry: 1_900_000_000n,
       nonce: 1n,
     }
-    expect(mandateHash(golden, DOMAIN)).toBe('GOLDEN_FIRST')
+    expect(mandateHash(golden, DOMAIN)).toBe(
+      '0x78ac912814ffeafcc279d55f4e67904387f21d0c646dbf27745f9c22da48c5e0',
+    )
     // The same digest from the raw table, so the hash is the one any EIP-712 signer gives.
     const td = mandateTypedData(golden, DOMAIN)
     expect(
@@ -422,6 +429,7 @@ describe('a setup that asks above a price', () => {
     const budget: Mandate = {
       ...plain,
       categories: [...SETUP_BUDGET_CATEGORIES],
+      pricePeriodLimit: { amount: dollars(1200), period: SETUP_BUDGET_WEEK },
       capPerCommitment: dollars(1200),
       capOpenReserves: dollars(1200),
       priceCapPerCommitment: dollars(1200),

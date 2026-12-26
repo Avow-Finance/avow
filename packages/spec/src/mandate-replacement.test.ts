@@ -117,7 +117,7 @@ describe('a mandate that replaces another', () => {
       ok: false,
       reason: 'message.invalid',
     })
-    expect(parseMandateProof(envelope(first, SIGNED, '5'), expected)).toEqual({
+    expect(parseMandateProof(envelope(first, SIGNED, '6'), expected)).toEqual({
       ok: false,
       reason: 'message.schema_unknown',
     })
