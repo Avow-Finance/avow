@@ -166,6 +166,7 @@ describe("a want's fields", () => {
         'wait_seconds',
         'pick',
         'keep_pick',
+        'seller',
       ].sort(),
     )
   })

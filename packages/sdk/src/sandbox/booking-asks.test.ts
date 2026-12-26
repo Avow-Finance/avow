@@ -47,6 +47,7 @@ vi.mock('./mailbox-context.js', async (original) => {
     mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => ({
       ...(await real.mailboxContext(o)),
       held: async () => chain.onLock,
+      unacceptedRelease: async () => chain.neverAccepted === true,
       supplierProfile: async () => chain.profile,
     }),
   }
@@ -58,6 +59,7 @@ const quotedOrder = (caps?: Parameters<typeof orderOn>[1], rule?: Parameters<typ
 beforeEach(() => {
   chain.onLock = null
   chain.finalized = 0n
+  chain.neverAccepted = false
 })
 
 describe('an order the mandate hands to a person', () => {
@@ -245,6 +247,43 @@ describe('an order the mandate hands to a person', () => {
       expect((await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).ok).toBe(true)
     },
   )
+
+  it('ends an order as missed once its seller can no longer accept the reserve that landed', async () => {
+    const w = await stoppedAfterApproval()
+    chain.onLock = { state: 'reserved' }
+    w.avow.reportsLate = true
+    expect(await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).toMatchObject({
+      ok: false,
+      reason: 'acceptance.missed',
+    })
+    // Over for good, so nothing picks it up in place of a new order.
+    expect(await w.buying.unfinished()).toEqual([])
+  })
+
+  it('ends an order as missed once the lock gave back a reserve its seller never accepted', async () => {
+    const w = await stoppedAfterApproval()
+    chain.onLock = { state: 'released' }
+    chain.neverAccepted = true
+    // Avow finds no reserve to take a report of, so it's never asked.
+    w.avow.finds = false
+    expect(await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).toMatchObject({
+      ok: false,
+      reason: 'acceptance.missed',
+    })
+    expect(w.seen.reports).toBe(0)
+    expect(await w.buying.unfinished()).toEqual([])
+  })
+
+  it('never calls a booking missed that its seller accepted before the reserve went back', async () => {
+    const w = await stoppedAfterApproval()
+    chain.onLock = { state: 'released' }
+    w.avow.finds = false
+    const outcome = await w.buying.buy({ resume: w.orderId, pollEvery: 1 }).catch((e: unknown) => e)
+    expect(outcome).toMatchObject({ reason: 'order.unknown' })
+    // Reported as before, and kept, since nothing here says how it ended.
+    expect(w.seen.reports).toBe(1)
+    expect(await w.buying.unfinished()).toHaveLength(1)
+  })
 
   it('keeps the order when another run used the approval while this one waited', async () => {
     const w = await quotedOrder()

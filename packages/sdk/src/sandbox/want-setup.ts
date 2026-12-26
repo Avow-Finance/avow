@@ -1205,7 +1205,7 @@ export async function loadPendingWant(store: SandboxStore): Promise<PendingWant 
 export function pendingWantOf(json: Record<string, unknown>): PendingWant | null {
   const w = json.want
   if (typeof w !== 'object' || w === null) return null
-  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words, pick } = w as Record<
+  const { what, quantity, deliverBy, maxTotal, offsetMinutes, words, pick, seller } = w as Record<
     string,
     unknown
   >
@@ -1245,6 +1245,8 @@ export function pendingWantOf(json: Record<string, unknown>): PendingWant | null
       // Kept so the booking once the setup is active is held to the same words as the proposal.
       ...(typeof words === 'string' ? { words } : {}),
       ...(isWantPick(pick) ? { pick } : {}),
+      // Kept so a want booked once its setup is active stays with the seller its person named.
+      ...(typeof seller === 'string' ? { seller } : {}),
       ...((w as Record<string, unknown>).ignoreKeptPick === true
         ? { ignoreKeptPick: true as const }
         : {}),
@@ -1499,7 +1501,12 @@ function carriesWant({ terms }: SetupRequest, kept: PendingWant): boolean {
   const { asked } = terms
   if (!asked) return setupOptionsOf(terms).length > 0
   const { what, quantity, deliverBy, maxTotal } = asked
-  return sameWant({ what, quantity, deliverBy, maxTotal }, kept.want)
+  // A setup's ask has no field for the seller, whose booking is what `sameBookings` compared.
+  const { seller } = kept.want
+  return sameWant(
+    { what, quantity, deliverBy, maxTotal, ...(seller === undefined ? {} : { seller }) },
+    kept.want,
+  )
 }
 
 /**
@@ -1631,7 +1638,8 @@ export const sameWant = (a: Want, b: Want): boolean =>
   a.what === b.what &&
   a.quantity === b.quantity &&
   a.deliverBy === b.deliverBy &&
-  a.maxTotal === b.maxTotal
+  a.maxTotal === b.maxTotal &&
+  a.seller === b.seller
 
 /**
  * How ordering the one booking a folder's setup approved ended: Avow serves no approval for it, so

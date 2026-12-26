@@ -1,6 +1,8 @@
 import {
+  formatUsd,
   type NegotiationThread,
   negotiationRules,
+  proposalLimit,
   type ServiceOfferVersion,
   type SignedMove,
   signedMoveProblem,
@@ -21,6 +23,8 @@ import { type ThreadMoveDeps, threadMoves } from './thread-moves.js'
 import type { Want } from './want.js'
 import { bargainForWant, bargainSentences, bargainSteps, openingTerms } from './want-bargain.js'
 import {
+  bargainPrices,
+  bargainSecret,
   budgetUnitPrice,
   OPENING_BPS,
   openingPrice,
@@ -29,6 +33,7 @@ import {
 } from './want-opening.js'
 
 const HOUR = 3600n
+const SECRET: Hex = `0x${'5e'.repeat(32)}`
 const NOW = 1_800_000_000n
 const SELLER = 'sandbox-seller'
 const BUYER = 'sandbox-buyer'
@@ -220,19 +225,47 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     acceptProposal: buyer.acceptProposal,
     withdrawThread: async (orderId: string) => buyer.declineThread(orderId, null),
     now: () => NOW + 10n,
+    secret: async () => SECRET,
   }
   return { deps, order: () => order, checked, funded }
 }
 
 describe('where a buying agent opens a bargain for a want', () => {
-  it('opens at 80% of the listing in whole cents, never above the budget’s unit price', () => {
+  it('opens a thread at 75% to 80% of the budget’s unit price, whatever the listing', () => {
+    const secrets = Array.from({ length: 200 }, (_, i) => keccak256(stringToHex(`folder ${i}`)))
+    const drawn = secrets.map((secret) => bargainPrices(h100, want, secret))
+    // $2.08 a unit is the budget, so an opening is from $1.56 to $1.66 and the last from $1.95.
+    for (const { opening, last } of drawn) {
+      expect(opening).toBeGreaterThanOrEqual(dollars(1.56))
+      expect(opening).toBeLessThanOrEqual(dollars(1.66))
+      expect(last).toBeGreaterThanOrEqual(dollars(1.95))
+      expect(last).toBeLessThanOrEqual(dollars(2.05))
+    }
+    // Folders differ, so the same budget opens at many prices and one opening fits many budgets.
+    expect(new Set(drawn.map((d) => d.opening)).size).toBeGreaterThan(8)
+    // A listing ten times as high, or the same want again, shows a seller nothing more.
+    const dearer = { ...h100, unitPrice: dollars(22) }
+    expect(bargainPrices(dearer, want, SECRET)).toEqual(bargainPrices(h100, want, SECRET))
+    expect(openingTerms(h100, want, SECRET).unitPrice).toBe(
+      bargainPrices(h100, want, SECRET).opening,
+    )
+  })
+
+  it('keeps one secret for a folder, and another for another', async () => {
+    const [a, b] = [memoryStore(), memoryStore()]
+    const kept = await bargainSecret(a)
+    expect(kept).toMatch(/^0x[0-9a-f]{64}$/)
+    expect(await bargainSecret(a)).toBe(kept)
+    expect(await bargainSecret(b)).not.toBe(kept)
+  })
+
+  it('asks a firm quote at 80% of the listing in whole cents, never above the budget’s unit price', () => {
     expect(OPENING_BPS).toBe(8_000n)
     expect(opensPrice(h100)).toBe(true)
     // $400 for 192 units is $2.0833 a unit, $2.08 in whole cents.
     expect(priceStep(h100.unitPrice)).toBe(10_000n)
     expect(budgetUnitPrice(h100, want)).toBe(dollars(2.08))
     expect(openingPrice(h100, want)).toBe(dollars(1.76))
-    expect(openingTerms(h100, want)).toEqual({ unitPrice: dollars(1.76) })
     // A budget under 80% of the listing caps the opening at the budget.
     expect(openingPrice(h100, { ...want, maxTotal: dollars(300) })).toBe(dollars(1.56))
     const { negotiation: _open, ...fixed } = h100
@@ -240,19 +273,24 @@ describe('where a buying agent opens a bargain for a want', () => {
   })
 })
 
+/** Halfway up from one price to another, rounded down to the listing's step. */
+const midway = (from: bigint, to: bigint, step: bigint) => ((from + (to - from) / 2n) / step) * step
+
 describe('a buying agent bargaining for a want', () => {
+  const { opening, last } = bargainPrices(h100, want, SECRET)
+
   it('lands at $2, $384, against a seller whose floor and accept-at price are $2', async () => {
     const m = market(dollars(2))
     const outcome = await bargainForWant(m.deps, { offer: h100, want, pollEvery: 1 })
     expect(outcome.ok).toBe(true)
     const steps = bargainSteps(outcome.order.thread)
     expect(steps.map((s) => [s.side, s.kind, s.total])).toEqual([
-      ['buyer', 'propose', dollars(337.92)],
+      ['buyer', 'propose', opening * 192n],
       ['supplier', 'counter', dollars(384)],
       ['buyer', 'accept', dollars(384)],
     ])
     // The opening and the acceptance each passed the mandate check before they were signed.
-    expect(m.checked).toEqual([dollars(1.76), dollars(2)])
+    expect(m.checked).toEqual([opening, dollars(2)])
     expect(m.funded).toEqual([dollars(384)])
     expect(
       bargainSentences({
@@ -263,7 +301,7 @@ describe('a buying agent bargaining for a want', () => {
       }),
     ).toEqual([
       'Tinderbrook Compute (test business) asked $422.40, over your $400 budget.',
-      'Your agent offered $337.92.',
+      `Your agent offered ${formatUsd(opening * 192n)}.`,
       'Its agent came down to $384.',
       'Agreed at $384, within your $400 budget.',
     ])
@@ -272,13 +310,14 @@ describe('a buying agent bargaining for a want', () => {
   it('against an accept-at price of $2.10, counters toward the budget and never books over it', async () => {
     const m = market(dollars(2.1))
     const outcome = await bargainForWant(m.deps, { offer: h100, want, pollEvery: 1 })
-    // $2.10 for 192 units is $403.20, over the budget, so the agent counters, the last time at the
-    // budget's $2.08, and the seller holds at $2.10 until the thread allows no more. The agent then
-    // withdraws with nothing reserved.
+    // $2.10 for 192 units is $403.20, over the budget, so the agent works up toward the budget's
+    // $2.08 without naming it, and the seller holds at $2.10 until the thread allows no more. The
+    // agent then withdraws with nothing reserved.
     const steps = bargainSteps(outcome.order.thread)
     expect(
       steps.filter((s) => s.side === 'buyer' && s.kind !== 'decline').map((s) => s.unitPrice),
-    ).toEqual([dollars(1.76), dollars(1.93), dollars(2.08)])
+    ).toEqual([opening, midway(opening, last, 10_000n), last])
+    expect(last).toBeLessThan(dollars(2.08))
     expect(steps.filter((s) => s.side === 'supplier').map((s) => s.unitPrice)).toEqual([
       dollars(2.1),
       dollars(2.1),
@@ -289,18 +328,19 @@ describe('a buying agent bargaining for a want', () => {
     expect(m.funded).toEqual([])
   })
   it('never agrees above the budget’s unit price, even where a sub-cent price fits the total', async () => {
-    // $2.0815 for 192 units is $399.648, within $400, but over the $2.08 a setup is sized for, so
-    // the agent counters up to $2.08 and withdraws when the seller holds.
+    // $2.0815 for 192 units is $399.648, which the seller rounds up to $399.72 with $2.081875 a unit.
+    // Both are within $400 and over the $2.08 a setup is sized for, so
+    // the agent works up under $2.08 and withdraws when the seller holds.
     const m = market(2_081_500n)
     const outcome = await bargainForWant(m.deps, { offer: h100, want, pollEvery: 1 })
     const steps = bargainSteps(outcome.order.thread)
     expect(steps.map((s) => [s.side, s.kind, s.unitPrice])).toEqual([
-      ['buyer', 'propose', dollars(1.76)],
-      ['supplier', 'counter', 2_081_500n],
-      ['buyer', 'counter', dollars(1.92)],
-      ['supplier', 'counter', 2_081_500n],
-      ['buyer', 'counter', dollars(2.08)],
-      ['supplier', 'counter', 2_081_500n],
+      ['buyer', 'propose', opening],
+      ['supplier', 'counter', 2_081_875n],
+      ['buyer', 'counter', midway(opening, last, 10_000n)],
+      ['supplier', 'counter', 2_081_875n],
+      ['buyer', 'counter', last],
+      ['supplier', 'counter', 2_081_875n],
       ['buyer', 'decline', 0n],
     ])
     expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
@@ -356,20 +396,23 @@ describe('a buying agent bargaining for an item under a dollar', () => {
     expect(budgetUnitPrice(call, { ...calls, maxTotal: 18_004_900n })).toBe(18_000n)
   })
 
-  it('opens at 1.6 cents and accepts the seller’s 1.8 cent counter, $18 for 1,000 calls', async () => {
-    // In whole cents the $18 budget would be 1 cent a call, so the agent could open no higher.
+  it('opens in hundredths of a cent and accepts a counter within $18 for 1,000 calls', async () => {
     const m = market(17_000n, call, callMandate)
+    const { opening } = bargainPrices(call, calls, SECRET)
+    // The seller counters halfway down to the opening from its 2 cents, or at the 1.7 it takes.
+    const agreed = (opening + 20_000n + 1n) / 2n > 17_000n ? (opening + 20_000n + 1n) / 2n : 17_000n
     const outcome = await bargainForWant(m.deps, { offer: call, want: calls, pollEvery: 1 })
     expect(outcome.ok).toBe(true)
     const steps = bargainSteps(outcome.order.thread)
     expect(steps.map((s) => [s.side, s.kind, s.unitPrice, s.total])).toEqual([
-      ['buyer', 'propose', 16_000n, dollars(16)],
-      ['supplier', 'counter', 18_000n, dollars(18)],
-      ['buyer', 'accept', 18_000n, dollars(18)],
+      ['buyer', 'propose', opening, opening * 1_000n],
+      ['supplier', 'counter', agreed, agreed * 1_000n],
+      ['buyer', 'accept', agreed, agreed * 1_000n],
     ])
     // The opening and the acceptance each passed the mandate check before they were signed.
-    expect(m.checked).toEqual([16_000n, 18_000n])
-    expect(m.funded).toEqual([dollars(18)])
+    expect(agreed).toBeLessThanOrEqual(18_000n)
+    expect(m.checked).toEqual([opening, agreed])
+    expect(m.funded).toEqual([agreed * 1_000n])
     expect(
       bargainSentences({
         seller: 'Tinderbrook Compute (test business)',
@@ -379,14 +422,16 @@ describe('a buying agent bargaining for an item under a dollar', () => {
       }),
     ).toEqual([
       'Tinderbrook Compute (test business) asked $20, over your $18 budget.',
-      'Your agent offered $16.',
-      'Its agent came down to $18.',
-      'Agreed at $18, within your $18 budget.',
+      `Your agent offered ${formatUsd(opening * 1_000n)}.`,
+      `Its agent came down to ${formatUsd(agreed * 1_000n)}.`,
+      `Agreed at ${formatUsd(agreed * 1_000n)}, within your $18 budget.`,
     ])
   })
 
-  it('opens at 1.2 cents on a $12 budget and withdraws when the seller holds above it', async () => {
+  it('works up on a $12 budget, never naming its 1.2 cents, and withdraws when the seller holds', async () => {
     const m = market(17_000n, call, callMandate)
+    const { opening, last } = bargainPrices(call, { ...calls, maxTotal: dollars(12) }, SECRET)
+    expect(last).toBeLessThan(12_000n)
     const outcome = await bargainForWant(m.deps, {
       offer: call,
       want: { ...calls, maxTotal: dollars(12) },
@@ -394,11 +439,11 @@ describe('a buying agent bargaining for an item under a dollar', () => {
     })
     const steps = bargainSteps(outcome.order.thread)
     expect(steps.map((s) => [s.side, s.kind, s.unitPrice])).toEqual([
-      ['buyer', 'propose', 12_000n],
+      ['buyer', 'propose', opening],
       ['supplier', 'counter', 17_000n],
-      ['buyer', 'counter', 12_000n],
+      ['buyer', 'counter', midway(opening, last, 100n)],
       ['supplier', 'counter', 17_000n],
-      ['buyer', 'counter', 12_000n],
+      ['buyer', 'counter', last],
       ['supplier', 'counter', 17_000n],
       ['buyer', 'decline', 0n],
     ])
@@ -408,9 +453,9 @@ describe('a buying agent bargaining for an item under a dollar', () => {
 
   it('never agrees above the budget’s unit price, even where a finer price fits the total', async () => {
     // 1.8004 cents for 1,000 calls is $18.004, within $18.0049, but over the 1.8 cents a setup is
-    // sized for, so the agent counters halfway in hundredths of a cent, then at the budget's unit
-    // price, and withdraws when the seller holds.
+    // sized for, so the agent works up in hundredths of a cent and withdraws when the seller holds.
     const m = market(18_004n, call, callMandate)
+    const { opening, last } = bargainPrices(call, { ...calls, maxTotal: 18_004_900n }, SECRET)
     const outcome = await bargainForWant(m.deps, {
       offer: call,
       want: { ...calls, maxTotal: 18_004_900n },
@@ -418,15 +463,49 @@ describe('a buying agent bargaining for an item under a dollar', () => {
     })
     const steps = bargainSteps(outcome.order.thread)
     expect(steps.map((s) => [s.side, s.kind, s.unitPrice])).toEqual([
-      ['buyer', 'propose', 16_000n],
-      ['supplier', 'counter', 18_004n],
-      ['buyer', 'counter', 17_000n],
-      ['supplier', 'counter', 18_004n],
-      ['buyer', 'counter', 18_000n],
-      ['supplier', 'counter', 18_004n],
+      ['buyer', 'propose', opening],
+      ['supplier', 'counter', 18_010n],
+      ['buyer', 'counter', midway(opening, last, 100n)],
+      ['supplier', 'counter', 18_010n],
+      ['buyer', 'counter', last],
+      ['supplier', 'counter', 18_010n],
       ['buyer', 'decline', 0n],
     ])
     expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
     expect(m.funded).toEqual([])
+  })
+})
+
+describe('what a private last offer costs a buyer', () => {
+  it('closes with every seller whose accept price is within the budget, and never over it', async () => {
+    // The seller has the last word only while a thread takes an even number of proposals.
+    expect(proposalLimit(negotiationRules(h100)) % 2).toBe(0)
+    const budget = budgetUnitPrice(h100, want)
+    const { last } = bargainPrices(h100, want, SECRET)
+    // The listing is from 6% to far above the $2.08 the budget holds a unit to.
+    for (const listed of [dollars(2.2), dollars(2.5), dollars(6)]) {
+      const offer = { ...h100, unitPrice: listed }
+      for (const acceptAt of [dollars(1.5), last + 1n, budget - 1n, budget, budget + 1n]) {
+        const m = market(acceptAt, offer, {
+          ...sellerMandate,
+          limits: [{ ...sellerMandate.limits[0], minUnitPrice: dollars(1) }],
+        } as SellerMandate)
+        const outcome = await bargainForWant(m.deps, { offer, want, pollEvery: 1 })
+        const at = `${listed} listed, ${acceptAt} accepted`
+        expect(outcome.ok, at).toBe(acceptAt <= budget)
+        expect(
+          m.funded.every((total) => total <= want.maxTotal),
+          at,
+        ).toBe(true)
+        const named = outcome.order.thread.moves.filter(
+          ({ move }) =>
+            move.side === 'buyer' && (move.kind === 'propose' || move.kind === 'counter'),
+        )
+        expect(
+          named.every(({ move }) => move.unitPrice < budget),
+          at,
+        ).toBe(true)
+      }
+    }
   })
 })

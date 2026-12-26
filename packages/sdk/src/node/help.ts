@@ -95,7 +95,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            business yet, such as one agent create just made, it proposes a setup built from the
            best test seller's fit, prints one link for your person's passkey, and books once
            the setup is active. --name is optional, and it says when Avow still needs
-           --business <name> and --country <two letters>. --pick cheapest or soonest,
+           --business <name> and --country <two letters>. --seller <name> buys from
+           the seller you name alone. --pick cheapest or soonest,
            only when your person said how to pick, says which fit to take. With --tender, for an
            agent that holds a mandate already, it runs a sealed tender among the test sellers
            whose tender offers for the item pass the mandate, open 5 minutes with --max-total

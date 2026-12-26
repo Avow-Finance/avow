@@ -666,6 +666,7 @@ describe('a one-time limit the key spent', () => {
     mandate: async () => agent.mandate.message,
     ceilings: async () => NO_SETUP_CEILINGS,
     agentKey: async () => agent.mandate.message.agentKey,
+    bargainSecret: async () => `0x${'5e'.repeat(32)}` as const,
   })
 
   it('refuses an order, and want answers refused with no change to ask for', async () => {

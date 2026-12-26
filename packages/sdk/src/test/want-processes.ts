@@ -27,6 +27,7 @@ export const wanted = (quantity: number) => ({
   quantity,
   deliver_by: `${deliverBy}+00:00`,
   max_total: 400,
+  seller: 'nobody named',
   asked_in_words: `${quantity} H100 hours, no more than $400`,
   business_name: 'Zushi Labs',
   country: 'JP',

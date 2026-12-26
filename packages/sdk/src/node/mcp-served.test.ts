@@ -61,6 +61,7 @@ const want = {
   quantity: 192,
   deliver_by: new Date(Date.now() + 48 * 3600_000).toISOString(),
   max_total: 400,
+  seller: 'nobody named',
   asked_in_words: '192 H100 hours, no more than $400',
   business_name: 'Zushi Labs',
   country: 'JP',
@@ -255,7 +256,12 @@ describe('the MCP tools on a server of your own', () => {
     await b.send('initialize', { clientInfo: { name: 'something it says' } })
     await Promise.all([
       a.call('want', want),
-      b.call('want', { ...want, quantity: 96, asked_in_words: '96 H100 hours, no more than $400' }),
+      b.call('want', {
+        ...want,
+        quantity: 96,
+        seller: 'nobody named',
+        asked_in_words: '96 H100 hours, no more than $400',
+      }),
     ])
     expect(new Set(a.labels)).toEqual(new Set(['MCP: claude-ai']))
     expect(new Set(b.labels)).toEqual(new Set(['MCP: ChatGPT']))

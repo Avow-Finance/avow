@@ -211,10 +211,10 @@ describe('the changes for a fit the agent bargains for', () => {
     const choice = await chooseForWant(deps, h100Want)
     if (choice.kind !== 'needs_approval') throw new Error(`it needs approval, not ${choice.kind}`)
     expect(choice.best.candidate.bargain).toBe(true)
-    // The opening, $1.76 a unit, is $337.92 for 192 and reserves $67.584. A raise sized for it
-    // would be $76.80 + $67.584 = $144.384, rounded up to $150, under the $153.60 an agreed $384
+    // The opening is at most $1.66 a unit, $318.72 for 192, which reserves $63.744. A raise sized for
+    // it would be $76.80 + $63.744 = $140.544, rounded up to $150, under the $153.60 an agreed $384
     // needs.
-    expect(choice.best.refusal.amounts?.needed).toBe(67_584_000n)
+    expect(choice.best.refusal.amounts?.needed).toBeLessThanOrEqual(63_744_000n)
     // The most within $400 is $2.08 a unit, $399.36, which reserves $79.872. With $76.80 held
     // that's $156.672, rounded up to $160.
     expect(choice.lift.changes).toEqual([{ kind: 'raise_limit', limit: 'open_reserves', to: 160 }])
@@ -228,6 +228,7 @@ describe('the changes for a fit the agent bargains for', () => {
     // An agreed $384 reserves $76.80, and $76.80 already held makes $153.60, which the raise covers.
     expect(choice.lift.request?.capOpenReserves).toBeGreaterThanOrEqual(2n * 76_800_000n)
     // The opening first, then the budget's price, alone and under the change.
-    expect(prices).toEqual([1_760_000n, 2_080_000n, 2_080_000n])
+    expect(prices.slice(1)).toEqual([2_080_000n, 2_080_000n])
+    expect(prices[0]).toBeLessThanOrEqual(1_660_000n)
   })
 })

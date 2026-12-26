@@ -101,6 +101,7 @@ import {
   candidateWords,
   fundedHead,
   readWantInput,
+  sellerGiven,
   sellerWords,
   unreadWant,
   type WantInput,
@@ -110,6 +111,7 @@ import {
   readWantWords,
   restateAnswer,
   restateFor,
+  sellerUnanswered,
   unsaidPickWords,
   type WantReadingFor,
   withReading,
@@ -1116,6 +1118,7 @@ export function wantSetupTool(o: {
         deliver_by: args.deliver_by,
         max_total: args.max_total,
         pick: args.pick,
+        seller: sellerGiven(args.seller),
       }
       const given = Object.values(fields).some((v) => v !== undefined)
       // Waiting only carries a kept want on, so a want that proposes or books answers at once.
@@ -1146,6 +1149,8 @@ export function wantSetupTool(o: {
       }
       // A new want is checked against the person's words before anything is sent, and every
       // answer to it leads with how the agent read it.
+      const unanswered = sellerUnanswered(args.seller)
+      if (unanswered) return unanswered
       const words = readWantWords(want, args.asked_in_words, true)
       if (!words.ok) return words.answer
       const { reading } = words
