@@ -268,7 +268,7 @@ export function firmQuoteLines(
 ): string[] {
   if (note === null) return []
   const seller = sellerAloud(c)
-  const asked = `This agent asked ${seller} for a firm price, opening at ${formatUsd(note.opening)}`
+  const asked = `This agent asked ${seller} for a firm price, opening at ${formatUsd(note.opening)}${note.again === undefined ? '' : ` and then once more at ${formatUsd(note.again)}`}`
   const after = 'so nothing is agreed yet and this setup approves no booking.'
   switch (note.outcome) {
     case 'agreed':
@@ -662,6 +662,9 @@ function proposedFacts(
       ? {
           outcome: choice.firmQuote.outcome,
           opening: dollars(choice.firmQuote.opening),
+          ...(choice.firmQuote.again === undefined
+            ? {}
+            : { again: dollars(choice.firmQuote.again) }),
           ...(choice.firmQuote.outcome === 'agreed' && choice.booked
             ? {
                 agreed: dollars(choice.firmQuote.agreed),
