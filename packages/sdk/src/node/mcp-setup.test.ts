@@ -8,6 +8,7 @@ import {
 } from '@avow-finance/spec'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
+import { setupWords } from '../sandbox/setup-words.js'
 import { memoryStore } from '../sandbox/store.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
@@ -116,6 +117,38 @@ describe("a setup's input", () => {
     expect(p.buyer?.pricePeriodLimit).toBeNull()
     expect(p.reasons.buyer?.capPerCommitment).toBe('One run costs about $40')
     expect(p.seller).toBeNull()
+  })
+
+  it('reads the most one booking may cost apart from what the lock holds, with its own reason', () => {
+    const priced = {
+      ...input,
+      buyer: {
+        ...input.buyer,
+        pricePerBooking: 400,
+        reasons: { ...input.buyer.reasons, pricePerBooking: 'You said $400 a booking' },
+      },
+    }
+    const p = readSetupInput(priced)
+    expect(p.buyer?.priceLimit).toBe(400_000_000n)
+    expect(p.reasons.buyer?.priceLimit).toBe('You said $400 a booking')
+    expect(p.buyer?.capPerCommitment).toBe(40_500_000n)
+    // Left out, the proposal holds no price limit at all, as before.
+    expect(readSetupInput(input).buyer).not.toHaveProperty('priceLimit')
+    expect(() =>
+      readSetupInput({ ...input, buyer: { ...priced.buyer, reasons: input.buyer.reasons } }),
+    ).toThrow('buyer.reasons.pricePerBooking')
+    expect(() =>
+      readSetupInput({ ...input, buyer: { ...priced.buyer, pricePerBooking: 0 } }),
+    ).toThrow('buyer.pricePerBooking')
+    // The card names it as a price and says who holds the agent to it.
+    const rows = setupWords({
+      id: 'ab'.repeat(16),
+      terms: { ...p, chainId: 42431 },
+    } as unknown as Parameters<typeof setupWords>[0])
+    expect(rows).toContainEqual({
+      label: 'Most for one booking',
+      value: '$400 in price, held by the SDK and Avow',
+    })
   })
 
   it('names what is missing and chooses nothing, a limit or a reason alike', () => {

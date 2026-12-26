@@ -40,7 +40,7 @@ export const SETUP_INPUT_SHAPE = {
     },
     buyer: {
       type: 'object',
-      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books a GPU through Avow's GPU adapter alone, such as Avow's demo GPU supplier, compute-job runs jobs, and service orders services, which is what every test seller sells, H100 hours among them; left out, your person chooses them on the setup page), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. Leave it out when you set try`,
+      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books a GPU through Avow's GPU adapter alone, such as Avow's demo GPU supplier, compute-job runs jobs, and service orders services, which is what every test seller sells, H100 hours among them; left out, your person chooses them on the setup page), perCommitment and atOnce in dollars, which count what the business's lock holds and never the price, an optional pricePerBooking in dollars for the most one booking's price may come to, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, pricePerBooking when you give it, inPeriod when you give it, and ends. Leave it out when you set try`,
     },
     seller: {
       type: 'object',
@@ -143,11 +143,16 @@ function buyerOf(raw: Record<string, unknown>) {
           })(),
         }
   const categories = categoriesOf(raw.categories)
+  const price =
+    raw.pricePerBooking === undefined
+      ? undefined
+      : micros(raw.pricePerBooking, 'buyer.pricePerBooking')
   const buyer: SetupBuyer = {
     suppliers: raw.suppliers as string[],
     ...(categories ? { categories } : {}),
     capPerCommitment: micros(raw.perCommitment, 'buyer.perCommitment'),
     capOpenReserves: micros(raw.atOnce, 'buyer.atOnce'),
+    ...(price === undefined ? {} : { priceLimit: price }),
     pricePeriodLimit: period,
     expiry: endOf(raw.ends),
   }
@@ -158,6 +163,9 @@ function buyerOf(raw: Record<string, unknown>) {
       ...(categories ? { categories: text(reasons.categories, 'buyer.reasons.categories') } : {}),
       capPerCommitment: text(reasons.perCommitment, 'buyer.reasons.perCommitment'),
       capOpenReserves: text(reasons.atOnce, 'buyer.reasons.atOnce'),
+      ...(price === undefined
+        ? {}
+        : { priceLimit: text(reasons.pricePerBooking, 'buyer.reasons.pricePerBooking') }),
       ...(period ? { pricePeriodLimit: text(reasons.inPeriod, 'buyer.reasons.inPeriod') } : {}),
       expiry: text(reasons.ends, 'buyer.reasons.ends'),
     },

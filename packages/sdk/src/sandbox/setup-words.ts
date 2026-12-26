@@ -50,6 +50,15 @@ export function setupWords({ id, terms: t }: Pick<SetupRequest, 'id' | 'terms'>)
       { label: 'Most reserved at once', value: formatUsd(b.capOpenReserves) },
       ...why(r.capOpenReserves),
     )
+    if (b.priceLimit !== undefined) {
+      rows.push(
+        {
+          label: 'Most for one booking',
+          value: `${formatUsd(b.priceLimit)} in price, held by the SDK and Avow`,
+        },
+        ...why(r.priceLimit),
+      )
+    }
     if (b.pricePeriodLimit) {
       rows.push(
         {
