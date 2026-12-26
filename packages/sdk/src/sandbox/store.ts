@@ -74,6 +74,7 @@ export type SandboxStoreItem =
   | 'auctions'
   | 'tool-sets'
   | 'firm-quotes'
+  | 'accept-at'
   | 'firm-quote-opt-in'
   | 'award-orders'
   | 'asked-requests'

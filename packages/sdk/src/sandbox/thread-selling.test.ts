@@ -29,6 +29,7 @@ import type { ThreadSellStep } from './thread-selling.js'
 const commits = vi.fn()
 const checks = vi.fn()
 const accepts = vi.fn()
+const firmQuotes = vi.fn()
 let onLock: { state: string } | null = null
 
 // Tempo's verifier is asked whether the business account signed a digest, which for a secp256k1
@@ -58,6 +59,11 @@ vi.mock('./mailbox-context.js', async (original) => {
     }),
   }
 })
+// What the agent answers a firm quote ask by, which these tests read and never send.
+vi.mock('./firm-quote-selling.js', async (original) => ({
+  ...(await original<typeof import('./firm-quote-selling.js')>()),
+  sellFirmQuote: firmQuotes,
+}))
 // The buyer's mandate check of a move reads Avow and the chain, so the tests say what it answers.
 vi.mock('./agent.js', async (original) => ({
   ...(await original<typeof import('./agent.js')>()),
@@ -276,6 +282,7 @@ async function twoAgents(
     buying: await sandboxServices({ store: buyer.store, fetch }),
     selling: await sandboxServices({ store: seller.store, fetch }),
     order: () => order,
+    sellerStore: seller.store,
     paths,
     threadReaders,
     sellerAgentKey,
@@ -313,6 +320,94 @@ beforeEach(() => {
 })
 
 describe('a negotiation between two SDK agents', () => {
+  it('holds to the accept-at price its person set, names it to no one, and goes back to its own', async () => {
+    for (const [set, countered] of [
+      [dollars(46), dollars(46)],
+      // At the mandate's lowest price or under it, the price set would show a buyer the lowest one,
+      // so the agent picks its own, as with none set.
+      [dollars(40), privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')],
+      [dollars(1), privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')],
+      [null, privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')],
+    ] as const) {
+      const two = await twoAgents()
+      const { version } = await two.selling.publish(draft)
+      await two.selling.setAcceptAt('Transcript', dollars(47))
+      await two.selling.setAcceptAt('Transcript', set)
+      const opened = await two.buying.openThread({
+        offer: version as ServiceOfferVersion,
+        quantity: 2,
+        terms: { unitPrice: dollars(20) },
+      })
+      expect(await sellerStep(two)).toMatchObject({
+        step: 'countered',
+        change: { unitPrice: countered },
+      })
+      // The buyer reads one counter-offer, and nothing that says it's the seller's limit.
+      const { order } = await two.buying.readThread(opened.orderId)
+      expect(JSON.stringify(toWire(order))).not.toMatch(/accept-?at/i)
+    }
+  })
+
+  it('answers by the price its person set while it listens, and in a firm quote', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const offer = version as ServiceOfferVersion
+    await two.selling.setAcceptAt('Transcript', dollars(46))
+    await two.buying.openThread({ offer, quantity: 2, terms: { unitPrice: dollars(20) } })
+    const stop = new AbortController()
+    const steps: ThreadSellStep[] = []
+    const heard = (step: ThreadSellStep) => {
+      steps.push(step)
+      stop.abort()
+    }
+    await two.selling.listenThreads({
+      every: 1,
+      signal: stop.signal,
+      onStep: (_, step) => heard(step),
+      onError: (_, error) => {
+        stop.abort()
+        throw error
+      },
+    })
+    expect(steps).toMatchObject([{ step: 'countered', change: { unitPrice: dollars(46) } }])
+
+    firmQuotes.mockReset()
+    const ask = { ask: { offer } } as unknown as Parameters<typeof two.selling.sellFirmQuote>[0]
+    await two.selling.sellFirmQuote(ask, { firmQuotes: true })
+    expect(firmQuotes.mock.calls[0]?.[2]).toEqual({ firmQuotes: true, keptAcceptAt: dollars(46) })
+  })
+
+  it('never shows a buyer a lowest price that a newer mandate raised past the price its person set', async () => {
+    const raised = dollars(47)
+    for (const set of [dollars(46), raised]) {
+      const two = await twoAgents()
+      const { version } = await two.selling.publish(draft)
+      await two.selling.setAcceptAt('Transcript', set)
+      const [limit] = sellerMandate(LOCK, LOCK).limits
+      if (!limit) throw new Error('No limit')
+      await two.reissue({ limits: [{ ...limit, minUnitPrice: raised }] })
+      const { orderId } = await two.buying.openThread({
+        offer: version as ServiceOfferVersion,
+        quantity: 2,
+        terms: { unitPrice: dollars(20) },
+      })
+      const own = privateAcceptAt(raised, dollars(50), MANDATE_ID, 'Transcript')
+      expect(own).toBeGreaterThan(raised)
+      const asked: bigint[] = []
+      // Six proposals end the thread, three of them the seller's, so the last is the agent's lowest.
+      while (asked.length < 3) {
+        const step = await sellerStep(two)
+        if (step?.step !== 'countered') throw new Error('No counter-offer')
+        asked.push(step.change.unitPrice as bigint)
+        if (asked.length === 3) break
+        await two.buying.counterOffer(orderId, { unitPrice: dollars(20 + asked.length) })
+      }
+      // Bargained to the end, the buyer has seen the agent's own pick and nothing under it.
+      expect(asked.at(-1)).toBe(own)
+      expect(asked.every((price) => price >= own)).toBe(true)
+    }
+  })
+
   it('bargains from the buyer’s proposal to a backed commitment the seller accepts on the lock', async () => {
     const two = await twoAgents()
     const { version } = await two.selling.publish(draft)
@@ -344,6 +439,8 @@ describe('a negotiation between two SDK agents', () => {
     })
     await two.buying.acceptProposal(opened.orderId)
 
+    // An accept-at price that can't be read stops a move, and never an agreed thread's acceptance.
+    await two.sellerStore.write('accept-at', 'broken')
     // The buyer funds the agreed terms while the seller waits for the reserve, then accepts.
     const steps: string[] = []
     const buying = two.buying.negotiate({

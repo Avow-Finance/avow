@@ -21,6 +21,7 @@ import {
 } from '../sandbox/thread-buying.js'
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
+import { acceptAtNotice } from './accept-at.js'
 import { RECEIPT_SHOWS } from './booked-report.js'
 import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
@@ -641,7 +642,8 @@ export async function sellThreadTool(
       isError: false,
     }
   }
-  const notice = step.standing.notice
+  const price = await acceptAtNotice(mine).catch(() => null)
+  const notice = [step.standing.notice, ...(price ? [price] : [])].join(' ').trim()
   return {
     text: `${threadSellSentence(orderId, step)} ${notice}`.trim(),
     structured: {

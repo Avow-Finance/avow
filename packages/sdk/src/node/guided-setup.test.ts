@@ -5,6 +5,7 @@ import {
   SERVICE_CATEGORY,
   type SellerMandateTerms,
   type ServiceOfferVersion,
+  toWire,
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
@@ -15,6 +16,7 @@ import {
   type GuidedDeps,
   type GuidedInput,
   guidedCommandFor,
+  guidedNeeds,
   guidedSetup,
   guidedUntilSigned,
   readGuidedInput,
@@ -99,10 +101,13 @@ function folder(o: {
   typed?: (string | null)[]
   input?: GuidedInput
   byName?: boolean
+  /** The accept-at price an earlier run kept. */
+  priceKept?: bigint
 }) {
   const asks: SellerMandateTerms[] = []
   const said: string[] = []
   const asked: string[] = []
+  const prices: [string, bigint | null][] = []
   const typed = [...(o.typed ?? [])]
   const published = o.published ?? [offer]
   const deps: GuidedDeps = {
@@ -111,6 +116,11 @@ function folder(o: {
       keptSellAsk: async () =>
         o.kept ? { terms: o.kept.terms ?? KEPT, asked: o.kept.asked, orders: [] } : null,
       published: async () => published,
+      setAcceptAt: async (item, price) => {
+        prices.push([item, price])
+      },
+      keptAcceptAts: async () =>
+        o.priceKept === undefined ? [] : [{ item: 'Transcript', acceptAt: o.priceKept }],
       termsToSell: async (answers: SellerTermsAnswers, category) => {
         const sold = sellingOf(published, category)
         if ('ok' in sold) return sold
@@ -140,7 +150,7 @@ function folder(o: {
     now: () => NOW,
     byName: o.byName ?? false,
   }
-  return { deps, asks, said, asked }
+  return { deps, asks, said, asked, prices }
 }
 
 describe('guided setup’s answers', () => {
@@ -152,6 +162,7 @@ describe('guided setup’s answers', () => {
     )
     expect(read).toEqual({
       ok: true,
+      acceptAt: undefined,
       answers: {
         item: 'Transcript',
         minUnitPrice: dollars(40),
@@ -281,7 +292,8 @@ describe('guided setup', () => {
       typed: ['', 'quantity', 'yes'],
     })
     expect(await guidedSetup(deps)).toMatchObject({ at: 'open' })
-    expect(asked).toHaveLength(3)
+    // The optional accept-at price is asked last, and nobody typed one.
+    expect(asked).toHaveLength(4)
     expect(asked[0]).toMatch(
       /Your offer opens the price and the lead time to bargaining\. May your agent bargain over them\? Type yes or no\./,
     )
@@ -348,6 +360,12 @@ describe('guided setup', () => {
     expect(await guidedSetup(extra.deps)).toMatchObject({ at: 'open' })
     expect(extra.said.join('\n')).toMatch(/ignored --lowest-price, --ends\. To change those limits/)
     expect(extra.asks).toEqual([{ ...KEPT, negotiable: ['unitPrice'] }])
+    // The accept-at price is the folder's own, so it's set by itself and nothing is asked.
+    const price = inForce({ accept_at: '45' }, [bargained])
+    price.deps.services.sellerStanding = yes.deps.services.sellerStanding
+    expect(await guidedSetup(price.deps)).toMatchObject({ at: 'refused' })
+    expect(price.said.join()).toMatch(/keeps the price fixed/)
+    expect([...price.asks, ...price.prices]).toEqual([])
     // Without the answer, a mandate in force leaves nothing for guided setup to do.
     const plain = inForce(whole)
     expect(await guidedSetup(plain.deps)).toEqual({ at: 'ready' })
@@ -530,5 +548,78 @@ describe('guided setup', () => {
       expect(said.join('\n')).toMatch(says)
       if (!ready) expect(said.join('\n')).not.toMatch(/is in force/)
     }
+  })
+})
+
+describe('the accept-at price in guided setup', () => {
+  const said = (f: ReturnType<typeof folder>) => f.said.join('\n')
+  const answers = { ...whole, may_bargain: 'yes' }
+
+  it('is asked on a terminal as optional, says what leaving it out does, and is kept and never sent', async () => {
+    const typed = folder({ published: [bargained], input: answers, typed: ['40', '60', '45'] })
+    expect(await guidedSetup(typed.deps)).toMatchObject({ at: 'open' })
+    // Under the lowest price or over the listed one is asked again with why.
+    expect(typed.asked).toHaveLength(3)
+    expect(typed.asked[0]).toMatch(
+      /This is optional\. Left out, a price you set before stays.+Press Enter to leave it out: $/,
+    )
+    expect(said(typed)).toMatch(/has to be above the lowest price/)
+    expect(said(typed)).toMatch(/can't be over your listed \$50/)
+    expect(typed.prices).toEqual([['Transcript', dollars(45)]])
+    expect(JSON.stringify(toWire(typed.asks[0]))).not.toContain('45000000')
+
+    const blank = folder({ published: [bargained], input: answers, typed: [''] })
+    expect(await guidedSetup(blank.deps)).toMatchObject({ at: 'open' })
+    expect(blank.prices).toEqual([])
+    expect(said(blank)).toMatch(/picks its own accept-at price/)
+  })
+
+  it('keeps a price set earlier when the question is left out, and says so', async () => {
+    const earlier = { published: [bargained], input: answers, priceKept: dollars(45) }
+    const blank = folder({ ...earlier, typed: [''] })
+    expect(await guidedSetup(blank.deps)).toMatchObject({ at: 'open' })
+    expect(blank.prices).toEqual([])
+    expect(said(blank)).toMatch(/price you set earlier for "Transcript" stays/)
+    expect(said(blank)).not.toContain('$45')
+    // Only none goes back to the agent's own pick.
+    const none = folder({ ...earlier, typed: ['none'] })
+    expect(await guidedSetup(none.deps)).toMatchObject({ at: 'open' })
+    expect(none.prices).toEqual([['Transcript', null]])
+  })
+
+  it('is set while an ask already waits, and the ask stays as it is', async () => {
+    const waits = folder({
+      published: [bargained],
+      kept: { asked: request('waiting') },
+      input: { accept_at: '45' },
+    })
+    expect(await guidedSetup(waits.deps)).toMatchObject({ at: 'open' })
+    expect(waits.prices).toEqual([['Transcript', dollars(45)]])
+    expect(waits.asks).toEqual([])
+  })
+
+  it('is never missing, is named as optional to a model, and is refused outside its two prices', () => {
+    expect(readGuidedInput(answers, sellingBargained, NOW)).toMatchObject({
+      ok: true,
+      acceptAt: undefined,
+    })
+    expect(readGuidedInput({ ...answers, accept_at: 'none' }, sellingBargained, NOW)).toMatchObject(
+      { ok: true, acceptAt: null },
+    )
+    expect(readGuidedInput({ ...answers, accept_at: 45 }, sellingBargained, NOW)).toMatchObject({
+      ok: true,
+      acceptAt: dollars(45),
+    })
+    for (const accept_at of [39, 60, '-1', 'cheap', 0]) {
+      expect(readGuidedInput({ ...answers, accept_at }, sellingBargained, NOW)).toHaveProperty(
+        'error',
+      )
+    }
+    // An offer that keeps its price fixed takes none.
+    expect(readGuidedInput({ ...whole, accept_at: 45 }, selling, NOW)).toHaveProperty('error')
+    const needs = guidedNeeds({}, sellingBargained, ['ends'])
+    expect(needs.text).toMatch(/Your person may also give accept_at\. .+This is optional/)
+    expect(needs.structured.call.arguments.guided).not.toHaveProperty('accept_at')
+    expect(guidedNeeds({}, selling, ['ends']).text).not.toContain('accept_at')
   })
 })
