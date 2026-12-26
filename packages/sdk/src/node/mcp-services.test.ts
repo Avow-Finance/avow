@@ -2,7 +2,6 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  dollars,
   offerFits,
   offerVersionId,
   parseOfferSearch,
@@ -1075,18 +1074,18 @@ describe("the MCP server's tools for services", () => {
     })
     expect(made.structured).toMatchObject({ asked: true })
     expect(made.text).toMatch(/accept-at price for "Transcript" is set/)
-    expect(await keeps()).toEqual([dollars(45.5)])
+    expect(await keeps()).toEqual([45_500_000n])
     // Asked again while that waits, the ask stays as it is, and the price is set and said to be.
     const again = await seller.call('request_seller_mandate', {
       guided: { ...guided, accept_at: 46.5 },
     })
     expect(again.structured).toMatchObject({ asked: false })
     expect(again.text).toMatch(/accept-at price for "Transcript" is set/)
-    expect(await keeps()).toEqual([dollars(46.5)])
+    expect(await keeps()).toEqual([46_500_000n])
     // Left out, the price set before stays, and the answer says so.
     const left = await seller.call('request_seller_mandate', { guided })
     expect(left.text).toMatch(/price you set earlier for "Transcript" stays/)
-    expect(await keeps()).toEqual([dollars(46.5)])
+    expect(await keeps()).toEqual([46_500_000n])
     expect(JSON.stringify([asks, made, again, left])).not.toMatch(/4[56][.]?5/)
   })
 
