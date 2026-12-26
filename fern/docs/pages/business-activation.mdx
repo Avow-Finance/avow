@@ -37,7 +37,7 @@ Two setups still need both. A setup with a seller's mandate does, as before. So 
 
 A deployment can suggest the figures a setup starts with, so an agent whose person named none doesn't have to stop and ask. It publishes them as `suggested` at `GET /v1/sandbox/setup-choices`, in the form `suggestedLimitsJson` reads: `askAbovePrice`, the price above which a booking waits for the person, `pricePeriodLimit`, the most over a period, `days`, how long the authority runs, and `sellers`, the test sellers it starts with. Avow's testnet suggests none yet. The figures count only where the same answer says `askAbovePrice: true`, and everywhere else the agent asks its person for each limit.
 
-`suggestedBuyer` fills in what was left out and keeps every limit the person gave exactly as they gave it. Both limits on money held follow the period's amount, within the ceilings. It makes up no other figure. A person who wants to be asked only above a price the suggested period leaves no room for is asked for the period too.
+`suggestedBuyer` fills in what was left out and keeps every limit the person gave exactly as they gave it. Both limits on money held follow the period's amount, within the ceilings. The approved mandate asks above the same amount of money held as it does of price, so either one alone sends a booking to the person. It makes up no other figure. A person who wants to be asked only above a price the suggested period leaves no room for is asked for the period too.
 
 So `set_up_avow` called with nothing starts a setup where there's none to resume, under the name of the client the agent runs in. Where a setup waits, the same call resumes it and proposes nothing new.
 
