@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { u64, u256 } from './json-fields.js'
+import { neverAsksProblem } from './mandate.js'
 import type { SetupBuyer, SetupBuyerReasons } from './setup-proposal.js'
 import type { SetupCeilings } from './setup-request.js'
 import { DAY, endOfUtcDay } from './utc-day.js'
@@ -15,8 +16,8 @@ import { DAY, endOfUtcDay } from './utc-day.js'
  * believes a reason only where the figure beside it is the one Avow suggests.
  */
 export interface SuggestedLimits {
-  /** What one booking's price may come to, in micros. */
-  readonly pricePerBooking: bigint
+  /** The price above which the agent asks its person before it books, in micros. */
+  readonly askAbovePrice: bigint
   /** What the prices of all bookings may come to over any window of `period` seconds, in micros. */
   readonly pricePeriodLimit: { readonly amount: bigint; readonly period: bigint }
   /** How many days the agent's authority runs, to the end of the last one in UTC. */
@@ -27,18 +28,18 @@ const aboveZero = (v: bigint) => v > 0n
 
 /**
  * The suggestion as a deployment publishes it, amounts and seconds as decimal strings. It leaves out
- * a field it doesn't know, so a deployment can say more later. One whose week holds less than one
- * booking doesn't read, since nobody could book at the figure it names.
+ * a field it doesn't know, so a deployment can say more later. One whose limit for the period leaves
+ * nothing above the price it asks at doesn't read, since that agent could never ask.
  */
 export const suggestedLimitsJson = z
   .object({
-    pricePerBooking: u256.refine(aboveZero),
+    askAbovePrice: u256.refine(aboveZero),
     pricePeriodLimit: z.object({ amount: u256, period: u64.refine(aboveZero) }),
     days: u64.refine(aboveZero),
   })
   .refine(
-    (s) => s.pricePerBooking <= s.pricePeriodLimit.amount,
-    'a period that holds at least one booking',
+    (s) => neverAsksProblem({ approvalAbovePrice: s.askAbovePrice, ...s }) === null,
+    'a period with room above the price it asks at',
   )
 
 /** The reason the SDK writes beside a figure Avow suggested, which no agent may write as its own. */
@@ -51,7 +52,7 @@ export const SUGGESTED_SUPPLIERS_REASON =
 /** The limits of a buyer's mandate a suggestion can fill in. */
 export const SUGGESTED_FIELDS = [
   'suppliers',
-  'priceLimit',
+  'approvalAbovePrice',
   'pricePeriodLimit',
   'capPerCommitment',
   'capOpenReserves',
@@ -79,46 +80,59 @@ export interface SuggestionContext {
 
 /**
  * The buyer's limits a setup proposes, with every one the person gave exactly as they gave it and
- * Avow's suggestion for the rest. Two rules keep a suggestion from contradicting what was given:
+ * Avow's suggestion for the rest, its end within the deployment's ceiling:
  *
- * - The price of one booking is Avow's, or the person's limit for the period where that's lower. The
- *   limit for the period is Avow's, or the person's price for one booking where that's higher.
- * - What a booking may hold is never asked of the person in a price, so it follows the prices: at
- *   most one booking's price held for one, and at most a period's prices held at once, each within
- *   the deployment's ceiling. The mandate counts what's held in the reserve token's base units,
- *   which have the six decimals a price's micros have.
+ * - The price it asks above is left out where a price limit the person gave is no higher, since that
+ *   limit already refuses every booking it would ask about. A price the person gave that Avow's
+ *   figure for the period leaves no room above is kept, and `neverAsksProblem` then says why the
+ *   proposal can't stand, so the agent asks its person for the period too and no figure is made up.
+ * - What may be held is never asked of the person in a price, so both limits on it follow the period:
+ *   at most a period's prices held for one booking and at once, each within the deployment's ceiling.
+ *   A seller may hold its whole price, so a lower one would refuse a booking before the person is
+ *   asked. The mandate counts what's held in the reserve token's base units, which have the six
+ *   decimals a price's micros have.
  */
 export function suggestedBuyer(given: GivenLimits, c: SuggestionContext): SetupBuyer {
   const { suggested: s, ceilings } = c
-  const price = given.priceLimit ?? least(s.pricePerBooking, given.pricePeriodLimit?.amount)
-  const period = given.pricePeriodLimit ?? {
-    amount: most(s.pricePeriodLimit.amount, price),
-    period: s.pricePeriodLimit.period,
-  }
+  const pricePeriodLimit = { ...(given.pricePeriodLimit ?? s.pricePeriodLimit) }
+  const { priceLimit, approvalAbovePrice: own } = given
+  const asks = { approvalAbovePrice: own ?? s.askAbovePrice, priceLimit, pricePeriodLimit }
+  const ask = own ?? (neverAsksProblem(asks) === null ? s.askAbovePrice : undefined)
   const capPerCommitment =
-    given.capPerCommitment ?? least(price, given.capOpenReserves, ceilings.capPerCommitment)
+    given.capPerCommitment ??
+    least(pricePeriodLimit.amount, given.capOpenReserves, ceilings.capPerCommitment)
   return {
     suppliers: [...(given.suppliers ?? c.sellers)],
     ...(given.categories ? { categories: [...given.categories] } : {}),
     capPerCommitment,
     capOpenReserves:
       given.capOpenReserves ??
-      most(capPerCommitment, least(period.amount, ceilings.capOpenReserves)),
-    priceLimit: price,
-    pricePeriodLimit: { ...period },
-    expiry: given.expiry ?? endOfUtcDay(c.now + s.days * DAY),
+      most(capPerCommitment, least(pricePeriodLimit.amount, ceilings.capOpenReserves)),
+    ...(priceLimit === undefined ? {} : { priceLimit }),
+    ...(ask === undefined ? {} : { approvalAbovePrice: ask }),
+    pricePeriodLimit,
+    expiry: given.expiry ?? endOfUtcDay(c.now + least(s.days * DAY, ceilings.lifetime)),
   }
 }
 
-/** The reasons beside `suggestedBuyer`'s limits: the agent's for each one given, and Avow's words for the rest. */
-export function suggestedReasons(own: Partial<SetupBuyerReasons>): SetupBuyerReasons {
+/**
+ * The reasons beside the limits `suggestedBuyer` filled in: `own`, the agent's, for each one its
+ * person gave, and Avow's words for the rest.
+ */
+export function suggestedReasons(
+  buyer: SetupBuyer,
+  own: Partial<SetupBuyerReasons>,
+): SetupBuyerReasons {
   const why = (field: Exclude<SuggestedField, 'suppliers'>) => own[field] ?? SUGGESTED_REASON
   return {
     suppliers: own.suppliers ?? SUGGESTED_SUPPLIERS_REASON,
     ...(own.categories === undefined ? {} : { categories: own.categories }),
     capPerCommitment: why('capPerCommitment'),
     capOpenReserves: why('capOpenReserves'),
-    priceLimit: why('priceLimit'),
+    ...(own.priceLimit === undefined ? {} : { priceLimit: own.priceLimit }),
+    ...(buyer.approvalAbovePrice === undefined
+      ? {}
+      : { approvalAbovePrice: why('approvalAbovePrice') }),
     pricePeriodLimit: why('pricePeriodLimit'),
     expiry: why('expiry'),
   }
@@ -145,8 +159,9 @@ export function suggestedFields(
   const expected = suggestedBuyer(
     {
       ...(own('suppliers') ? { suppliers: buyer.suppliers } : {}),
-      ...(own('priceLimit') && buyer.priceLimit !== undefined
-        ? { priceLimit: buyer.priceLimit }
+      ...(buyer.priceLimit === undefined ? {} : { priceLimit: buyer.priceLimit }),
+      ...(own('approvalAbovePrice') && buyer.approvalAbovePrice !== undefined
+        ? { approvalAbovePrice: buyer.approvalAbovePrice }
         : {}),
       ...(own('pricePeriodLimit') && buyer.pricePeriodLimit !== null
         ? { pricePeriodLimit: buyer.pricePeriodLimit }
@@ -162,7 +177,7 @@ export function suggestedFields(
     suppliers:
       buyer.suppliers.length === expected.suppliers.length &&
       buyer.suppliers.every((s) => expected.suppliers.includes(s)),
-    priceLimit: buyer.priceLimit === expected.priceLimit,
+    approvalAbovePrice: buyer.approvalAbovePrice === expected.approvalAbovePrice,
     pricePeriodLimit:
       period !== null &&
       period.amount === expected.pricePeriodLimit?.amount &&

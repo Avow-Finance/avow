@@ -5,6 +5,7 @@ import {
   NO_SETUP_CEILINGS,
   NO_SETUP_CHOICES,
   parseSetupChoices,
+  type SetupBuyer,
   type SetupBuyerReasons,
   type SetupCeilings,
   SUGGESTED_FIELDS,
@@ -19,7 +20,7 @@ import {
 import { DAY, endOfUtcDay } from './utc-day.js'
 
 const suggested: SuggestedLimits = {
-  pricePerBooking: dollars(400),
+  askAbovePrice: dollars(400),
   pricePeriodLimit: { amount: dollars(1200), period: 7n * DAY },
   days: 30n,
 }
@@ -40,9 +41,9 @@ describe('the figures a deployment suggests', () => {
   it('fill in a whole proposal for a person who gave none', () => {
     expect(filled({})).toEqual({
       suppliers: sellers,
-      capPerCommitment: dollars(400),
+      capPerCommitment: dollars(1200),
       capOpenReserves: dollars(1200),
-      priceLimit: dollars(400),
+      approvalAbovePrice: dollars(400),
       pricePeriodLimit: { amount: dollars(1200), period: 7n * DAY },
       expiry: endOfUtcDay(now + 30n * DAY),
     })
@@ -55,83 +56,102 @@ describe('the figures a deployment suggests', () => {
       categories: ['service' as const],
       capPerCommitment: dollars(30),
       capOpenReserves: dollars(90),
-      priceLimit: dollars(50),
+      priceLimit: dollars(60),
+      approvalAbovePrice: dollars(50),
       pricePeriodLimit: { amount: dollars(70), period: DAY },
       expiry: now + 5n * DAY,
     }
     expect(filled(given)).toEqual(given)
   })
 
+  it("stay within the deployment's ceilings", () => {
+    const low = {
+      ...ceilings,
+      capPerCommitment: dollars(100),
+      capOpenReserves: dollars(500),
+      lifetime: 10n * DAY,
+    }
+    const buyer = suggestedBuyer({}, { ...c, ceilings: low })
+    expect(buyer).toMatchObject({
+      capPerCommitment: dollars(100),
+      capOpenReserves: dollars(500),
+      expiry: endOfUtcDay(now + 10n * DAY),
+    })
+    expect(setupTermsProblem({ buyer, seller: null }, { ...at, ceilings: low })).toBeNull()
+  })
+
   it('never contradict one the person gave', () => {
-    const higher = filled({ priceLimit: dollars(2000) })
-    expect(higher.pricePeriodLimit?.amount).toBe(dollars(2000))
-    const tighter = filled({ pricePeriodLimit: { amount: dollars(100), period: 7n * DAY } })
-    expect(tighter.priceLimit).toBe(dollars(100))
-    const held = filled({ capOpenReserves: dollars(25) })
-    expect(held.capPerCommitment).toBe(dollars(25))
-    const one = filled({ capPerCommitment: dollars(1500) })
-    expect(one.capOpenReserves).toBe(dollars(1500))
-    // A price over what a setup may hold is still a price, so only what's held stops at the ceiling.
-    const dear = filled({ priceLimit: dollars(20_000) })
-    expect(dear.priceLimit).toBe(dollars(20_000))
-    expect(dear.capPerCommitment).toBe(dollars(3000))
-    expect(dear.capOpenReserves).toBe(dollars(10_000))
+    // Under these limits every booking the ask is for is refused already, so there's none to make.
+    const week = { pricePeriodLimit: { amount: dollars(400), period: 7n * DAY } }
+    expect(filled(week)).not.toHaveProperty('approvalAbovePrice')
+    expect(filled({ priceLimit: dollars(400) })).not.toHaveProperty('approvalAbovePrice')
+    expect(filled({ capOpenReserves: dollars(25) }).capPerCommitment).toBe(dollars(25))
+    expect(filled({ capPerCommitment: dollars(1500) }).capOpenReserves).toBe(dollars(1500))
     for (const given of [
-      { priceLimit: dollars(2000) },
-      { pricePeriodLimit: { amount: dollars(100), period: 7n * DAY } },
+      week,
+      { priceLimit: dollars(400) },
       { capOpenReserves: dollars(25) },
       { capPerCommitment: dollars(1500) },
-      { priceLimit: dollars(20_000) },
+      { approvalAbovePrice: dollars(1199) },
     ]) {
       expect(stands(given)).toBeNull()
     }
   })
+
+  it('make up no figure where the ask the person gave leaves no room under the period', () => {
+    const given = { approvalAbovePrice: dollars(2000) }
+    expect(filled(given)).toMatchObject({
+      approvalAbovePrice: dollars(2000),
+      pricePeriodLimit: suggested.pricePeriodLimit,
+    })
+    expect(stands(given)).toMatchObject({ code: 'setup.terms_invalid' })
+  })
 })
 
 describe("which limits a page may show as Avow's", () => {
-  const own: SetupBuyerReasons = {
-    suppliers: 'You named this seller',
-    capPerCommitment: 'You said so',
-    capOpenReserves: 'You said so',
-    priceLimit: 'You said $50 a booking',
-    pricePeriodLimit: 'You said so',
-    expiry: 'You said so',
+  const read = (given: GivenLimits, reasons: Partial<SetupBuyerReasons>) => {
+    const buyer = filled(given)
+    return suggestedFields({ buyer, reasons: suggestedReasons(buyer, reasons) }, c)
   }
-  const read = (given: GivenLimits, reasons: Partial<SetupBuyerReasons>) =>
-    suggestedFields({ buyer: filled(given), reasons: suggestedReasons(reasons) }, c)
+  const said = 'You said so'
+  const unsaid = (buyer: SetupBuyer) => ({ buyer, reasons: suggestedReasons(buyer, {}) })
 
   it('are every one the person left out, and none they gave', () => {
     expect(read({}, {})).toEqual([...SUGGESTED_FIELDS])
-    const rest = SUGGESTED_FIELDS.filter((f) => f !== 'priceLimit')
-    expect(read({ priceLimit: dollars(50) }, { priceLimit: own.priceLimit })).toEqual(rest)
+    const rest = SUGGESTED_FIELDS.filter((f) => f !== 'approvalAbovePrice')
+    const reason = { approvalAbovePrice: said }
+    expect(read({ approvalAbovePrice: dollars(50) }, reason)).toEqual(rest)
     // The person's own figure that happens to match Avow's is still theirs.
-    expect(read({ priceLimit: dollars(400) }, { priceLimit: own.priceLimit })).toEqual(rest)
-    expect(read(filled({}) as GivenLimits, own)).toEqual([])
+    expect(read({ approvalAbovePrice: dollars(400) }, reason)).toEqual(rest)
+    const week = { pricePeriodLimit: { amount: dollars(300), period: 7n * DAY } }
+    expect(read(week, { pricePeriodLimit: said })).toEqual(
+      rest.filter((f) => f !== 'pricePeriodLimit'),
+    )
+    const all = Object.fromEntries(SUGGESTED_FIELDS.map((f) => [f, said]))
+    expect(read(filled({}) as GivenLimits, all)).toEqual([])
   })
 
   it("never include a figure of the agent's own under Avow's words", () => {
-    const buyer = { ...filled({}), capOpenReserves: dollars(5000), priceLimit: dollars(900) }
-    const fields = suggestedFields({ buyer, reasons: suggestedReasons({}) }, c)
-    expect(fields).not.toContain('priceLimit')
+    const buyer = {
+      ...filled({}),
+      capOpenReserves: dollars(5000),
+      approvalAbovePrice: dollars(900),
+    }
+    const fields = suggestedFields(unsaid(buyer), c)
+    expect(fields).not.toContain('approvalAbovePrice')
     expect(fields).not.toContain('capOpenReserves')
     expect(fields).toContain('expiry')
     const others = { ...filled({}), suppliers: ['sandbox-one', 'sandbox-stranger'] }
-    expect(suggestedFields({ buyer: others, reasons: suggestedReasons({}) }, c)).not.toContain(
-      'suppliers',
-    )
+    expect(suggestedFields(unsaid(others), c)).not.toContain('suppliers')
   })
 
   it('still include an end the agent set just before midnight', () => {
     const midnight = endOfUtcDay(now) + 1n
     const before = suggestedBuyer({}, { ...c, now: midnight - 1n })
     const at = { ...c, now: midnight + 5n }
-    expect(suggestedFields({ buyer: before, reasons: suggestedReasons({}) }, at)).toContain(
-      'expiry',
-    )
+    expect(suggestedFields(unsaid(before), at)).toContain('expiry')
     const late = { ...before, expiry: before.expiry - DAY }
-    expect(suggestedFields({ buyer: late, reasons: suggestedReasons({}) }, at)).not.toContain(
-      'expiry',
-    )
+    expect(suggestedFields(unsaid(late), at)).not.toContain('expiry')
   })
 
   it("says whose words they are in the reason itself, for a page that doesn't read them", () => {
@@ -141,8 +161,12 @@ describe("which limits a page may show as Avow's", () => {
 
 describe('the suggestion beside the setup choices', () => {
   it('reads back as it was published', () => {
-    const published = toWire({ ...NO_SETUP_CHOICES, budget: true, suggested })
-    expect(parseSetupChoices(published)).toEqual({ ...NO_SETUP_CHOICES, budget: true, suggested })
+    const choices = { ...NO_SETUP_CHOICES, budget: true, askAbovePrice: true, suggested }
+    expect(parseSetupChoices(toWire(choices))).toEqual(choices)
+    // The figures ask above a price, so they're none where a setup can't carry one.
+    expect(parseSetupChoices(toWire({ ...choices, askAbovePrice: false }))).not.toHaveProperty(
+      'suggested',
+    )
   })
 
   it('is absent where a deployment says nothing, and alone is lost where it reads as nothing', () => {
@@ -152,11 +176,11 @@ describe('the suggestion beside the setup choices', () => {
       null,
       'yes',
       { ...wire, days: 30 },
-      { ...wire, pricePerBooking: '0' },
-      { ...wire, pricePerBooking: dollars(1201).toString() },
+      { ...wire, askAbovePrice: '0' },
+      { ...wire, askAbovePrice: dollars(1200).toString() },
     ]) {
-      const read = parseSetupChoices({ budget: true, options: true, suggested: bad })
-      expect(read).toEqual({ budget: true, options: true, businessOptional: false })
+      const read = parseSetupChoices({ budget: true, askAbovePrice: true, suggested: bad })
+      expect(read).toEqual({ ...NO_SETUP_CHOICES, budget: true, askAbovePrice: true })
     }
   })
 })
