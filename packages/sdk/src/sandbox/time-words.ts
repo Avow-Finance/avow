@@ -15,10 +15,11 @@ export const EXACT_TIME_FORM =
 export const DAY_FORM = 'a day alone, written YYYY-MM-DD'
 
 /**
- * What a want's `deliver_by` is told to be. It takes a day or a time with no offset too, read in the
- * zone of the computer the agent runs on, so a person who named none is never asked for one.
+ * What a want's `deliver_by` is told to be. A model that knows its person's time zone gives the
+ * offset in the first call. A day or a time with no offset is taken too, and read in the zone of the
+ * computer the agent runs on only where that's known to be the person's, so it promises no more.
  */
-export const WANT_BY_WORDS = `The latest delivery your person accepts. When they named no time zone, give ${DAY_FORM}, which means the end of that day, so by Friday is that Friday's date, or a time with no offset, written YYYY-MM-DDThh:mm. It's read in this computer's time zone, and the answer says which day and time that came to. When they named a zone, give ${EXACT_TIME_FORM}. Never ask for a time of day or a time zone first`
+export const WANT_BY_WORDS = `The latest delivery your person accepts, as ${EXACT_TIME_FORM}. Use the offset of the time zone they named, or else the one they told you or your client says they're in. By Friday means the end of that day, so it's that Friday at 23:59:59 with their offset. Only when you don't know their time zone, give ${DAY_FORM}, which means the end of that day, or a time with no offset, written YYYY-MM-DDThh:mm. It's read in this computer's time zone where that's known to be your person's, and otherwise the answer says what to add. The answer says which day and time it came to. Never guess an offset. Never ask for a time of day or a time zone first`
 
 /** What a tool's `deliver_by` is told to be. */
 export const DELIVER_BY_WORDS = `The latest delivery your person accepts, as ${EXACT_TIME_FORM}`
@@ -114,6 +115,22 @@ export function momentWords(unix: bigint, offsetMinutes = 0): string {
   const zone = zoneWords(offsetMinutes)
   const [h, m, s] = [at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()]
   if (h === 23 && m === 59 && s === 59) return `the end of ${date} (${zone})`
-  const clock = `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
-  return `${date}, ${clock} (${zone})`
+  return `${date}, ${clockWords(at)} (${zone})`
+}
+
+/** The time of day a shifted date shows, such as "5:00 pm". */
+function clockWords(at: Date): string {
+  const [h, m] = [at.getUTCHours(), at.getUTCMinutes()]
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
+}
+
+/**
+ * A moment beside a line that already names the zone, as short as it reads safely, such as "1:24 pm
+ * today" or "5:00 pm on Fri 11 Dec". The day is the person's, by the same offset.
+ */
+export function nearMomentWords(unix: bigint, now: bigint, offsetMinutes = 0): string {
+  const at = () => offsetMinutes
+  const ahead = dayOf(unix, at) - dayOf(now, at)
+  const day = ahead === 0 ? 'today' : ahead === 1 ? 'tomorrow' : `on ${dateWords(dayOf(unix, at))}`
+  return `${clockWords(new Date((Number(unix) + offsetMinutes * 60) * 1000))} ${day}`
 }

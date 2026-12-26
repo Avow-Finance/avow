@@ -36,7 +36,7 @@ import { readWait } from './carry-on.js'
 import { type NamedIntent, readIntentArgs } from './intent-input.js'
 import { AUCTION_BUSINESSES, AUCTION_SEALED, AUCTION_WORDS } from './mcp-auctions.js'
 import type { ToolAnswer } from './tool-answer.js'
-import { readWantInput, type WantInput } from './want.js'
+import { readWantInput, unreadWant, type WantInput } from './want.js'
 import { readWantWords, restateFor, type WantReadingFor, withReading } from './want-words.js'
 
 /**
@@ -203,7 +203,7 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
 
   async function post(args: Record<string, unknown>): Promise<ToolAnswer> {
     const read = readWantInput(fields(args), deps.clock(), deps.zone?.() ?? null)
-    if ('error' in read) throw new RangeError(read.error)
+    if ('error' in read) return unreadWant(read)
     // The quantity is held to the person's words before anything is posted.
     const words = readWantWords(read, args.asked_in_words, true)
     if (!words.ok) return words.answer

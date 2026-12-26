@@ -245,7 +245,9 @@ describe('the texts a model reads on a first run', () => {
       want.inputSchema as { properties: Record<string, { description: string }> }
     ).properties
     expect(by?.description).toContain('means the end of that day')
-    expect(by?.description).toContain("this computer's time zone")
+    // It promises this computer's zone only where the server reads it, and asks for the offset first.
+    expect(by?.description).toContain("where that's known to be your person's")
+    expect(by?.description).toContain('or else the one they told you or your client says')
     expect(by?.description).toContain('Never ask for a time of day or a time zone first')
     expect(name?.description).toContain('never ask for it')
   })

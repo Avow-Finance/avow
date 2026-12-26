@@ -9,7 +9,7 @@ export const UNNAMED_AGENT = 'your agent'
 
 /**
  * The MCP clients a person works in directly, by the names they give in `initialize`, each with the
- * name a person knows it by. Only these get a browser opened for them.
+ * name a person knows it by. Only a client `knownClient` names gets a browser opened for it.
  */
 const KNOWN_CLIENTS: Readonly<Record<string, string>> = {
   'claude-code': 'Claude Code',
@@ -25,9 +25,21 @@ const KNOWN_CLIENTS: Readonly<Record<string, string>> = {
   zed: 'Zed',
 }
 
+/**
+ * How Claude Desktop names itself when it passes on a call from a chat its own window may not hold,
+ * with the server's name after it. The computer is the one Claude Desktop runs on, and the person may
+ * be at another device.
+ */
+const PASSED_ON = /^local-agent-mode-./
+
+/** Whether a client passes on chats that may come from another device than this computer. */
+export const passesOnChats = (client: string | null): boolean =>
+  client !== null && PASSED_ON.test(client.trim().toLowerCase())
+
 /** The name a person knows a client by, or null for a client this doesn't know. */
 export function knownClient(client: string | null): string | null {
   if (client === null) return null
+  if (passesOnChats(client)) return 'Claude Desktop'
   const key = client.trim().toLowerCase()
   return Object.hasOwn(KNOWN_CLIENTS, key) ? (KNOWN_CLIENTS[key] ?? null) : null
 }
