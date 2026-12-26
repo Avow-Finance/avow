@@ -464,7 +464,13 @@ async function carryOnEarlier(
   }
   const { kind, orderId } = earlier.order
   if (kind === 'thread') {
-    const outcome = await services.negotiate({ resume: orderId, ...seeing })
+    const outcome = await services.negotiate({
+      resume: orderId,
+      ...seeing,
+      onStep: (step) => {
+        if (step.step === 'asked') io.out(askedLine(step.asked))
+      },
+    })
     if (!outcome.ok) {
       const next = outcome.turn === 'buyer' ? ` Then run negotiate ${orderId} to carry it on.` : ''
       io.out(`${threadOutcomeSentence(outcome, COMMAND_MOVES)}${next}`)

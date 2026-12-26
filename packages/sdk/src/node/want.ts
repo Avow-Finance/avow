@@ -14,6 +14,7 @@ import {
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
+import { passedPrice } from '../sandbox/choice-words.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
@@ -519,7 +520,7 @@ export function passedOverWords(passed: readonly PassedOver[]): string[] {
         ]),
     ...theirs.map(
       ({ candidate: c }) =>
-        `This agent passed over ${sellerWords(c)} at ${formatUsd(c.quote.total)}, which only your person can approve, and booked one it may book by itself.`,
+        `This agent passed over ${sellerWords(c)} ${passedPrice(c)}, which only your person can approve.`,
     ),
   ]
 }

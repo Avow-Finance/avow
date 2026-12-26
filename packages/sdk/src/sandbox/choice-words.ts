@@ -15,6 +15,10 @@ export const toPerson = (words: string): string => words.replaceAll('your person
 const sellerSaid = (c: WantCandidate) =>
   c.testBusiness ? testBusinessAloud(c.supplier.name) : `sandbox business ${c.version.supplier}`
 
+/** A passed-over fit's price, said to be the listing's where the agent would have bargained. */
+export const passedPrice = (c: Pick<WantCandidate, 'quote' | 'bargain'>): string =>
+  `${c.bargain ? 'listed at' : 'at'} ${formatUsd(c.quote.total)}`
+
 /** Why a want with authority chose the seller it orders from or bargains with. */
 export function wantChosenWords(
   choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>,
@@ -38,7 +42,7 @@ export function wantChosenWords(
         : 'This agent took the best offer it may book by itself, by lowest total price and then earliest delivery.',
     ...theirs.map(
       ({ candidate: c }) =>
-        `It passed over ${sellerSaid(c)} at ${formatUsd(c.quote.total)}, which only you can approve.`,
+        `It passed over ${sellerSaid(c)} ${passedPrice(c)}, which only you can approve.`,
     ),
     ...(refused === 0
       ? []

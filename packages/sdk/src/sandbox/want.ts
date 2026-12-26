@@ -614,14 +614,16 @@ async function chooseAmong(
     passedOver.push(passed)
     termsOf.set(passed, terms)
   }
-  // A person who said how to pick meant every fit their limits allow, so those they'd decide are
-  // ranked too. With no pick, one is asked about only when nothing books without them. A key set up
-  // for the one booking its person already approved asks for no other.
+  // A person who said how to pick, in this want or once for a budget, meant every fit their limits
+  // allow, so those they'd decide are ranked too. When they said nothing, one is asked about only
+  // when nothing books without them. A key set up for the one booking its person already approved
+  // asks for no other.
+  const said = how !== null && how.by !== 'budget_default'
   const asks = handed.size > 0 && !(await deps.beganAsOneBooking?.())
-  if (asks && (how !== null || passes.length === 0)) {
-    const place = (p: Passing) => found.candidates.indexOf(p.candidate)
-    passes.push(...handed.values())
-    passes.sort((a, b) => place(a) - place(b))
+  if (asks && (said || passes.length === 0)) {
+    const theirs = new Set(handed.values())
+    passes.push(...theirs)
+    passes.sort((a, b) => rankAmongAsked(a, b, theirs, found.candidates))
   }
   if (passes.length > 0) {
     const chosen =
@@ -707,6 +709,24 @@ async function chooseAmong(
     blocked ??= { passed, changes: lifted.changes, stop: lifted.stop }
   }
   return { kind: 'refused', best: blocked?.passed ?? first, blocked, passedOver }
+}
+
+/**
+ * The usual ranking of two fits, with one that needs nobody before one a person decides when they
+ * cost the same and deliver at the same moment, so a tie never asks for a yes.
+ */
+function rankAmongAsked(
+  a: Passing,
+  b: Passing,
+  theirs: ReadonlySet<Passing>,
+  ranked: readonly WantCandidate[],
+): number {
+  const even =
+    a.candidate.quote.total === b.candidate.quote.total &&
+    a.candidate.deliverBy === b.candidate.deliverBy &&
+    (a.opening === null) === (b.opening === null)
+  const needs = Number(theirs.has(a)) - Number(theirs.has(b))
+  return even && needs !== 0 ? needs : ranked.indexOf(a.candidate) - ranked.indexOf(b.candidate)
 }
 
 /** Whether a check refused for what the mandate, its key or a person's approval allows. */

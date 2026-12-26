@@ -153,9 +153,11 @@ The administrator approves by having the root key sign the `HumanApproval` that 
 
 - **Nothing else has to be called.** The MCP server's `order`, `want` and `negotiate` answer with the link at once and keep waiting in the background. The command line prints the link and waits.
 - **The order is kept.** Stop the agent while it waits, and carrying the order on finds the same request. `confirm_booking` with the request's id does that too.
+- **An approval already used is read against the lock.** Avow marks the request used when it approves the reserve, before the reserve lands. An agent that stopped there keeps the order, and says nothing was reserved only once the chain shows the reserve can't land.
 - **The seller's quote sets the time.** A quote at the listed price stands for two minutes and a bargained one for five at most, and the approval lapses with it. An ask nobody answers in time books nothing.
-- **A want follows its person's words.** Told to take the cheapest or the soonest, it asks about that one when a person has to approve it. Told nothing, it books the best fit that needs nobody, and its answer names each better one it passed over with its price.
-- **A decline ends the order** with nothing reserved, and `outcome.asked` says where the request ended.
+- **A want follows its person's words.** Told to take the cheapest or the soonest, it asks about that one when a person has to approve it. Told nothing, under a weekly budget too, it books the best fit that needs nobody, and its answer names each better one it passed over with its price. When two cost the same and arrive at the same moment, it takes the one that needs nobody.
+- **A decline ends the order** with nothing reserved, and `outcome.asked` says where the request ended. When Avow refuses a new ask as too soon after one, `outcome.askAgainAt` says when the agent can ask again.
+- **An order under an award is still refused** when the mandate hands it to a person before it's sent.
 
 ## The record
 

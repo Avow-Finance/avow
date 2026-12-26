@@ -11,7 +11,7 @@ import {
   TINDERBROOK,
   want,
 } from '../test/want-mandate.js'
-import { wantChosenWords } from './choice-words.js'
+import { passedPrice, wantChosenWords } from './choice-words.js'
 import { chooseForWant } from './want.js'
 
 /** Books by itself while a booking reserves at most `amount`, and asks a person above it. */
@@ -100,12 +100,90 @@ describe('a want whose booking a person decides', () => {
     expect(choice.candidate.version.supplier).toBe(TINDERBROOK)
     const said = passedOverWords(choice.passedOver).join(' ')
     expect(said).toBe(
-      `This agent passed over Bramblecote Data (test business) (${BRAMBLECOTE}) at $60, which only your person can approve, and booked one it may book by itself.`,
+      `This agent passed over Bramblecote Data (test business) (${BRAMBLECOTE}) at $60, which only your person can approve.`,
     )
     // The reason kept for the receipt says so too, and claims no limit refused it.
     expect(wantChosenWords(choice, want)).toBe(
       'This agent took the best offer it may book by itself, by lowest total price and then earliest delivery. It passed over "Bramblecote Data" (test business) at $60, which only you can approve.',
     )
+  })
+
+  it('asks nobody under a weekly budget with no way to pick set, when another fit needs nobody', async () => {
+    const { deps } = mandateDeps(cheaperNeedsYes)
+    const choice = await chooseForWant({ ...deps, beganAsBudget: async () => true }, want)
+    if (choice.kind !== 'book') throw new Error(`it books, not ${choice.kind}`)
+    expect(choice.needsAdministrator).toBeUndefined()
+    expect(choice.candidate.version.supplier).toBe(TINDERBROOK)
+    expect(choice.passedOver.map((p) => p.candidate.version.supplier)).toEqual([BRAMBLECOTE])
+  })
+
+  it('asks under a weekly budget once their kept way to pick chooses the one they decide', async () => {
+    const { deps } = mandateDeps(cheaperNeedsYes)
+    const kept = {
+      ...deps,
+      beganAsBudget: async () => true,
+      preference: async () => 'cheapest' as const,
+    }
+    expect(await chooseForWant(kept, want)).toMatchObject({
+      kind: 'book',
+      needsAdministrator: true,
+      picked: { by: 'preference' },
+    })
+  })
+
+  /** Two fits at $60, the first by the usual ranking needing a yes and the second needing nobody. */
+  const evenOnPrice = (sooner: boolean) => ({
+    mandate: asksAbove(dollars(20)),
+    open: 0n,
+    sellers: [
+      seller(BRAMBLECOTE, 'Bramblecote Data', {
+        rules: {
+          ...extract.rules,
+          leadTime: sooner ? extract.rules.leadTime / 2n : extract.rules.leadTime,
+        },
+      }),
+      seller(TINDERBROOK, 'Tinderbrook Compute', {
+        rules: { ...extract.rules, lateCancellationBps: 1_000, noShowBps: 1_000 },
+      }),
+    ],
+  })
+
+  it.each(['cheapest', 'soonest'] as const)(
+    'takes the one that needs nobody for the %s when both cost and deliver the same',
+    async (pick) => {
+      // Whichever way the offers' ids fall, the seller that needs a yes never wins a tie.
+      for (const flip of [false, true]) {
+        const even = evenOnPrice(false)
+        const { deps } = mandateDeps({
+          ...even,
+          sellers: flip
+            ? [
+                seller(TINDERBROOK, 'Tinderbrook Compute'),
+                seller(BRAMBLECOTE, 'Bramblecote Data', {
+                  rules: { ...extract.rules, lateCancellationBps: 1_000, noShowBps: 1_000 },
+                }),
+              ]
+            : even.sellers,
+        })
+        const choice = await chooseForWant(deps, { ...want, pick })
+        if (choice.kind !== 'book') throw new Error(`it books, not ${choice.kind}`)
+        expect(choice.needsAdministrator).toBeUndefined()
+      }
+    },
+  )
+
+  it('still asks about the cheapest that arrives sooner at the same price', async () => {
+    const { deps } = mandateDeps(evenOnPrice(true))
+    const choice = await chooseForWant(deps, { ...want, pick: 'cheapest' })
+    if (choice.kind !== 'book') throw new Error(`it books, not ${choice.kind}`)
+    expect(choice.needsAdministrator).toBe(true)
+    expect(choice.candidate.version.supplier).toBe(BRAMBLECOTE)
+  })
+
+  it('says a fit it would have bargained for by its listed price', () => {
+    const c = { quote: { total: dollars(110) }, bargain: true } as Parameters<typeof passedPrice>[0]
+    expect(passedPrice(c)).toBe('listed at $110')
+    expect(passedPrice({ quote: c.quote })).toBe('at $110')
   })
 
   it('never asks past a limit, which only a change to the mandate lifts', async () => {

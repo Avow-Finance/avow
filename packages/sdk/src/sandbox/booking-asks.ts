@@ -28,6 +28,16 @@ export interface Unreserved {
   ok: false
   reason: ReasonCode
   asked?: AskedChange
+  /** When the agent can ask its person about this again, where Avow says, in unix seconds. */
+  askAgainAt?: bigint
+}
+
+/** What became of an ask, with the person's approval when it covers funding the booking. */
+export interface Decided {
+  asked: AskedChange
+  humanApproval?: Signed<HumanApproval>
+  /** Avow already approved the reserve on this approval, so it can be on its way to the lock. */
+  used?: true
 }
 
 /** Whether a reserve was made for a quote. */
@@ -73,7 +83,11 @@ export function bookingAsks(o: {
       asked = await askForChange(asking, bookingAsk(ready.prepared))
     } catch (error) {
       if (!(error instanceof AvowApiError) || !error.definite || error.reason === null) throw error
-      return { ok: false, reason: error.reason }
+      return {
+        ok: false,
+        reason: error.reason,
+        ...(error.askAgainAt === null ? {} : { askAgainAt: error.askAgainAt }),
+      }
     }
     const waiting = { requestId: asked.request.id, prepared: ready.prepared }
     await keepWaitingBooking(store, domain, waiting, o.now())
@@ -83,12 +97,11 @@ export function bookingAsks(o: {
   /**
    * What the administrator decided about a commitment the folder asked about, waiting while they
    * haven't, or null when nobody was asked. It carries their approval only when that covers funding
-   * the booking under the mandate the agent holds now. Any other answer lets the ask go.
+   * the booking under the mandate the agent holds now. One Avow already took for the reserve comes
+   * back as `used`, since a run that stopped there may have money on its way to the lock. Any other
+   * answer lets the ask go.
    */
-  async function decided(
-    commitmentId: Hex,
-    see: AskSeeing,
-  ): Promise<{ asked: AskedChange; humanApproval?: Signed<HumanApproval> } | null> {
+  async function decided(commitmentId: Hex, see: AskSeeing): Promise<Decided | null> {
     const id = await requestForBooking(store, domain, commitmentId)
     if (id === null) return null
     let asked = await readOwnRequest(asking, id)
@@ -104,9 +117,18 @@ export function bookingAsks(o: {
         return { asked, humanApproval: request.humanApproval }
       }
     }
+    if (request.kind === 'booking' && request.status.state === 'active' && request.humanApproval) {
+      return { asked, humanApproval: request.humanApproval, used: true }
+    }
     await dropWaitingBooking(store, domain, id)
     return { asked }
   }
 
-  return { ask, decided }
+  /** Whether Avow already approved a commitment's reserve on a person's approval of it. */
+  async function used(commitmentId: Hex): Promise<boolean> {
+    const id = await requestForBooking(store, domain, commitmentId)
+    return id !== null && (await readOwnRequest(asking, id)).request.status.state === 'active'
+  }
+
+  return { ask, decided, used }
 }

@@ -10,6 +10,7 @@ import {
 } from '@avow-finance/spec'
 import { Account } from 'viem/tempo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { outcomeSentence } from '../node/services.js'
 import { type AskedChain, quotedOrder as orderOn, REQUEST, SELLER } from '../test/asked-order.js'
 import { domain, LOCK } from '../test/sandbox-business.js'
 import type { AskedChange } from './requests.js'
@@ -19,10 +20,16 @@ import type { AskedChange } from './requests.js'
  * signatures and the ask are the SDK's own. Avow and the chain are stood in for, and Avow's reserve
  * check answers as though the reserve landed, so a test reads what was asked of it.
  */
-const chain = vi.hoisted((): AskedChain => ({ witness: null, onLock: null, profile: null }))
+const chain = vi.hoisted(
+  (): AskedChain => ({ witness: null, onLock: null, profile: null, finalized: 0n }),
+)
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
-  moderatoClient: () => ({ chain: { id: 42431 }, readContract: async () => LOCK }),
+  moderatoClient: () => ({
+    chain: { id: 42431 },
+    readContract: async () => LOCK,
+    getBlock: async () => ({ timestamp: chain.finalized }),
+  }),
 }))
 vi.mock('@avow-finance/spec', async (original) => ({
   ...(await original<typeof import('@avow-finance/spec')>()),
@@ -44,10 +51,12 @@ vi.mock('./mailbox-context.js', async (original) => {
   }
 })
 
-const quotedOrder = (caps?: Parameters<typeof orderOn>[1]) => orderOn(chain, caps)
+const quotedOrder = (caps?: Parameters<typeof orderOn>[1], rule?: Parameters<typeof orderOn>[2]) =>
+  orderOn(chain, caps, rule)
 
 beforeEach(() => {
   chain.onLock = null
+  chain.finalized = 0n
 })
 
 describe('an order the mandate hands to a person', () => {
@@ -110,6 +119,103 @@ describe('an order the mandate hands to a person', () => {
     })
     expect(w.seen.reserves).toEqual([])
     expect(await w.buying.unfinished()).toEqual([])
+    // Nothing of the ask is left for a later run to find.
+    expect(JSON.parse((await w.store.read('bookings')) ?? '{}')).toMatchObject({ bookings: [] })
+  })
+
+  it('takes a no they gave while nothing ran, and asks nobody again', async () => {
+    const w = await quotedOrder()
+    const stop = new AbortController()
+    const stopped = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      signal: stop.signal,
+      onStep: (s) => s.step === 'asked' && stop.abort(new Error('Stopped')),
+    })
+    await expect(stopped).rejects.toThrow('Stopped')
+    w.decide('declined')
+    const outcome = await w.buying.buy({ resume: w.orderId, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'approval.human_required' })
+    expect(w.seen.asks).toHaveLength(1)
+    expect(w.seen.reserves).toEqual([])
+  })
+
+  /** Runs an order to the point where Avow approved the reserve and nothing is on the lock yet. */
+  async function stoppedAfterApproval() {
+    const w = await quotedOrder()
+    w.avow.reserve = 'on_its_way'
+    const first = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => s.step === 'asked' && w.decide('approved'),
+    })
+    await expect(first).rejects.toMatchObject({ reason: 'purchase.unsettled' })
+    expect(w.seen.reserves).toHaveLength(1)
+    return w
+  }
+
+  it('keeps an order whose approved reserve may still land, and never says nothing was reserved', async () => {
+    const w = await stoppedAfterApproval()
+    // A run that starts now reads a used approval and an empty lock.
+    await expect(w.buying.buy({ resume: w.orderId, pollEvery: 1 })).rejects.toMatchObject({
+      reason: 'purchase.unsettled',
+    })
+    expect((await w.buying.unfinished()).map((r) => r.orderId)).toEqual([w.orderId])
+    // Whatever refuses the next try, the reserve approved before can still land.
+    w.avow.reserve = 'human_required'
+    await expect(w.buying.buy({ resume: w.orderId, pollEvery: 1 })).rejects.toMatchObject({
+      reason: 'purchase.unsettled',
+    })
+    expect(await w.buying.unfinished()).toHaveLength(1)
+    // The reserve lands, and the next run carries the order on to the seller's acceptance.
+    chain.onLock = { state: 'reserved' }
+    const outcome = await w.buying.buy({ resume: w.orderId, pollEvery: 1 })
+    expect(outcome.ok).toBe(true)
+    expect(w.seen.asks).toHaveLength(1)
+  })
+
+  it('reads the lock before it calls an order lapsed whose approval Avow used', async () => {
+    const w = await stoppedAfterApproval()
+    w.lapse()
+    await expect(w.buying.buy({ resume: w.orderId, pollEvery: 1 })).rejects.toMatchObject({
+      reason: 'purchase.unsettled',
+    })
+    expect(await w.buying.unfinished()).toHaveLength(1)
+    chain.onLock = { state: 'reserved' }
+    expect((await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).ok).toBe(true)
+  })
+
+  it('says so once the chain shows the approved reserve never landed', async () => {
+    const w = await stoppedAfterApproval()
+    // Past the last moment the seller could accept, by a finalized block, nothing can land.
+    chain.finalized = BigInt(Math.floor(Date.now() / 1000)) + 86_400n
+    const outcome = await w.buying.buy({ resume: w.orderId, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'chain.reserve_missing' })
+    expect(outcome).not.toHaveProperty('asked')
+    expect(await w.buying.unfinished()).toEqual([])
+  })
+
+  it("asks nobody when it's Avow that wants a person, which its own check didn't", async () => {
+    const w = await quotedOrder({ perCommitment: dollars(500), atOnce: dollars(500) }, 'never')
+    w.avow.reserve = 'human_required'
+    const outcome = await w.buying.buy({ resume: w.orderId, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'approval.human_required' })
+    expect(w.seen.asks).toEqual([])
+  })
+
+  it('says when it can ask again after a decline', async () => {
+    const w = await quotedOrder()
+    w.avow.refuses = 'approval_request.cooling_down'
+    w.avow.askAgainAt = 1_900_000_000n
+    const outcome = await w.buying.buy({ resume: w.orderId, pollEvery: 1 })
+    expect(outcome).toMatchObject({
+      ok: false,
+      reason: 'approval_request.cooling_down',
+      askAgainAt: 1_900_000_000n,
+    })
+    expect(outcomeSentence(outcome)).toContain(
+      'This agent can ask your person about a booking like it again after ',
+    )
   })
 
   it('keeps the order when it stops waiting, and carries the same ask on afterwards', async () => {

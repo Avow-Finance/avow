@@ -106,6 +106,8 @@ export type ThreadBuyOutcome =
       order: ThreadOrder
       /** The request the administrator declined or left to lapse, when the mandate handed them it. */
       asked?: AskedChange
+      /** When the agent can ask the administrator again, where Avow refused an ask as too soon. */
+      askAgainAt?: bigint
     }
 
 /** What the buyer's side uses, which `sandboxServices` hands in and a test replaces. */
@@ -130,6 +132,8 @@ export interface ThreadBuyingDeps {
   }): Promise<ServicePreflight>
   /** Whether the agent's lock already holds a reserve for the commitment. */
   held(commitmentId: Hex): Promise<boolean>
+  /** Whether Avow already approved a commitment's reserve on a person's approval of it. */
+  approvalUsed(commitmentId: Hex): Promise<boolean>
   /** What holds a thread to one purchase with every other way of buying the same thing. */
   intents: Pick<IntentDesk, 'begin' | 'resume' | 'accepted' | 'over'>
   /**
@@ -608,8 +612,11 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       if (state.status === 'closed') {
         // A run that stopped after its reserve landed and before it told Avow leaves the reserve on
         // the lock, where the supplier can still accept it, so it's reported once the agreement
-        // has lapsed too.
-        const landed = agreed !== null && (await deps.held(mine.proposal.move.commitmentId))
+        // has lapsed too. One whose person approved it can still be on its way there.
+        const { commitmentId } = mine.proposal.move
+        const landed =
+          agreed !== null &&
+          ((await deps.held(commitmentId)) || (await deps.approvalUsed(commitmentId)))
         if (!landed) {
           const reason: ReasonCode | 'order.expired' =
             state.why === 'declined' ? (state.reason satisfies DeclineReason) : 'order.expired'
@@ -628,8 +635,15 @@ export function threadBuying(deps: ThreadBuyingDeps) {
         ...(p.signal ? { signal: p.signal } : {}),
       })
       if ('reason' in funded) {
-        const { reason, asked } = funded
-        return ended({ ok: false, turn: null, reason, order, ...(asked ? { asked } : {}) })
+        const { reason, asked, askAgainAt } = funded
+        return ended({
+          ok: false,
+          turn: null,
+          reason,
+          order,
+          ...(asked ? { asked } : {}),
+          ...(askAgainAt === undefined ? {} : { askAgainAt }),
+        })
       }
       p.onStep?.({ step: 'reserved', fundedIn: funded.fundedIn })
       order = funded.order

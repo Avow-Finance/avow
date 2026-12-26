@@ -262,15 +262,15 @@ const priceLimitSentence = (dollars: number | null) =>
 /**
  * What the mandate's approval rule means for the agent, in a sentence, or nothing when it asks no
  * one. It hands a booking to the administrator only after every limit has passed, so it widens
- * nothing. For a GPU booking the agent asks the administrator, who approves that one booking with
- * the passkey, and nothing is booked until then. An order of a service can't be put to a person
- * yet, so one the rule hands to the administrator is refused.
+ * nothing. The agent asks the administrator about that one GPU booking or order of a service, who
+ * approves it with the passkey, and nothing is booked until then. An order under an award can't be
+ * put to a person, so one the rule hands to the administrator is refused.
  */
 const askSentence = (rule: ApprovalRule): string[] =>
   rule.kind === 'never'
     ? []
     : [
-        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above. For such a GPU booking your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order of a service it hands to them can't be put to them yet, so it's refused.`,
+        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above. For such a GPU booking or order of a service your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order under an award that it hands to them can't be put to them, so it's refused.`,
       ]
 
 /**
@@ -2288,6 +2288,7 @@ export function mcpAgentOn(host: McpHost) {
     auctions: () => sandboxAuctions({ store, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     testBusinesses: () => sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
     now: clock,
+    askLead,
   })
   // A want's tender orders under its award through `order_award`, so one run sees each order through.
   const wantTender = wantTenderTool({

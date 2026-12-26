@@ -258,6 +258,8 @@ export type ServiceBuyOutcome =
       order: ServiceOrder
       /** The request the administrator declined or left to lapse, when the mandate handed them it. */
       asked?: AskedChange
+      /** When the agent can ask the administrator again, where Avow refused an ask as too soon. */
+      askAgainAt?: bigint
     }
   | UnansweredLapse
 
@@ -1701,8 +1703,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       purchase = again.purchase ?? purchase
       p.onStep?.({ step: 'ordered_again', order: current, replaces, purchase: purchase.first })
     }
-    if (current.status === 'expired')
-      return end({ ok: false, reason: 'order.expired', order: current })
+    if (current.status === 'expired') {
+      // A run that stopped after Avow took the person's approval may have its reserve on the way,
+      // so the lock is read before anything says the order lapsed.
+      const { quote } = current
+      if (!quote || !(await asks.used(mine.commitmentId)))
+        return end({ ok: false, reason: 'order.expired', order: current })
+      current = { ...current, status: 'quoted', quote }
+    }
     // A decline or a withdrawal ends the order with nothing reserved, and says why.
     if (current.status === 'declined') {
       return end({ ok: false, reason: current.decline.reason, order: current })
@@ -1822,9 +1830,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       } else if (!(await context.held(commitmentId))) {
         // Avow or the chain couldn't be read, which refuses nothing, so the order stays to carry on.
         if (result.reason === 'service.unavailable') throw new ReserveUndecided()
-        // Avow already approved this reserve for an earlier run, whose transaction may still land.
+        // Avow already approved this reserve for an earlier run, whose transaction may still land,
+        // as an approval it has used says too, whatever refused this run's own try.
         // It's refused only once the chain shows it never can.
-        const replay = result.reason === 'message.replayed'
+        const replay = result.reason === 'message.replayed' || earlier?.used === true
         if (!replay) return { ok: false, reason: result.reason }
         if (!(await intents.neverLands(commitmentId, acceptBy))) {
           throw new PurchaseUnsettled(commitmentId)
@@ -2632,6 +2641,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     checkBuyer,
     held: async (commitmentId) => (await context.held(commitmentId)) !== null,
+    approvalUsed: asks.used,
     intents,
     reserve,
     reportReserved: (orderId, fundedIn, signal) =>

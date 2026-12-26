@@ -26,6 +26,7 @@ import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { OFFER_ID_PROPERTY } from './offer-by-id.js'
 import {
+  askAgainWords,
   awaitingPersonSentence,
   personFacts,
   threadReceipt,
@@ -304,7 +305,7 @@ export function threadOutcomeSentence(
   }
   return outcome.order.status === 'reserved'
     ? `The thread stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
-    : `The thread ended with reason code ${outcome.reason}, and nothing was reserved.`
+    : `The thread ended with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome)}`
 }
 
 /** The buyer's thread orders this server is seeing through, and how each ended. */

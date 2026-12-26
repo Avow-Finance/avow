@@ -28,6 +28,8 @@ export interface AskedChain {
   witness: Hex | null
   onLock: { state: string } | null
   profile: unknown
+  /** The finalized block's time, in unix seconds. */
+  finalized?: bigint
 }
 
 const BUYER = 'sandbox-buyer'
@@ -55,11 +57,12 @@ const draft = {
 export async function quotedOrder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
+  rule: 'above' | 'never' = 'above',
 ) {
   const buyer = await folderWithAgent(BUYER, {
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
-    approvalRule: { kind: 'above', amount: dollars(40) },
+    approvalRule: rule === 'never' ? { kind: 'never' } : { kind: 'above', amount: dollars(40) },
     ...(caps ? { caps } : {}),
   })
   const seller = await folderWithAgent(SELLER, {
@@ -74,7 +77,14 @@ export async function quotedOrder(
 
   const seen = { asks: [] as unknown[], reserves: [] as Record<string, unknown>[] }
   /** What Avow holds as the basis of an ask, and why it refuses one, when it does. */
-  const avow = { mandate: item.mandateHash as Hex, refuses: null as string | null }
+  const avow = {
+    mandate: item.mandateHash as Hex,
+    refuses: null as string | null,
+    /** When Avow says the agent can ask again, beside a refusal. */
+    askAgainAt: null as bigint | null,
+    /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
+    reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required',
+  }
   let request: Record<string, unknown> = {}
   let quote: unknown = null
   let status = 'requested'
@@ -119,7 +129,20 @@ export async function quotedOrder(
     }
     if (path === API_PATHS.reserveApprovals) {
       seen.reserves.push(body)
-      chain.onLock = { state: 'reserved' }
+      if (avow.reserve === 'human_required') {
+        return json({ ok: false, decisionId: 'dec_1', reason: 'approval.human_required' })
+      }
+      // Avow marks the request used in the step that approves the reserve, before it lands.
+      if (asked)
+        asked = {
+          ...asked,
+          status: {
+            state: 'active',
+            at: Math.floor(Date.now() / 1000).toString(),
+            transaction: null,
+          },
+        }
+      if (avow.reserve === 'lands') chain.onLock = { state: 'reserved' }
       return json({ ok: false, decisionId: 'dec_1', reason: 'message.replayed' })
     }
     if (path.endsWith('/reserved')) {
@@ -128,7 +151,10 @@ export async function quotedOrder(
     }
     if (path === SANDBOX_PATHS.approvalRequests) {
       seen.asks.push(body)
-      if (avow.refuses) return json({ error: { reason: avow.refuses, message: 'No' } }, 403)
+      if (avow.refuses) {
+        const retryAt = avow.askAgainAt?.toString()
+        return json({ error: { reason: avow.refuses, message: 'No', retryAt } }, 403)
+      }
       const now = BigInt(Math.floor(Date.now() / 1000))
       asked = {
         id: REQUEST,
@@ -171,6 +197,10 @@ export async function quotedOrder(
     item,
     seen,
     avow,
+    /** Avow ends the quoted order at its own expiry. */
+    lapse() {
+      status = 'expired'
+    },
     /** The administrator's answer, as Avow then holds it on the request. */
     decide(state: 'approved' | 'declined') {
       const read = parseApprovalRequest(asked)

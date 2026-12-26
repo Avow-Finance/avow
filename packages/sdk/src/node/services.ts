@@ -458,8 +458,14 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
   }
   return outcome.order.status === 'reserved'
     ? `The order stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
-    : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.`
+    : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome)}`
 }
+
+/** When the agent can ask its person again, for an ask Avow refused as too soon. */
+export const askAgainWords = ({ askAgainAt }: { askAgainAt?: bigint }): string =>
+  askAgainAt === undefined
+    ? ''
+    : ` This agent can ask your person about a booking like it again after ${isoAt(askAgainAt)}.`
 
 /** What a booking's request came to, for one the administrator can't approve any more. */
 const NOT_APPROVED: Partial<Record<ApprovalRequest['status']['state'], string>> = {
