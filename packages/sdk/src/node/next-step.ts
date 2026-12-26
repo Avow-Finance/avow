@@ -5,6 +5,7 @@ import {
   reasonUrl,
   refusalNextStep,
 } from '@avow-finance/spec'
+import { REVOKED_KEY_LEAD, STOPPED_AGENT } from '../sandbox/key-standing.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -35,11 +36,16 @@ export function refusalCodeOf(error: unknown): ReasonCode | null {
 /**
  * A refusal's words with the next step for its code after them, on a line of its own. The words
  * come back as they are for no code, for a code the spec doesn't list and when they already end
- * with the step.
+ * with the step. A stopped agent hears that it was stopped in place of the refusal's words, since
+ * each call would word it as a limit or a failure of its own, and none of those can be put right.
  */
 export function withNextStep(text: string, code: string | null | undefined): string {
   const step = refusalNextStep(code)
-  return step === null || text.includes(step) ? text : `${text}\n\n${step}`
+  if (step === null || text.includes(step)) return text
+  // A funded order's own words say what's reserved beside that it was stopped, so they stay.
+  const told = text.startsWith(REVOKED_KEY_LEAD) || text.includes(STOPPED_AGENT)
+  const said = code === 'agent.revoked' && !told ? STOPPED_AGENT : text
+  return `${said}\n\n${step}`
 }
 
 /** The next step as a tool's structured answer carries it: the code, what to do and its docs. */

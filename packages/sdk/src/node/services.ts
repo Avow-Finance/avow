@@ -36,6 +36,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
+import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
 import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
@@ -453,7 +454,7 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
     return "The supplier didn't accept in time, so the reserve goes back to the business."
   }
   return outcome.order.status === 'reserved'
-    ? `The order stopped after it was funded, with reason code ${outcome.reason}.`
+    ? `The order stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
     : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.`
 }
 

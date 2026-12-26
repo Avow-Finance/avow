@@ -56,6 +56,8 @@ async function enrolled(
     period?: { amount: bigint; period: bigint }
     /** A one-time limit on the key in place of its daily limit, as a setup with a booking gives. */
     oneTime?: bigint
+    /** Avow's answer to a read of the agent's mandates, no such route when left out. */
+    mandates?: () => Response
     /** Commitments the agent already made, each with its price and how long ago, in seconds. */
     made?: { price: bigint; ago: bigint }[]
     /**
@@ -123,7 +125,7 @@ async function enrolled(
   // the one it was enrolled with.
   const fetch = (async (input: string | URL | Request) => {
     if (String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
-      return NO_ROUTE()
+      return o.mandates?.() ?? NO_ROUTE()
     }
     if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
       return o.count?.(mandateHash(message, domain)) ?? NO_ROUTE()
@@ -159,6 +161,34 @@ beforeEach(() => {
   chain.periodEnd = 0n
   chain.sent = 0
   chain.toSeller = 0
+})
+
+/** What Avow answers an agent whose key the business revoked. */
+const REVOKED = () =>
+  Response.json(
+    { error: { reason: 'agent.revoked', message: "The agent's key is revoked" } },
+    { status: 403 },
+  )
+
+describe('an agent its business stopped', () => {
+  it.each([
+    ['a read of its mandates', { mandates: REVOKED }],
+    // Its mandates are kept for half a minute, so the count can be the first to hear of it.
+    ['a read of its count', { count: REVOKED }],
+  ])('is refused as revoked, never as Avow being away, when %s says so', async (_, says) => {
+    const agent = await enrolled({ ...says, suppliers: [SELLER, supplier.id] })
+    const refused = { passes: false, code: 'agent.revoked', layer: 'avow' }
+    expect(await agent.check(booking(100))).toMatchObject(refused)
+    expect(await agent.checkOrder({ offer: transcripts(), quantity: 1 })).toMatchObject(refused)
+    expect(chain.sent).toBe(0)
+  })
+
+  it('still reads as unavailable when Avow is only away', async () => {
+    const away = () =>
+      Response.json({ error: { reason: 'request.invalid', message: 'No' } }, { status: 400 })
+    const agent = await enrolled({ mandates: away })
+    expect(await agent.check(booking(100))).toMatchObject({ code: 'service.unavailable' })
+  })
 })
 
 describe("checking a booking before it's made", () => {
