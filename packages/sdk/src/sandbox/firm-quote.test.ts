@@ -18,7 +18,7 @@ import { type Address, type Hex, zeroHash } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { firmQuoteSellSentence } from '../node/listen.js'
-import { firmQuoteLines, relayLines } from '../node/want-setup.js'
+import { firmQuoteLines, relayLines, setupFactLines } from '../node/want-setup.js'
 import type { FirmQuoteAsker, FirmQuoteOutcome } from './firm-quote-buying.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import { type FirmQuoteSellingDeps, NO_BUSINESS_YET, sellFirmQuote } from './firm-quote-selling.js'
@@ -245,6 +245,7 @@ const SETUP = {
   businessName: 'Zushi Labs',
   bookingRefreshes: false,
   budget: null,
+  now: NOW,
 }
 
 describe('a firm quote before the passkey', () => {
@@ -295,22 +296,20 @@ describe('a firm quote before the passkey', () => {
       'Tinderbrook Compute (test business) quoted $384 for 192 H100 hours, down from its $422.40 listing',
     )
 
-    // The person hears the listing and the agreed price, then the one booking at that price.
+    // The person hears the agreed price beside the listing and what's held, on one line.
     const relay = relayLines(choice, want, SETUP)
-    expect(relay.slice(0, 2)).toEqual([
-      'Tinderbrook Compute (test business) asked $422.40.',
-      'Its agent agreed $384.',
-    ])
-    expect(relay.join(' ')).toContain('books 192 H100 hours for $384 in total and holds $76.80')
-    expect(relay.join(' ')).not.toContain('verified')
-    // A fresh quote is promised only where the agent can get one, and only as something it tries.
-    expect(relay.join(' ')).toContain('this agent has to ask again')
-    expect(relay.join(' ')).not.toContain('fresh quote')
-    const refreshing = relayLines(choice, want, { ...SETUP, bookingRefreshes: true }).join(' ')
-    expect(refreshing).toContain(
-      'this agent tries to get a fresh quote from the seller at the same price',
+    expect(relay[0]).toMatch(
+      /^Tinderbrook Compute \(test business\), \$384 \(listed \$422\.40\), delivered by .+, \$76\.80 held\.$/,
     )
-    expect(refreshing).not.toContain('has to ask again')
+    const facts = setupFactLines(choice, want, SETUP).join(' ')
+    expect(facts).toContain('for $384, agreed down from $422.40')
+    expect(facts).toContain('so it makes this one booking and no other')
+    expect(relay.join(' ')).not.toContain('verified')
+    // Where no fresh quote can come, the person hears when the booking lapses. Elsewhere the page
+    // refreshes it, so the line isn't needed.
+    expect(relay.join(' ')).toContain('this agent has to ask again')
+    const refreshing = relayLines(choice, want, { ...SETUP, bookingRefreshes: true }).join(' ')
+    expect(refreshing).not.toMatch(/fresh quote|has to ask again|lapses/)
     // The mandate covers every refresh the setup could take, asked for at once.
     expect(
       setupBookingRefreshesFit({

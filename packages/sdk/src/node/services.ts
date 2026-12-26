@@ -303,7 +303,7 @@ function jobOfferSentences(v: JobOfferVersion): string[] {
 /** What booking a quantity of an offer comes to, in a sentence. */
 export function bookingSentence(v: ServiceOfferVersion, quantity: number): string {
   const quote = serviceOfferQuote(v, quantity)
-  return `${count(quantity, 'unit')} of ${v.item.name} from ${v.supplier} costs ${formatUsd(quote.total)} and reserves ${formatUsd(quote.reserve)}.`
+  return `${count(quantity, 'unit')} of ${quotedText(v.item.name)} from ${v.supplier} costs ${formatUsd(quote.total)} and reserves ${formatUsd(quote.reserve)}.`
 }
 
 /**

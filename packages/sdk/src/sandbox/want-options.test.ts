@@ -16,7 +16,7 @@ import {
 import type { Address, Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
-import { relayLines } from '../node/want-setup.js'
+import { relayLines, setupFactLines } from '../node/want-setup.js'
 import type { FirmQuoteAsker, FirmQuoteWithdrawn } from './firm-quote-buying.js'
 import { keepFirmQuote } from './firm-quote-kept.js'
 import { sellFirmQuote } from './firm-quote-selling.js'
@@ -300,6 +300,7 @@ const SETUP = {
   businessName: 'Zushi Labs',
   bookingRefreshes: false,
   budget: null,
+  now: NOW,
 }
 
 describe("the demo's want, with no business yet", () => {
@@ -332,17 +333,23 @@ describe("the demo's want, with no business yet", () => {
     }
     expect(choice.options.map((o) => o.facts.listedTotal)).toEqual([usd(422.4), usd(441.6)])
     const lines = relayLines(choice, want, SETUP)
-    expect(lines[0]).toBe(
-      'This agent found 2 bookings within your $400 budget, and you pick one on the page.',
+    expect(lines).toHaveLength(4)
+    expect(lines[0]).toMatch(
+      /^Tinderbrook Compute \(test business\), \$384 \(listed \$422\.40\), delivered by \d+:\d{2} [ap]m .+, \$76\.80 held\.$/,
     )
     expect(lines[1]).toMatch(
-      /^Tinderbrook Compute \(test business\), 192 units of "Test H100 hour" for \$384 agreed, down from \$422\.40, delivered by .+, free to cancel until .+, \$[0-9.]+ held in your lock, good until .+\.$/,
+      /^Ashgrove Cloud \(test business\), \$397\.44 \(listed \$441\.60\), delivered by .+, \$[0-9]+\.[0-9]{2} held\.$/,
     )
-    expect(lines[2]).toMatch(
-      /^Ashgrove Cloud \(test business\), 192 units of "Test H100 SXM hour" for \$397\.44 agreed, down from \$441\.60/,
+    expect(lines[2]).toBe(
+      'Pick one at https://example.test/#setup-ab once it shows pairing code ABCD-EFGH.',
     )
-    expect(lines.join(' ')).toContain(
-      "Once you pick, this agent withdraws the other sellers' quotes.",
+    // What the lines leave out, the model hears whole.
+    const facts = setupFactLines(choice, want, SETUP).join(' ')
+    expect(facts).toMatch(
+      /192 units of "Test H100 SXM hour" from Ashgrove Cloud \(test business\) \(\S+\) for \$397\.44, agreed down from \$441\.60, delivered by .+, free to cancel until .+, holding .+, and good until /,
+    )
+    expect(facts).toContain(
+      "Once your person picks, this agent withdraws the other sellers' quotes.",
     )
     expect(lines.join(' ')).not.toMatch(/verified/i)
   })

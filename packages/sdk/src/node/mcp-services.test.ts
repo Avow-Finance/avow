@@ -471,7 +471,7 @@ describe("the MCP server's tools for services", () => {
     const buyer = mcpAgent(dir, { fetch, pollEvery: 20 })
     const garbled = await buyer.call('order', { offer: { name: 'Transcript' } })
     expect(garbled.isError).toBe(true)
-    expect(garbled.text).toMatch(/Give the offer, whole/)
+    expect(garbled.text).toMatch(/the offer, whole/)
     expect(sent).toEqual([])
 
     status = 'expired'

@@ -10,6 +10,7 @@ import type { ThreadBuyOutcome } from '../sandbox/thread-buying.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { threadReceipt } from './services.js'
 import { readCounterFlags, readNegotiateFlags } from './thread-commands.js'
+import { MOVE_AS_AGREED, threadFacts, threadMoves } from './thread-facts.js'
 import {
   readCounterArgs,
   readProposalArgs,
@@ -90,7 +91,12 @@ const thread = (moves: { side: string; kind: string; quantity?: number }[], buye
     buyer: { businessId: buyer },
     status: 'open',
     thread: {
-      base: { item: { name: 'Transcript' }, supplier: 's1' },
+      base: {
+        item: { name: 'Transcript' },
+        supplier: 's1',
+        currency: 'USD',
+        unitPrice: 50_000_000n,
+      },
       moves: moves.map((m, i) => ({
         move: {
           seq: i,
@@ -105,6 +111,75 @@ const thread = (moves: { side: string; kind: string; quantity?: number }[], buye
       })),
     },
   }) as unknown as ThreadOrder
+
+describe('the facts of a thread', () => {
+  const at = (o: ThreadOrder, status: string) => ({ ...o, status }) as ThreadOrder
+  const base = { supplier: 's1', currency: 'USD', unitPrice: 50_000_000n }
+  const opens = (o: ThreadOrder) =>
+    ({
+      ...o,
+      thread: {
+        ...o.thread,
+        base: {
+          ...base,
+          rules: { maxPerBooking: 10 },
+          negotiation: {
+            open: ['unitPrice', 'quantity', 'leadTime'],
+            leadTime: { min: 43_200n, max: 259_200n },
+          },
+        },
+      },
+    }) as unknown as ThreadOrder
+
+  it('give either side its own turn and the bounds of every term the offer opens', () => {
+    const o = opens(thread([{ side: 'buyer', kind: 'propose' }]))
+    expect(threadFacts(o, 's1')).toMatchObject({
+      you: 'supplier',
+      turn: 'supplier',
+      note: MOVE_AS_AGREED,
+      mayChange: {
+        unit_price: { most: 50 },
+        quantity: { least: 1, most: 10 },
+        lead_hours: { least: 12, most: 72 },
+      },
+    })
+    expect(threadFacts(o, 'b1')).toMatchObject({ you: 'buyer', turn: 'supplier' })
+    expect(threadFacts(o, 'b1')).not.toHaveProperty('note')
+  })
+
+  it('offer no move once the thread closed or the lock holds the reserve', () => {
+    const reason = { reason: 'order.withdrawn' }
+    const declined = thread([
+      { side: 'buyer', kind: 'propose' },
+      { side: 'buyer', kind: 'decline', ...reason },
+    ])
+    const reserved = at(thread([{ side: 'buyer', kind: 'propose' }]), 'reserved')
+    for (const [o, state] of [
+      [declined, 'closed'],
+      [reserved, 'reserved'],
+    ] as const) {
+      const facts = threadFacts(o, 'b1')
+      expect(facts).toMatchObject({ state, turn: null, terms: { unit_price: 45 } })
+      expect(facts).not.toHaveProperty('mayChange')
+      expect(facts).not.toHaveProperty('answerBy')
+    }
+    expect(threadMoves(declined).at(-1)).toEqual({ kind: 'decline', by: 'buyer', ...reason })
+  })
+
+  it("are left out of an answer about a thread that doesn't replay", async () => {
+    const order = thread([{ side: 'buyer', kind: 'propose' }])
+    const services = (problem: string | null) => async () =>
+      ({
+        businessId: 'b1',
+        threads: async () => [],
+        readThread: async () => ({ order, problem }),
+      }) as unknown as SandboxServices
+    const read = async (problem: string | null) =>
+      (await threadMoveTools(services(problem)).negotiate({ order: ORDER })).structured.thread
+    expect(await read('message.invalid')).toBeNull()
+    expect(await read(null)).toMatchObject({ terms: { unit_price: 45 } })
+  })
+})
 
 describe('the negotiate tool', () => {
   it('opens a thread with the proposal and says the move is the buyer’s when the seller counters', async () => {

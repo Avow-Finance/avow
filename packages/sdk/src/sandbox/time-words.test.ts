@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { momentWords, utcOffsetOf, zoneWords } from './time-words.js'
+import { momentWords, nearMomentWords, utcOffsetOf, zoneWords } from './time-words.js'
 
 const at = (iso: string) => BigInt(Date.parse(iso) / 1000)
 
@@ -33,5 +33,13 @@ describe('a moment in words', () => {
     expect(momentWords(end)).toBe('the end of Sat 12 Dec (UTC)')
     // A mandate that ends with the UTC day still ends at that moment in Japan.
     expect(momentWords(end, 540)).toBe('Sun 13 Dec, 8:59 am (UTC+9)')
+  })
+
+  it("names the zone of a moment near now, since the clock may change before the want's day", () => {
+    // New York shows 12:10 pm then, and the want's day after the change gave UTC-4.
+    const now = at('2027-03-13T17:00:00Z')
+    expect(nearMomentWords(at('2027-03-13T17:10:00Z'), now, -240)).toBe('1:10 pm today (UTC-4)')
+    expect(nearMomentWords(at('2027-03-14T21:00:00Z'), now, -240)).toBe('5:00 pm tomorrow (UTC-4)')
+    expect(nearMomentWords(at('2027-03-19T21:00:00Z'), now)).toBe('9:00 pm on Fri 19 Mar (UTC)')
   })
 })

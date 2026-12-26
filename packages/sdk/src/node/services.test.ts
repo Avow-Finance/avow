@@ -159,7 +159,7 @@ describe('an offer in words', () => {
     // The words Avow keeps out of product text.
     expect(words).not.toMatch(/bond|coverage|premium|guarantee|escrow|\bclaim/i)
     expect(bookingSentence(offer, 2)).toBe(
-      '2 units of Transcript from sandbox-seller costs $100 and reserves $50.',
+      '2 units of "Transcript" from sandbox-seller costs $100 and reserves $50.',
     )
   })
 

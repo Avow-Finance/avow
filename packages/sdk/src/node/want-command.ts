@@ -84,6 +84,7 @@ import {
   readWantDraft,
   relayLines,
   setupBooksLines,
+  setupFactLines,
   unproposedLines,
 } from './want-setup.js'
 import { tenderEndLines, tenderPostedLines } from './want-tender.js'
@@ -200,7 +201,7 @@ const waitingLinkLines = (
   '',
   `  Pairing code  ${s.pairingCode}`,
   '',
-  `If your person doesn't have the link, send them this. Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link grants nothing by itself.`,
+  `If your person doesn't have the link, send them this. Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link approves nothing by itself.`,
 ]
 
 /**
@@ -293,19 +294,22 @@ async function setUpForWant(
             return
           }
           // Said only once Avow took this setup, so it never stands above another one's link.
-          io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
           // A firm quote's outcome comes first in what the person hears, so the count follows it.
-          const relay = relayLines(choice, want, event)
+          const relay = relayLines(choice, want, {
+            ...event,
+            now: BigInt(Math.floor(Date.now() / 1000)),
+          })
           io.out(
             [
               '',
               `  Pairing code  ${event.pairingCode}`,
               '',
-              `Send your person ${nextSentences(relay)} as they are, and wait while they approve.`,
+              `Send your person ${nextSentences(relay)} as they are, each on its own line, and wait while they approve.`,
               '',
               ...relay.map((line) => `  ${line}`),
               '',
               ...withdrawnWords(choice.withdrawn),
+              ...setupFactLines(choice, want, event),
               `${pageWords(choice.booked !== null)} ${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} ${
                 choice.booked
                   ? "Once it's approved, this funds that one booking and no other, with the mandate check run again first."

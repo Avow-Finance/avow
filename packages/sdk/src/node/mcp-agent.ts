@@ -16,6 +16,7 @@ import {
   type OfferVersion,
   type OrderDeclineRequest,
   offerIdOf,
+  offerItemOf,
   offerVersionId,
   PRICE_LIMIT_ENFORCED_BY,
   PRICE_LIMIT_LAYERS,
@@ -32,7 +33,6 @@ import {
   sellerMandateTermsJson,
   serviceOfferQuote,
   TEST_BUSINESS_LABEL,
-  threadStateAt,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -121,8 +121,9 @@ import {
 } from './mcp-tools.js'
 import { wantBooking } from './mcp-want.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
-import { readSearchInput, searchSentences } from './offer-search.js'
-import { NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
+import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
+import { readSearchInput, STRANGERS_WORDS, searchSentences } from './offer-search.js'
+import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
 import {
   bookingSentence,
   declineSentence,
@@ -139,6 +140,7 @@ import {
   unfinishedFor,
 } from './services.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
+import { threadFacts, threadMoves, threadStanding } from './thread-facts.js'
 import { sellerThreadLines, sellThreadTool, threadMoveTools } from './thread-tools.js'
 import { sendable, type ToolAnswer, usd } from './tool-answer.js'
 import { listedTool } from './tool-description.js'
@@ -726,7 +728,7 @@ export function mcpAgentOn(host: McpHost) {
       pricePerCommitment: priceLimit(dollars(answer.amounts.priceCapPerCommitment ?? null)),
       pricePerPeriod: periodOfAmounts(answer.amounts.pricePeriodLimit),
     }
-    const what = `${quantity} of ${offer.item.name} from ${offer.supplier}`
+    const what = `${quantity} of ${quotedText(offer.item.name)} from ${offer.supplier}`
     const price = dollars(answer.price)
     const unchecked = `It can't check ${SERVICE_PREFLIGHT_UNCHECKED.join(', ')}. The order can still be refused or lapse for any of those.`
     const shared = { supplier: offer.supplier, item: offer.item.name, quantity, price, amounts }
@@ -1133,7 +1135,7 @@ export function mcpAgentOn(host: McpHost) {
     if (!waits) return { lead: `Request ${request.id} asks your business to ${what}.`, opened }
     return {
       lead: opened
-        ? `Opened the page where your person approves this with their passkey, in the default browser on this computer. It asks your business to ${what}. If they don't see it, send them this link, which grants nothing by itself: ${link}`
+        ? `Opened the page where your person approves this with their passkey, in the default browser on this computer. It asks your business to ${what}. ${linkToo(link)}`
         : `Send your person this link, where they approve with their passkey: ${link}. It asks your business to ${what}, and the link grants nothing by itself.`,
       opened,
     }
@@ -1576,6 +1578,17 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
+  /** The item's name of each offer a search here showed, by id, which only narrows a look-up. */
+  const shownOffers = new Map<string, string>()
+
+  /** The inputs with the offer `offer_id` names read from Avow again, for the tools that take one. */
+  const offered = (args: Record<string, unknown>) =>
+    withOfferById(
+      args,
+      async (input) => (await open(null)).searchOffers(input),
+      (id) => shownOffers.get(id),
+    )
+
   /**
    * A search of Avow's directory under the agent's mandate. It opens the agent without the
    * runner's screen, since a search commits nothing.
@@ -1584,10 +1597,20 @@ export function mcpAgentOn(host: McpHost) {
     const input = readSearchInput(args)
     if ('error' in input) throw new RangeError(input.error)
     const outcome = await (await open(null)).searchOffers(input)
+    const found = outcome.ok
+      ? [...outcome.result.eligible.offers, ...outcome.result.needingApproval.offers]
+      : []
+    for (const m of found) shownOffers.set(m.id, offerItemOf(m.version).name)
+    const ids = found.some((m) => !isJobOfferVersion(m.version)) ? howToUseIds(has) : null
     const answer = {
-      text: searchSentences(outcome, bargains()).join(' '),
+      text: [...searchSentences(outcome, bargains()), ...(ids ? [ids] : [])].join(' '),
       structured: outcome.ok
-        ? { listed: true, ...wireFacts(outcome.result) }
+        ? {
+            listed: true,
+            amountsIn: AMOUNTS_IN,
+            ...(ids ? { howToUse: `${ids} ${STRANGERS_WORDS}` } : {}),
+            ...wireFacts(outcome.result),
+          }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
       isError: false,
     }
@@ -1783,7 +1806,7 @@ export function mcpAgentOn(host: McpHost) {
       const offer = readSharedOffer(args.offer)
       if (!offer) {
         throw new RangeError(
-          "Give the offer, whole, as the supplier's agent gave it, or the id of an order you sent.",
+          "Give the offer_id search_offers gave you, the offer, whole, as the supplier's agent gave it, or the id of an order you sent.",
         )
       }
       const quantity = args.quantity === undefined ? 1 : args.quantity
@@ -2113,7 +2136,8 @@ export function mcpAgentOn(host: McpHost) {
   async function threadTool(args: Record<string, unknown>): Promise<ToolAnswer> {
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
     if (orderId === '') throw new RangeError('Give the id of the thread order')
-    const { order, problem } = await (await services()).readThread(orderId)
+    const mine = await services()
+    const { order, problem } = await mine.readThread(orderId)
     const moves = order.thread.moves.map((m) =>
       m.move.kind === 'decline'
         ? `${m.move.side} declined with ${m.move.reason}`
@@ -2129,14 +2153,16 @@ export function mcpAgentOn(host: McpHost) {
     const state =
       order.status === 'reserved' || order.status === 'accepted'
         ? order.status
-        : threadStateAt(order.thread, BigInt(Math.floor(Date.now() / 1000))).status
+        : threadStanding(order)
     return {
-      text: `Thread ${orderId} on ${order.thread.base.item.name} from ${order.thread.base.supplier} stands ${state}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
+      text: `Thread ${orderId} on ${quotedText(order.thread.base.item.name)} from ${order.thread.base.supplier} stands ${threadStanding(order)}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
       structured: {
         order: orderId,
         status: state,
         moves: order.thread.moves.length,
         problem: null,
+        thread: threadFacts(order, mine.businessId),
+        history: threadMoves(order),
       },
       isError: false,
     }
@@ -2362,17 +2388,17 @@ export function mcpAgentOn(host: McpHost) {
         if (name === 'list_offer') return await listOffer(args)
         if (name === 'withdraw_listing') return await withdrawListing(args)
         if (name === 'search_offers') return await searchOffers(args)
-        if (name === 'order') return await order(args)
+        if (name === 'order') return await order(await offered(args))
         if (name === 'orders') return await orders()
         if (name === 'sell') return await sell(args)
         if (name === 'decline') return await declineTool(args)
         if (name === 'withdraw_order') return await withdrawTool(args)
         if (name === 'thread') return await threadTool(args)
-        if (name === 'negotiate') return await threadTools.negotiate(args)
+        if (name === 'negotiate') return await threadTools.negotiate(await offered(args))
         if (name === 'counter_offer') return await threadTools.counter(args)
         if (name === 'accept_proposal') return await threadTools.accept(args)
         if (name === 'authority') return await authority()
-        if (name === 'check') return await check(args)
+        if (name === 'check') return await check(await offered(args))
         if (name === 'book') return await book(args)
         if (name === 'confirm_booking') return await tools.confirm(args)
         return unknownTool(name)
