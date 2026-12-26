@@ -481,7 +481,8 @@ export interface SetupTermsToCheck {
 /**
  * Why the mandates a setup proposes or approves can't stand at `now`, or null when they can. A
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
- * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
+ * ends after `now`, and holds any limit over a period to one that can stand and that one booking at
+ * its price limit fits, since no agent can enroll with a mandate that doesn't. A seller's mandate
  * binds a signing key other than the agent's own key. A booking, when there is one, stands beside
  * them as `setupBookingProblem` reads it, and a firm quote it carries is for exactly that booking
  * and the agent's key, as `firmQuoteProblem` reads it, refused with its own `firm_quote.*` or
@@ -584,6 +585,17 @@ export function setupTermsProblem(
   for (const alt of t.alternatives ?? []) {
     const problem = alternativeProblem(alt, t, c)
     if (problem) return problem
+  }
+  // `validateMandate` refuses a mandate with these limits, so the agent could never enroll with it.
+  // It's read after a budget's own check, which says the same of one in the budget's words.
+  if (
+    b?.priceLimit !== undefined &&
+    b.pricePeriodLimit !== null &&
+    b.priceLimit > b.pricePeriodLimit.amount
+  ) {
+    return no(
+      `The most for one booking is no more than the limit over ${days(b.pricePeriodLimit.period)}`,
+    )
   }
   return setupCeilingProblem(t, c)
 }
