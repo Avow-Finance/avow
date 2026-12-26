@@ -162,7 +162,7 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     else await seller.declineThread(order.orderId, { reason: picked.reason })
   }
   const buying = threadBuying({
-    approvalUsed: async () => false,
+    mayStillLand: async () => false,
     businessId: BUYER,
     store: memoryStore(),
     domain,
