@@ -120,6 +120,13 @@ export function heldBookings(o: {
     }
   }
 
+  /** What a call hears of a booking it just started, once there's something to say. */
+  async function firstAnswer(run: HeldRun): Promise<HeldAnswer | null> {
+    // A seller has half a minute to answer, and no answer here can leave the call without one.
+    await until(() => !!(run.asked || run.orderId || run.failed || run.result), SELLER_ANSWERS_MS)
+    return answerOf(run)
+  }
+
   return {
     /**
      * Asks the seller to hold its price and the person to decide, and answers with their link at
@@ -129,13 +136,21 @@ export function heldBookings(o: {
       mine: SandboxServices,
       booking: Omit<Parameters<SandboxServices['buyAtHeldPrice']>[0], keyof Seeing>,
     ): Promise<HeldAnswer | null> {
-      const run = start((see) => mine.buyAtHeldPrice({ ...booking, ...see }))
-      // A seller has half a minute to answer, and no answer here can leave the call without one.
-      await until(() => !!(run.asked || run.orderId || run.failed || run.result), SELLER_ANSWERS_MS)
-      return answerOf(run)
+      return firstAnswer(start((see) => mine.buyAtHeldPrice({ ...booking, ...see })))
+    },
+    /** Does the same for a plain order, and answers null too when no person has to decide it. */
+    async order(
+      mine: SandboxServices,
+      booking: Omit<Parameters<SandboxServices['orderAtHeldPrice']>[0], keyof Seeing>,
+    ): Promise<HeldAnswer | null> {
+      return firstAnswer(start((see) => mine.orderAtHeldPrice({ ...booking, ...see })))
     },
     /** Where a request's booking got to, or null when it's about no booking at a held price. */
-    async carryOn(requestId: string): Promise<HeldAnswer | null> {
+    async carryOn(
+      requestId: string,
+      /** Whether to answer with the person's link at once, as for a booking just put to them. */
+      how: { linkFirst?: boolean } = {},
+    ): Promise<HeldAnswer | null> {
       let run = runs.get(requestId)
       // One that stopped on an error is picked up from the folder again.
       if (!run || run.failed) {
@@ -148,7 +163,8 @@ export function heldBookings(o: {
         runs.set(requestId, run)
       }
       const at = run
-      await until(() => !!(at.orderId || at.failed || at.result), o.wait)
+      const asked = () => how.linkFirst === true && at.asked !== null
+      await until(() => !!(at.orderId || at.failed || at.result || asked()), o.wait)
       return answerOf(at)
     },
   }
