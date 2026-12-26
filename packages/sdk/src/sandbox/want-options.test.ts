@@ -25,6 +25,7 @@ import { holdSale, type SellerStanding } from './seller-mandate.js'
 import { memoryStore } from './store.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import type { Want } from './want.js'
+import { bargainPrices } from './want-opening.js'
 import {
   beatsOnEveryCount,
   bestPerSeller,
@@ -50,7 +51,7 @@ import {
  * The first end-to-end demo with the three test sellers shaped as Avow's testnet lists them: a
  * person asks for 8 H100s for 24 hours, 192 H100 hours, within $400. Tinderbrook lists its H100 hour
  * at $2.20 and accepts at $2.00, $384. Ashgrove lists its H100 SXM hour at $2.30, holds a $1.90
- * floor, accepts at $2.05 and counters the agent's $1.84 opening at $2.07, $397.44. Test Seller One
+ * floor, accepts at $2.05 and answers the agent's opening there, $393.60. Test Seller One
  * lists its H100 PCIe hour at a fixed $2.10, $403.20, over the budget, so it never fits.
  */
 
@@ -142,6 +143,8 @@ const want: Want = {
   offsetMinutes: 540,
   words: '192 H100 hours (8 H100s for 24 hours) by Friday, no more than $400',
 }
+
+const SECRET: Hex = `0x${'5e'.repeat(32)}`
 
 const TESTNET: SetupCeilings = {
   capPerCommitment: dollars(3000),
@@ -290,6 +293,7 @@ function deps(sellers: readonly Seller[], asker: FirmQuoteAsker | null): WantSet
       askAbovePrice: false,
     }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}` as Hex,
+    bargainSecret: async () => SECRET,
     ...(asker ? { firmQuote: async () => asker } : {}),
   }
 }
@@ -316,11 +320,13 @@ describe("the demo's want, with no business yet", () => {
     // Test Seller One's fixed $403.20 is over the budget, so only the two that bargain were asked.
     expect(a.asked.map((x) => x.offer.supplier)).toEqual([TINDERBROOK, ASHGROVE])
     expect(a.most()).toBe(2)
-    // The agent opened each at 80% of its listing.
-    expect(a.asked.map((x) => x.unitPrice)).toEqual([usd(1.76), usd(1.84)])
+    // The agent opened with both at the same share of its budget, whatever each lists.
+    const { opening } = bargainPrices({ unitPrice: usd(2.2) }, want, SECRET)
+    expect(opening).toBeLessThan((want.maxTotal * 8n) / 10n / 192n)
+    expect(a.asked.map((x) => x.unitPrice)).toEqual([opening, opening])
     expect(choice.options.map((o) => [o.candidate.supplier.name, o.facts.total])).toEqual([
       ['Tinderbrook Compute (test business)', usd(384)],
-      ['Ashgrove Cloud (test business)', usd(397.44)],
+      ['Ashgrove Cloud (test business)', usd(393.6)],
     ])
     expect(choice.picked).toBeNull()
     // Nothing is withdrawn before the person picks, since both are offered.
@@ -366,7 +372,7 @@ describe("the demo's want, with no business yet", () => {
       /^Tinderbrook Compute \(test business\), \$384 \(listed \$422\.40\), delivered by \d+:\d{2} [ap]m .+, \$76\.80 held\.$/,
     )
     expect(lines[1]).toMatch(
-      /^Ashgrove Cloud \(test business\), \$397\.44 \(listed \$441\.60\), delivered by .+, \$[0-9]+\.[0-9]{2} held\.$/,
+      /^Ashgrove Cloud \(test business\), \$393\.60 \(listed \$441\.60\), delivered by .+, \$[0-9]+\.[0-9]{2} held\.$/,
     )
     expect(lines[2]).toBe(
       'Pick one at https://example.test/#setup-ab once it shows pairing code ABCD-EFGH.',
@@ -374,7 +380,7 @@ describe("the demo's want, with no business yet", () => {
     // What the lines leave out, the model hears whole.
     const facts = setupFactLines(choice, want, SETUP).join(' ')
     expect(facts).toMatch(
-      /192 units of "Test H100 SXM hour" from Ashgrove Cloud \(test business\) \(\S+\) for \$397\.44, agreed down from \$441\.60, delivered by .+, free to cancel until .+, holding .+, and good until /,
+      /192 units of "Test H100 SXM hour" from Ashgrove Cloud \(test business\) \(\S+\) for \$393\.60, agreed down from \$441\.60, delivered by .+, free to cancel until .+, holding .+, and good until /,
     )
     expect(facts).toContain(
       "Once your person picks, this agent withdraws the other sellers' quotes.",
@@ -435,7 +441,7 @@ describe("the demo's want, with no business yet", () => {
       [
         [TINDERBROOK, usd(384), true],
         [ONE, usd(393.6), false],
-        [ASHGROVE, usd(397.44), true],
+        [ASHGROVE, usd(393.6), true],
       ],
     )
     expect(choice.proposal.alternatives).toHaveLength(2)
@@ -458,10 +464,10 @@ describe("the demo's want, with no business yet", () => {
     // The one booking kept rests on a firm quote, so cancelling the setup withdraws it too.
     expect(kept.options?.map((k) => k.booked.booking.supplier)).toEqual([TINDERBROOK])
     expect(kept.passedOver).toBe(
-      'This agent picked the cheapest, as your person asked, and passed over Ashgrove Cloud (test business) at $397.44.',
+      'This agent picked the cheapest, as your person asked, and passed over Ashgrove Cloud (test business) at $393.60.',
     )
     const lines = relayLines(choice, want, SETUP).join(' ')
-    expect(lines).toContain('passed over Ashgrove Cloud (test business) at $397.44')
+    expect(lines).toContain('passed over Ashgrove Cloud (test business) at $393.60')
   })
 
   it('picks alone when one option beats the other on every count, saying the other costs more', async () => {
@@ -549,7 +555,7 @@ describe("the demo's want, with no business yet", () => {
     expect(choice.picked?.by).toBe('one_per_setup')
     expect(a.withdrawn).toHaveLength(1)
     expect(keptChoice(choice).passedOver).toBe(
-      'Avow takes one booking a setup here, so this agent offers the best by agreed total and passed over Ashgrove Cloud (test business) at $397.44.',
+      'Avow takes one booking a setup here, so this agent offers the best by agreed total and passed over Ashgrove Cloud (test business) at $393.60.',
     )
     // The setup is the single-booking one Avow already takes.
     const wire = JSON.parse(
@@ -585,7 +591,7 @@ describe("the demo's want, with no business yet", () => {
     const choice = proposed(await chooseForSetup(twoOffers, want, draft))
     const suppliers = choice.options.map((o) => o.facts.supplier)
     expect(new Set(suppliers).size).toBe(suppliers.length)
-    // Ashgrove's fixed $391.68 beats its bargained $397.44, so its quote is withdrawn.
+    // Ashgrove's fixed $391.68 beats its bargained $393.60, so its quote is withdrawn.
     expect(choice.options.map((o) => [o.facts.supplier, o.facts.total])).toEqual([
       [TINDERBROOK, usd(384)],
       [ASHGROVE, usd(391.68)],
@@ -632,7 +638,7 @@ describe("the demo's want, with no business yet", () => {
     ])
     expect(
       termsPrice(read?.options?.[1]?.booked.booking.terms ?? choice.booked.booking.terms),
-    ).toBe(usd(397.44))
+    ).toBe(usd(393.6))
   })
 })
 

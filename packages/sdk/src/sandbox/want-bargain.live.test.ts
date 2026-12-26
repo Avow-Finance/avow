@@ -11,7 +11,7 @@ import { sandboxServices } from './services.js'
 import { prepareSandboxBusiness } from './setup.js'
 import { sandboxTestSellers } from './test-sellers.js'
 import { bargainSentences, bargainSteps } from './want-bargain.js'
-import { budgetUnitPrice, openingPrice } from './want-opening.js'
+import { bargainPrices, bargainSecret, budgetUnitPrice } from './want-opening.js'
 
 /**
  * The first buy on Moderato: "8 H100s for 24 hours, no more than $400" against Tinderbrook
@@ -70,12 +70,14 @@ describe.skipIf(!live)('the first buy on Moderato', () => {
       if (outcome.kind !== 'bargained') throw new Error(`The want came to ${outcome.kind}`)
       const { choice } = outcome
       expect(choice.candidate.quote.total).toBe(422_400_000n)
-      expect(choice.opening).toBe(openingPrice(choice.candidate.version, want))
+      expect(choice.opening).toBe(
+        bargainPrices(choice.candidate.version, want, await bargainSecret(store)).opening,
+      )
       expect(budgetUnitPrice(choice.candidate.version, want)).toBe(2_080_000n)
       expect(outcome.outcome).toMatchObject({ ok: true })
       const steps = bargainSteps(outcome.outcome.order.thread)
       expect(steps.map((s) => [s.side, s.kind, s.total])).toEqual([
-        ['buyer', 'propose', 337_920_000n],
+        ['buyer', 'propose', choice.opening * 192n],
         ['supplier', 'counter', dollars(384)],
         ['buyer', 'accept', dollars(384)],
       ])

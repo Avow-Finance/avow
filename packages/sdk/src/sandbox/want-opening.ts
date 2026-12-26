@@ -9,13 +9,10 @@ import type { Want } from './want.js'
  * down to the listing's `priceStep`, so a total a person reads is never over the budget.
  */
 
-/**
- * The most of the budget's unit price the agent opens a thread at, in basis points, and the share of
- * the listing it asks a firm quote at.
- */
+/** The most of the budget's unit price the agent opens at, in basis points. */
 export const OPENING_BPS = 8_000n
 
-/** The least of the budget's unit price the agent opens a thread at, in basis points. */
+/** The least of the budget's unit price the agent opens at, in basis points. */
 export const OPENING_LEAST_BPS = 7_500n
 
 /** The least and the most of the budget's unit price the agent's last counter-offer names. */
@@ -66,8 +63,11 @@ export const budgetUnitPrice = (
 ): bigint => downTo(want.maxTotal / BigInt(want.quantity), priceStep(v.unitPrice))
 
 /**
- * The unit price the agent asks a firm quote at before its person has a business: `OPENING_BPS` of
- * the listing, never above the budget's. A thread opens at `bargainPrices` instead.
+ * `OPENING_BPS` of the listing, never above the budget's unit price. A listing over 1.25 times the
+ * budget makes it the budget itself, so an ask at this price can show a seller the whole budget.
+ *
+ * @deprecated Nothing here opens at this any more. Use `bargainPrices`, which stays under the budget
+ * whatever the listing.
  */
 export const openingPrice = (v: ServiceOfferVersion, want: Want): bigint =>
   atMost(
@@ -83,7 +83,8 @@ export interface BargainPrices {
 }
 
 /**
- * Where the agent opens a thread and where it stops raising, both under the budget's unit price. A
+ * Where the agent opens, in a thread or in a firm quote ask before its person has a business, and
+ * where it stops raising, both under the budget's unit price. A
  * seller knows this rule, so an opening at a fixed share of the budget would hand it the budget.
  * Each share is drawn within its band from `secret`, 32 random bytes only the buyer's folder holds,
  * and the want's budget and units. The same want draws the same prices every time and with every
