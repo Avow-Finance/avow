@@ -345,6 +345,11 @@ export type ServicePreflight =
       terms: ServiceTerms
       /** The limits of the mandate the check ran under. */
       authorized: MandateLimits
+      /**
+       * Set when every limit passes and the mandate hands this booking to a person, so it's funded
+       * only once the administrator approves it. Only a check asked `forPerson` answers so.
+       */
+      needsAdministrator?: true
     }
   | {
       passes: false
@@ -636,6 +641,12 @@ export interface SandboxAgent {
      * key's chain limit too, since the administrator sets both together.
      */
     assumeSigned?: SignedLimits
+    /**
+     * Set by a caller that can put the booking to the administrator, as `buy` and `negotiate` do.
+     * A booking that passes every limit and that the mandate hands to a person then passes with
+     * `needsAdministrator`. Left out, it's refused as `approval.human_required`.
+     */
+    forPerson?: true
   }): Promise<ServicePreflight>
   /**
    * Whether the agent's mandate lets it stand behind a bid on an offer auction, as the buyer, by
@@ -1616,12 +1627,12 @@ function booker(m: {
         message === held.mandate.message
           ? held
           : { ...held, mandate: { ...held.mandate, message } as MandateProof }
-      const { refused, amounts, price, resumesAt } = await limits(h, {
+      const { refused, amounts, price, needsPerson, resumesAt } = await limits(h, {
         supplier,
         category: SERVICE_CATEGORY,
         terms,
         unreachable: false,
-        forPerson: false,
+        forPerson: o.forPerson === true,
         assumesDaily: o.assumeSigned?.dailyLimit !== undefined,
       })
       // Avow refuses an order a business sends itself, or one for a seller it doesn't know.
@@ -1645,7 +1656,14 @@ function booker(m: {
       }
       return refused
         ? { passes: false, ...refused, price, amounts, terms, resumesAt }
-        : { passes: true, price, amounts, terms, authorized: mandateLimitsOf(h.mandate.message) }
+        : {
+            passes: true,
+            price,
+            amounts,
+            terms,
+            authorized: mandateLimitsOf(h.mandate.message),
+            ...(needsPerson ? { needsAdministrator: true as const } : {}),
+          }
     },
 
     async checkBid(base): Promise<BidPreflight> {

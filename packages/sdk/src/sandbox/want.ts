@@ -214,6 +214,11 @@ type WantFound =
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
       /**
+       * Set when every limit passes and the mandate hands this booking to a person, which happens
+       * only when no fit passes without one. Its order asks the administrator before it's funded.
+       */
+      needsAdministrator?: true
+      /**
        * How the agent picked between fitting sellers when the person said how, in this want or once
        * under a weekly budget, with the fits it ranked behind the one it booked, which the receipt
        * names. Null when it took the best by the usual ranking.
@@ -237,6 +242,8 @@ type WantFound =
       agentKey: Address
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
+      /** Set when the opening already goes to a person, as for a fit it books. */
+      needsAdministrator?: true
       /**
        * How the agent picked this seller to bargain with among fitting sellers, as for a fit it
        * books, with the others the check passed, or null when it took the best by the usual ranking.
@@ -559,6 +566,9 @@ async function chooseAmong(
   // With no pick the first fit that passes is booked. With one, every fit is checked and the pick
   // reads each that passed, so what it passed over was checked too.
   const passes: Passing[] = []
+  // The fits every limit passes that the mandate hands to a person, each with its refusal while
+  // another fit passes without one.
+  const handed = new Map<PassedOver, Passing>()
   for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
     const builtAt = deps.clock()
     // A fit to bargain for is checked at the agent's opening, the terms it would sign first.
@@ -574,7 +584,20 @@ async function chooseAmong(
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
-      passes.push({ candidate, terms, builtAt, opening, authorized: checked.authorized })
+      const passing = { candidate, terms, builtAt, opening, authorized: checked.authorized }
+      if (checked.needsAdministrator) {
+        const refusal = {
+          code: 'approval.human_required',
+          layer: 'sdk',
+          amounts: checked.amounts,
+        } as const
+        const passed = { candidate, refusal, change: null }
+        passedOver.push(passed)
+        termsOf.set(passed, terms)
+        handed.set(passed, passing)
+        continue
+      }
+      passes.push(passing)
       if (how === null) break
       continue
     }
@@ -584,6 +607,10 @@ async function chooseAmong(
     passedOver.push(passed)
     termsOf.set(passed, terms)
   }
+  // A person is asked only when nothing books without one, and never by a key set up for the one
+  // booking its person already approved.
+  const asks = passes.length === 0 && handed.size > 0 && !(await deps.beganAsOneBooking?.())
+  if (asks) passes.push(...handed.values())
   if (passes.length > 0) {
     const chosen =
       how === null
@@ -596,8 +623,11 @@ async function chooseAmong(
     const { candidate, terms, builtAt, opening, authorized } = chosen
     // Fits the check refused before the one chosen, in the order they were checked.
     const refusedFirst = passedOver.filter(
-      (p) => found.candidates.indexOf(p.candidate) < found.candidates.indexOf(candidate),
+      (p) =>
+        !(asks && handed.has(p)) &&
+        found.candidates.indexOf(p.candidate) < found.candidates.indexOf(candidate),
     )
+    const person = asks ? { needsAdministrator: true as const } : {}
     const picked =
       how === null
         ? null
@@ -612,6 +642,7 @@ async function chooseAmong(
         authorized,
         agentKey,
         passedOver: refusedFirst,
+        ...person,
         picked,
       }
     }
@@ -623,6 +654,7 @@ async function chooseAmong(
       authorized,
       agentKey,
       passedOver: refusedFirst,
+      ...person,
       picked,
     }
   }

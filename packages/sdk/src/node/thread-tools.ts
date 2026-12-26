@@ -9,12 +9,14 @@ import {
   type ThreadOrder,
 } from '@avow-finance/spec'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
+import type { AskedChange } from '../sandbox/requests.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import { micros } from '../sandbox/terms.js'
 import {
   type ProposedTerms,
   type ThreadBuyOutcome,
+  type ThreadBuyStep,
   ThreadCopyRefusal,
 } from '../sandbox/thread-buying.js'
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
@@ -23,7 +25,12 @@ import { RECEIPT_SHOWS } from './booked-report.js'
 import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { OFFER_ID_PROPERTY } from './offer-by-id.js'
-import { threadReceipt } from './services.js'
+import {
+  awaitingPersonSentence,
+  personFacts,
+  threadReceipt,
+  unapprovedSentence,
+} from './services.js'
 import { MOVE_AS_AGREED, threadFacts, threadStanding } from './thread-facts.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -224,7 +231,7 @@ export function refused(error: unknown): ToolAnswer | null {
  * thread goes on, and for one that booked.
  */
 export const threadRefusal = (outcome: ThreadBuyOutcome): string | null =>
-  outcome.ok || outcome.turn === 'buyer' ? null : outcome.reason
+  outcome.ok || outcome.turn === 'buyer' || outcome.asked ? null : outcome.reason
 
 /** A proposal's terms in words: the units, the unit price and the lead time. */
 function termsWords(move: Pick<NegotiationMove, 'quantity' | 'unitPrice' | 'leadTime'>): string {
@@ -288,6 +295,7 @@ export function threadOutcomeSentence(
     const head = outcome.order.thread.moves.findLast((m) => m.move.kind === 'counter')?.move
     return `The seller countered with ${head ? termsWords(head) : 'other terms'}. The next move is yours: ${names.counter}, ${names.accept}, or ${names.withdraw} to walk away. ${MOVE_AS_AGREED}`
   }
+  if (outcome.asked) return unapprovedSentence(outcome.asked)
   if (outcome.reason === 'acceptance.missed') {
     return "The seller didn't accept on your lock in time, so the reserve goes back to your business."
   }
@@ -303,6 +311,8 @@ export function threadOutcomeSentence(
 type Run = {
   ended: ThreadBuyOutcome | null
   failed: { error: unknown } | null
+  /** The request the agreed booking waits on, once the mandate handed it to a person. */
+  asked: AskedChange | null
   stop: AbortController
   done: Promise<void>
 }
@@ -320,6 +330,8 @@ export function threadMoveTools(
      * and a terminal command, which exits once it answers, doesn't.
      */
     carryOn?: boolean
+    /** How an answer about a booking just put to a person opens, with its link. */
+    askLead?: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
   } = {},
 ) {
   const runs = new Map<string, Run>()
@@ -332,8 +344,11 @@ export function threadMoveTools(
     if (running && !running.failed && !running.ended) return running
     const stop = new AbortController()
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    const run: Run = { ended: null, failed: null, stop, done: Promise.resolve() }
-    run.done = mine.negotiate({ resume: orderId, ...every, signal: stop.signal }).then(
+    const run: Run = { ended: null, failed: null, asked: null, stop, done: Promise.resolve() }
+    const onStep = (step: ThreadBuyStep) => {
+      run.asked = step.step === 'asked' ? step.asked : null
+    }
+    run.done = mine.negotiate({ resume: orderId, ...every, onStep, signal: stop.signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -354,7 +369,10 @@ export function threadMoveTools(
   ): Promise<ToolAnswer> {
     const started = Date.now()
     const wait = options.wait ?? 45_000
-    while (!run.ended && !run.failed && Date.now() - started < wait) {
+    // The person has to hear of a new ask at once, and a later call waits on their answer.
+    const told = run.asked?.request.id
+    const news = () => run.asked !== null && run.asked.request.id !== told
+    while (!run.ended && !run.failed && !news() && Date.now() - started < wait) {
       await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
     }
     if (run.failed) {
@@ -390,9 +408,13 @@ export function threadMoveTools(
       )
     }
     const { order, problem } = await mine.readThread(orderId)
+    const { asked } = run
+    const led = asked && options.askLead ? await options.askLead(asked) : null
     return {
       text: [
+        ...(led ? [`${led.lead}\n\n`] : []),
         ...said,
+        ...(asked ? [awaitingPersonSentence(asked)] : []),
         stands(order),
         `This server keeps seeing it through while it runs. Call negotiate with order ${orderId} to read where it got to.`,
       ].join(' '),
@@ -403,6 +425,7 @@ export function threadMoveTools(
         turn: null,
         moves: order.thread.moves.length,
         seeingThrough: true,
+        ...(asked ? { approval: { ...personFacts(asked), opened: led?.opened ?? false } } : {}),
         thread: problem ? null : threadFacts(order, mine.businessId),
       },
       isError: false,
@@ -427,6 +450,14 @@ export function threadMoveTools(
   }
 
   return {
+    /**
+     * Carries on a thread this folder keeps past the call that moved it, so agreed terms a person
+     * has to approve are funded once they do.
+     */
+    async keepSeeing(orderId: string): Promise<void> {
+      see(await services(), orderId)
+    },
+
     async negotiate(args: Record<string, unknown>): Promise<ToolAnswer> {
       const mine = await services()
       let orderId = typeof args.order === 'string' ? args.order.trim() : ''

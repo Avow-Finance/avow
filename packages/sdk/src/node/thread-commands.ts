@@ -3,6 +3,7 @@ import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome, ThreadBuyStep } from '../sandbox/thread-buying.js'
 import { takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
+import { askedLine } from './services.js'
 import {
   type MoveNames,
   readProposalArgs,
@@ -133,6 +134,7 @@ export async function negotiateCommand(
     if (step.step === 'opened')
       console.log(`Opened thread order ${step.order.orderId}. ${stands(step.order)}`)
     else if (step.step === 'agreed') console.log('Agreed. Checking the terms and funding them.')
+    else if (step.step === 'asked') console.log(askedLine(step.asked))
     else if (step.step === 'reserved') console.log('Funded. Waiting for the seller to accept.')
     else console.log('Accepted.')
   }
