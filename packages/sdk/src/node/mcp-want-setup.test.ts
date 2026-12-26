@@ -13,6 +13,7 @@ import {
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { loadAgentItem } from '../sandbox/store.js'
+import { bargainPrices, bargainSecret } from '../sandbox/want-opening.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
@@ -976,9 +977,16 @@ describe('a want from an agent whose person has no business', () => {
       country: 'JP',
     })
     expect(asked.isError).toBe(false)
-    // One ask, at $1.76 an hour, signed by the key the setup then asks with.
+    // One ask, opened under the budget, signed by the key the setup then asks with.
     expect(fake.quoteAsks).toHaveLength(1)
-    expect(fake.quoteAsks[0]?.ask.unitPrice).toBe(1_760_000n)
+    // 75% to 80% of the budget's $2.08 an hour, which no seller is shown.
+    const opened = fake.quoteAsks[0]?.ask.unitPrice ?? 0n
+    expect(opened).toBeGreaterThanOrEqual(1_550_000n)
+    expect(opened).toBeLessThanOrEqual(1_660_000n)
+    // Drawn from the folder's own secret, so every seller hears the same price.
+    const secret = await bargainSecret(fileStore(join(dir, SANDBOX_DIR)))
+    const drawn = bargainPrices(listed, { maxTotal: 400_000_000n, quantity: 192 }, secret)
+    expect(opened).toBe(drawn.opening)
     expect(fake.asks).toHaveLength(1)
     const terms = fake.asks[0]?.terms as Record<string, Record<string, unknown>>
     const booking = terms.booking as Record<string, Record<string, Record<string, unknown>>>
@@ -992,7 +1000,12 @@ describe('a want from an agent whose person has no business', () => {
     expect(booking.reserve).toBe('76800000')
     expect(terms.buyer).toMatchObject({ capPerCommitment: '76800000' })
     expect(asked.structured).toMatchObject({
-      firmQuote: { outcome: 'agreed', opening: 337.92, agreed: 384, reserve: 76.8 },
+      firmQuote: {
+        outcome: 'agreed',
+        opening: Number(opened * 192n) / 1_000_000,
+        agreed: 384,
+        reserve: 76.8,
+      },
     })
     expect(asked.text).toMatch(/then the next four sentences as they are, /)
     const relay = asked.text.split('\n\n')[2] ?? ''
@@ -1033,11 +1046,15 @@ describe('a want from an agent whose person has no business', () => {
     expect(asked.isError).toBe(false)
     expect(fake.quoteAsks).toHaveLength(1)
     expect(asked.structured).toMatchObject({
-      firmQuote: { outcome: 'ask_refused', opening: 337.92, reason: 'offer.unknown' },
+      firmQuote: {
+        outcome: 'ask_refused',
+        opening: Number((fake.quoteAsks[0]?.ask.unitPrice ?? 0n) * 192n) / 1_000_000,
+        reason: 'offer.unknown',
+      },
     })
     const relay = asked.text.split('\n\n')[2] ?? ''
     expect(relay).toMatch(
-      /^This agent asked Tinderbrook Compute \(test business\) for a firm price, opening at \$337\.92, and Avow refused the ask before Tinderbrook Compute \(test business\) saw it, with offer\.unknown \(Avow holds no listing of that offer version for this business\), so nothing is agreed yet and this setup approves no booking\./,
+      /^This agent asked Tinderbrook Compute \(test business\) for a firm price, opening at \$[0-9.]+, and Avow refused the ask before Tinderbrook Compute \(test business\) saw it, with offer\.unknown \(Avow holds no listing of that offer version for this business\), so nothing is agreed yet and this setup approves no booking\./,
     )
     expect(asked.text).not.toContain('no answer in time')
     const terms = fake.asks[0]?.terms as Record<string, unknown>

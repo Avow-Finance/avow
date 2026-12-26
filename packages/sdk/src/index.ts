@@ -288,12 +288,14 @@ export {
   wantReceipt,
 } from './sandbox/want.js'
 export {
+  type BargainHeld,
   type BargainStep,
   type BuyerBargainMove,
   bargainForWant,
   bargainSentences,
   bargainSteps,
   buyerBargainMove,
+  heldForPerson,
   openingTerms,
   type WantBargainDeps,
   type WantBargainOutcome,

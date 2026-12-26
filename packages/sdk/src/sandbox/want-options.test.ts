@@ -3,6 +3,7 @@ import {
   dollars,
   type FirmQuoteAnswerBody,
   type FirmQuoteAsk,
+  formatUsd,
   SERVICE_CATEGORY,
   type SellerMandate,
   type ServiceOfferVersion,
@@ -17,7 +18,7 @@ import type { Address, Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { relayLines, setupFactLines } from '../node/want-setup.js'
-import type { FirmQuoteAsker, FirmQuoteWithdrawn } from './firm-quote-buying.js'
+import type { FirmQuoteAsker, FirmQuoteOutcome, FirmQuoteWithdrawn } from './firm-quote-buying.js'
 import { keepFirmQuote } from './firm-quote-kept.js'
 import { sellFirmQuote } from './firm-quote-selling.js'
 import type { BargainPolicy } from './seller-bargain.js'
@@ -25,6 +26,7 @@ import { holdSale, type SellerStanding } from './seller-mandate.js'
 import { memoryStore } from './store.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import type { Want } from './want.js'
+import { bargainPrices } from './want-opening.js'
 import {
   beatsOnEveryCount,
   bestPerSeller,
@@ -50,7 +52,7 @@ import {
  * The first end-to-end demo with the three test sellers shaped as Avow's testnet lists them: a
  * person asks for 8 H100s for 24 hours, 192 H100 hours, within $400. Tinderbrook lists its H100 hour
  * at $2.20 and accepts at $2.00, $384. Ashgrove lists its H100 SXM hour at $2.30, holds a $1.90
- * floor, accepts at $2.05 and counters the agent's $1.84 opening at $2.07, $397.44. Test Seller One
+ * floor, accepts at $2.05 and answers the agent's opening there, $393.60. Test Seller One
  * lists its H100 PCIe hour at a fixed $2.10, $403.20, over the budget, so it never fits.
  */
 
@@ -142,6 +144,8 @@ const want: Want = {
   offsetMinutes: 540,
   words: '192 H100 hours (8 H100s for 24 hours) by Friday, no more than $400',
 }
+
+const SECRET: Hex = `0x${'5e'.repeat(32)}`
 
 const TESTNET: SetupCeilings = {
   capPerCommitment: dollars(3000),
@@ -290,6 +294,7 @@ function deps(sellers: readonly Seller[], asker: FirmQuoteAsker | null): WantSet
       askAbovePrice: false,
     }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}` as Hex,
+    bargainSecret: async () => SECRET,
     ...(asker ? { firmQuote: async () => asker } : {}),
   }
 }
@@ -316,16 +321,168 @@ describe("the demo's want, with no business yet", () => {
     // Test Seller One's fixed $403.20 is over the budget, so only the two that bargain were asked.
     expect(a.asked.map((x) => x.offer.supplier)).toEqual([TINDERBROOK, ASHGROVE])
     expect(a.most()).toBe(2)
-    // The agent opened each at 80% of its listing.
-    expect(a.asked.map((x) => x.unitPrice)).toEqual([usd(1.76), usd(1.84)])
+    // The agent opened with both at the same share of its budget, whatever each lists.
+    const { opening } = bargainPrices({ unitPrice: usd(2.2) }, want, SECRET)
+    expect(opening).toBeLessThan((want.maxTotal * 8n) / 10n / 192n)
+    expect(a.asked.map((x) => x.unitPrice)).toEqual([opening, opening])
     expect(choice.options.map((o) => [o.candidate.supplier.name, o.facts.total])).toEqual([
       ['Tinderbrook Compute (test business)', usd(384)],
-      ['Ashgrove Cloud (test business)', usd(397.44)],
+      ['Ashgrove Cloud (test business)', usd(393.6)],
     ])
     expect(choice.picked).toBeNull()
     // Nothing is withdrawn before the person picks, since both are offered.
     expect(a.withdrawn).toEqual([])
     expect(choice.withdrawn).toEqual([])
+  })
+
+  describe('when a first quote is over the budget', () => {
+    /** Lists at $3 an hour, so half way from the agent's opening is over $2.08. */
+    const dear = (s: Seller, acceptAt: number): Seller => ({
+      ...s,
+      offer: { ...s.offer, unitPrice: usd(3) },
+      policy: { firmQuotes: true, acceptAt: usd(acceptAt) },
+    })
+    const { opening, last } = bargainPrices({ unitPrice: usd(3) }, want, SECRET)
+
+    /** Each ask and withdrawal in the order it went, with the wait each ask was given. */
+    function logged(sellers: readonly Seller[], asker: FirmQuoteAsker) {
+      const log: string[] = []
+      const waits: (number | undefined)[] = []
+      const nameOf = (id: string) => sellers.find((s) => s.id === id)?.name.split(' ')[0]
+      const of = new Map<string, string>()
+      return {
+        log,
+        waits,
+        asker: {
+          ...asker,
+          async ask(ask: FirmQuoteAsk, o?: { waitMs?: number }) {
+            const name = nameOf(ask.offer.supplier) ?? ''
+            log.push(`ask ${name}`)
+            waits.push(o?.waitMs)
+            const answer = await asker.ask(ask, o)
+            if (answer.kind === 'quoted') of.set(answer.askId ?? '', name)
+            return answer
+          },
+          async withdraw(askId: string): Promise<FirmQuoteWithdrawn> {
+            const done = (await asker.withdraw?.(askId)) ?? { kind: 'unavailable' as const }
+            log.push(`withdrawn ${of.get(askId)}`)
+            return done
+          },
+        } satisfies FirmQuoteAsker,
+      }
+    }
+
+    it('asks each such seller once more under the budget, its first quote withdrawn, side by side', async () => {
+      const sellers = [dear(tinderbrook, 1.9), dear(ashgrove, 1.9)]
+      const a = avow(sellers)
+      const l = logged(sellers, a.asker)
+      const choice = proposed(await chooseForSetup(deps(sellers, l.asker), want, draft))
+      expect(a.asked.map((x) => x.unitPrice)).toEqual([opening, opening, last, last])
+      // 94% to 99% of the budget's $2.08, which neither ask names.
+      expect(last).toBeGreaterThanOrEqual(usd(1.95))
+      expect(last).toBeLessThan(usd(2.08))
+      expect(a.most()).toBe(2)
+      for (const name of ['Tinderbrook', 'Ashgrove']) {
+        expect(l.log.filter((x) => x.endsWith(name))).toEqual([
+          `ask ${name}`,
+          `withdrawn ${name}`,
+          `ask ${name}`,
+        ])
+      }
+      expect(l.waits).toEqual([undefined, undefined, 10_000, 10_000])
+      expect(new Set(a.asked.map((x) => x.commitmentId)).size).toBe(4)
+      expect(new Set(a.asked.map((x) => x.salt)).size).toBe(4)
+      expect(choice.options.map((o) => o.facts.total)).toEqual([last * 192n, last * 192n])
+      expect(choice.firmQuote).toMatchObject({
+        outcome: 'agreed',
+        opening: opening * 192n,
+        again: { asked: last * 192n, outcome: 'agreed' },
+      })
+      expect(choice.withdrawn.map((w) => w.outcome.kind)).toEqual(['withdrawn', 'withdrawn'])
+    })
+
+    it('asks no third time, and proposes no booking over the budget', async () => {
+      const sellers = [dear(tinderbrook, 2.2)]
+      const a = avow(sellers)
+      const choice = await chooseForSetup(deps(sellers, a.asker), want, draft)
+      if (choice.kind !== 'propose') throw new Error(`it was ${choice.kind}`)
+      expect(a.asked.map((x) => x.unitPrice)).toEqual([opening, last])
+      expect(choice.booked).toBeNull()
+      expect(choice.proposal.booking).toBeUndefined()
+      expect(choice.firmQuote).toMatchObject({
+        outcome: 'over_budget',
+        again: { asked: last * 192n, outcome: 'over_budget' },
+      })
+      // Both quotes went back, so none is left standing for this key.
+      expect(new Set(a.withdrawn).size).toBe(2)
+      expect(relayLines(choice, want, SETUP)[0]).toContain(
+        `, then once more at ${formatUsd(last * 192n)}, and its agent quoted $`,
+      )
+    })
+
+    it.each(['failed', 'unavailable'] as const)(
+      "doesn't ask again when the first quote's withdrawal is %s",
+      async (kind) => {
+        const sellers = [dear(tinderbrook, 1.9)]
+        const a = avow(sellers)
+        const asker: FirmQuoteAsker = {
+          ...a.asker,
+          withdraw: async () => (kind === 'failed' ? { kind, reason: null } : { kind }),
+        }
+        const choice = await chooseForSetup(deps(sellers, asker), want, draft)
+        expect(a.asked).toHaveLength(1)
+        expect(choice).toMatchObject({ booked: null, firmQuote: { outcome: 'over_budget' } })
+      },
+    )
+
+    /** A seller that quotes the first ask, and a second ask that ends as `second`. */
+    async function secondEnds(second: FirmQuoteOutcome) {
+      const sellers = [dear(tinderbrook, 1.9)]
+      const a = avow(sellers)
+      const asker: FirmQuoteAsker = {
+        ...a.asker,
+        ask: async (ask) => (a.asked.length === 0 ? a.asker.ask(ask) : second),
+      }
+      const choice = await chooseForSetup(deps(sellers, asker), want, draft)
+      if (choice.kind !== 'propose') throw new Error(`it was ${choice.kind}`)
+      expect(choice).toMatchObject({ booked: null, firmQuote: { outcome: 'over_budget' } })
+      return { a, said: relayLines(choice, want, SETUP)[0] }
+    }
+    /** Half way from the opening to the listing, which the seller quoted first. */
+    const quoted = /and its agent quoted \$[0-9.]+, over your \$400 budget/
+    const once = `, then once more at ${formatUsd(last * 192n)}, and `
+    const after = ', so nothing is agreed yet and this setup approves no booking.'
+
+    it('withdraws a second ask nobody answered in time, and says which ask the quote answered', async () => {
+      const { a, said } = await secondEnds({ kind: 'no_answer', askId: 'ab'.repeat(16) })
+      expect(a.withdrawn).toHaveLength(2)
+      expect(a.withdrawn[1]).toBe('ab'.repeat(16))
+      expect(said).toMatch(quoted)
+      expect(said).toContain(`budget${once}had no answer in time${after}`)
+    })
+
+    it('says a declined second ask as one, after the quote the first ask got', async () => {
+      const { said } = await secondEnds({ kind: 'declined', reason: 'offer.withdrawn' })
+      expect(said).toMatch(quoted)
+      expect(said).toContain(`budget${once}its agent declined${after}`)
+    })
+
+    it('builds the second ask at the moment it goes out', async () => {
+      const sellers = [dear(tinderbrook, 1.9)]
+      const a = avow(sellers)
+      // Each seller takes five seconds to answer.
+      const clock = () => NOW + 5n * BigInt(a.asked.length)
+      await chooseForSetup({ ...deps(sellers, a.asker), clock }, want, draft)
+      expect(a.asked.map((x) => x.builtAt)).toEqual([NOW, NOW + 5n])
+    })
+
+    it('asks once where the budget is a single step, since the last price would name it', async () => {
+      const sellers = [dear(tinderbrook, 1.9)]
+      const a = avow(sellers)
+      // A cent a unit, the step a $3 listing is bargained in.
+      await chooseForSetup(deps(sellers, a.asker), { ...want, maxTotal: usd(1.92) }, draft)
+      expect(a.asked).toHaveLength(1)
+    })
   })
 
   it('asks the seller the person named and no other, though another costs less', async () => {
@@ -366,7 +523,7 @@ describe("the demo's want, with no business yet", () => {
       /^Tinderbrook Compute \(test business\), \$384 \(listed \$422\.40\), delivered by \d+:\d{2} [ap]m .+, \$76\.80 held\.$/,
     )
     expect(lines[1]).toMatch(
-      /^Ashgrove Cloud \(test business\), \$397\.44 \(listed \$441\.60\), delivered by .+, \$79\.488 held\.$/,
+      /^Ashgrove Cloud \(test business\), \$393\.60 \(listed \$441\.60\), delivered by .+, \$78\.72 held\.$/,
     )
     expect(lines[2]).toBe(
       'Pick one at https://example.test/#setup-ab once it shows pairing code ABCD-EFGH.',
@@ -374,7 +531,7 @@ describe("the demo's want, with no business yet", () => {
     // What the lines leave out, the model hears whole.
     const facts = setupFactLines(choice, want, SETUP).join(' ')
     expect(facts).toMatch(
-      /192 units of "Test H100 SXM hour" from Ashgrove Cloud \(test business\) \(\S+\) for \$397\.44, agreed down from \$441\.60, delivered by .+, free to cancel until .+, holding .+, and good until /,
+      /192 units of "Test H100 SXM hour" from Ashgrove Cloud \(test business\) \(\S+\) for \$393\.60, agreed down from \$441\.60, delivered by .+, free to cancel until .+, holding .+, and good until /,
     )
     expect(facts).toContain(
       "Once your person picks, this agent withdraws the other sellers' quotes.",
@@ -435,7 +592,7 @@ describe("the demo's want, with no business yet", () => {
       [
         [TINDERBROOK, usd(384), true],
         [ONE, usd(393.6), false],
-        [ASHGROVE, usd(397.44), true],
+        [ASHGROVE, usd(393.6), true],
       ],
     )
     expect(choice.proposal.alternatives).toHaveLength(2)
@@ -458,10 +615,10 @@ describe("the demo's want, with no business yet", () => {
     // The one booking kept rests on a firm quote, so cancelling the setup withdraws it too.
     expect(kept.options?.map((k) => k.booked.booking.supplier)).toEqual([TINDERBROOK])
     expect(kept.passedOver).toBe(
-      'This agent picked the cheapest, as your person asked, and passed over Ashgrove Cloud (test business) at $397.44.',
+      'This agent picked the cheapest, as your person asked, and passed over Ashgrove Cloud (test business) at $393.60.',
     )
     const lines = relayLines(choice, want, SETUP).join(' ')
-    expect(lines).toContain('passed over Ashgrove Cloud (test business) at $397.44')
+    expect(lines).toContain('passed over Ashgrove Cloud (test business) at $393.60')
   })
 
   it('picks alone when one option beats the other on every count, saying the other costs more', async () => {
@@ -549,7 +706,7 @@ describe("the demo's want, with no business yet", () => {
     expect(choice.picked?.by).toBe('one_per_setup')
     expect(a.withdrawn).toHaveLength(1)
     expect(keptChoice(choice).passedOver).toBe(
-      'Avow takes one booking a setup here, so this agent offers the best by agreed total and passed over Ashgrove Cloud (test business) at $397.44.',
+      'Avow takes one booking a setup here, so this agent offers the best by agreed total and passed over Ashgrove Cloud (test business) at $393.60.',
     )
     // The setup is the single-booking one Avow already takes.
     const wire = JSON.parse(
@@ -585,7 +742,7 @@ describe("the demo's want, with no business yet", () => {
     const choice = proposed(await chooseForSetup(twoOffers, want, draft))
     const suppliers = choice.options.map((o) => o.facts.supplier)
     expect(new Set(suppliers).size).toBe(suppliers.length)
-    // Ashgrove's fixed $391.68 beats its bargained $397.44, so its quote is withdrawn.
+    // Ashgrove's fixed $391.68 beats its bargained $393.60, so its quote is withdrawn.
     expect(choice.options.map((o) => [o.facts.supplier, o.facts.total])).toEqual([
       [TINDERBROOK, usd(384)],
       [ASHGROVE, usd(391.68)],
@@ -632,7 +789,7 @@ describe("the demo's want, with no business yet", () => {
     ])
     expect(
       termsPrice(read?.options?.[1]?.booked.booking.terms ?? choice.booked.booking.terms),
-    ).toBe(usd(397.44))
+    ).toBe(usd(393.6))
   })
 })
 

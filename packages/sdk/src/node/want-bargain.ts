@@ -54,6 +54,10 @@ export function bargainMoveWords(choice: Bargain, order: ThreadOrder, want: Want
   })
 }
 
+/** What follows the moves when the seller holds its last price for a person to decide. */
+export const HELD_FOR_PERSON =
+  'The seller holds that price while your administrator decides, so your agent ended the thread. Nothing is agreed or reserved.'
+
 /** The receipt for a bargain whose agreed terms are funded, or null while they aren't. */
 export function bargainReceipt(order: ThreadOrder, now: bigint): WantReceipt | null {
   if (order.status !== 'reserved' && order.status !== 'accepted') return null
