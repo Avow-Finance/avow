@@ -111,7 +111,9 @@ async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] })
   const sent: string[] = []
   /** How many reads of the accepted thread were kept waiting, which is the first alone. */
   let held = 0
+  let searches = 0
   const search = (body: Record<string, unknown>) => {
+    searches += 1
     const read = parseOfferSearch(body)
     if (!read.ok) throw new Error('the search parses')
     const at = now()
@@ -204,7 +206,7 @@ async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] })
       await answering
     }
   }
-  return { want, held: () => held, sent, mailbox }
+  return { want, held: () => held, searches: () => searches, sent, mailbox }
 }
 
 beforeEach(() => {
@@ -280,7 +282,7 @@ describe('one sentence that names its seller', () => {
     })
     const told = await m.want()
     expect(told.text).toContain(
-      `The seller is "Practice GPU Co", business ID ${PRACTICE}, which your rules name. 1 other business goes by that name`,
+      `The seller is the sandbox business "Practice GPU Co", which no check has verified, business ID ${PRACTICE}, which your rules name. 1 other business goes by that name`,
     )
     expect(told.structured).toMatchObject({
       status: 'booked',
@@ -338,10 +340,33 @@ describe('one sentence that names its seller', () => {
     expect(commits).not.toHaveBeenCalled()
   })
 
-  it('books nobody when the model drops the seller its person named', async () => {
+  it('asks the model whom its person named before anything is asked or booked', async () => {
     const m = await market({ listed: [h100(HARBOUR, 1, false)], suppliers: [HARBOUR] })
     const told = await m.want({ seller: undefined })
-    expect(told.structured).toMatchObject({ status: 'restate', reason: 'want.seller_unsaid' })
+    expect(told.structured).toMatchObject({ status: 'restate', reason: 'want.seller_missing' })
+    expect(told.text).toContain('or nobody named when they named no one')
+    expect(m.searches()).toBe(0)
+    // Words that say from someone still refuse a model that says nobody was named.
+    const denied = await m.want({ seller: 'nobody named' })
+    expect(denied.structured).toMatchObject({ status: 'restate', reason: 'want.seller_unsaid' })
+    expect(m.sent).toEqual([])
+  })
+
+  it('goes on when nobody was named, telling of a listed seller the words also name', async () => {
+    const m = await market({
+      listed: [h100(PRACTICE, 2.2), h100(HARBOUR, 1, false)],
+      suppliers: [TWIN],
+    })
+    const told = await m.want({
+      seller: 'Nobody named',
+      asked_in_words: 'ask Practice GPU Co for 8 H100s for 24 hours, at most $350',
+    })
+    expect(told.text).toContain('Your words also name "Practice GPU Co", which your rules don\'t.')
+    expect(told.structured).toMatchObject({
+      alsoNamed: { businessId: PRACTICE, name: 'Practice GPU Co' },
+      status: 'needs_approval',
+      best: { supplier: HARBOUR },
+    })
     expect(m.sent).toEqual([])
   })
 

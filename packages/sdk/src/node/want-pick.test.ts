@@ -202,6 +202,7 @@ describe('keeping a way to pick', () => {
     quantity: 192,
     deliver_by: by(),
     max_total: 400,
+    seller: 'nobody named',
     asked_in_words: words,
     pick: 'cheapest',
     keep_pick: true,
@@ -236,6 +237,7 @@ describe('keeping a way to pick', () => {
       ...said,
       ...business,
       pick: 'soonest',
+      seller: 'nobody named',
       asked_in_words: '192 H100 hours (8 H100s for 24 hours), always the soonest',
     })
     expect(other.structured).toMatchObject({
@@ -354,6 +356,7 @@ describe('a pick the words leave in doubt', () => {
     what: 'H100 hour',
     quantity: 192,
     max_total: 400,
+    seller: 'nobody named',
     asked_in_words: '192 H100 hours (8 H100s for 24 hours), earlier than Friday',
     pick: 'soonest',
   }
@@ -451,7 +454,12 @@ describe('a pick the words leave in doubt', () => {
     expect(booked).toEqual([])
     // Words that say it plainly book.
     const words = '192 H100 hours (8 H100s for 24 hours), whoever is quickest'
-    await tool.call({ ...doubtful, deliver_by: by(), asked_in_words: words })
+    await tool.call({
+      ...doubtful,
+      deliver_by: by(),
+      seller: 'nobody named',
+      asked_in_words: words,
+    })
     expect(booked.map((w) => w.pick)).toEqual(['soonest'])
   })
 
@@ -462,6 +470,7 @@ describe('a pick the words leave in doubt', () => {
     await tool.call({
       ...plain,
       deliver_by: by(),
+      seller: 'nobody named',
       asked_in_words: '192 H100 hours (8 H100s for 24 hours), stop always getting the soonest',
       keep_pick: false,
     })

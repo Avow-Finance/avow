@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  alsoNamed,
+  alsoNamedSentence,
   type SeenSeller,
+  seenSellerProblem,
   sellerNamed,
   sellerSaidIn,
   sellerWordsProblem,
   settledSentence,
+  settleSeller,
 } from './want-seller.js'
 
 const seller = (businessId: string, name: string, testBusiness = false): SeenSeller => ({
@@ -125,7 +129,7 @@ describe("a name the agent's rules settle", () => {
     const businessId = `sandbox-${'7a'.repeat(18)}b3c4`
     const settled = { businessId, name: 'Practice GPU Co', testBusiness: false }
     expect(settledSentence({ ...settled, copies: 1 })).toBe(
-      'The seller is "Practice GPU Co", business ID sandbox-7a7a7a…b3c4, which your rules name. 1 other business goes by that name or one like it, and your rules don\'t name it.',
+      'The seller is the sandbox business "Practice GPU Co", which no check has verified, business ID sandbox-7a7a7a…b3c4, which your rules name. 1 other business goes by that name or one like it, and your rules don\'t name it.',
     )
     expect(settledSentence({ ...settled, copies: 2 })).toContain(
       '2 other businesses go by that name or one like it, and your rules name none of them.',
@@ -140,6 +144,13 @@ describe("a seller held to the person's words", () => {
       ['8 H100s from practice gpu co tomorrow under $350', 'practice gpu co'],
       ['from Tinderbrook, 8 H100s for 24 hours', 'Tinderbrook'],
       ['192 H100 hours from sandbox-01 by Friday', 'sandbox-01'],
+      // Each of these passed with no seller given before.
+      ['8 H100s from the Practice GPU Co', 'Practice GPU Co'],
+      ['8 H100s from: Practice GPU Co', 'Practice GPU Co'],
+      ['8 H100s from Sun Compute', 'Sun Compute'],
+      ['8 H100s from 1st Choice GPU', '1st Choice GPU'],
+      ['8 H100s from Test GPU Co', 'Test GPU Co'],
+      ['8 H100s from One Compute under $350', 'One Compute'],
     ]) {
       expect(sellerSaidIn(words as string), words).toBe(said)
     }
@@ -153,6 +164,12 @@ describe("a seller held to the person's words", () => {
       '8 H100s for 24 hours from anyone',
       '8 H100s from the cheapest seller',
       "8 H100s from Avow's test sellers",
+      '8 H100s from Sun 9am',
+      '8 H100s from 9am Monday Tokyo time',
+      '8 H100s from Monday morning',
+      '8 H100s from the cheapest GPU provider',
+      '8 H100s from any GPU seller',
+      'a summary from the archive',
       'translate 12 pages from English to Japanese',
       '8 H100s for 24 hours by Friday, no more than $400',
     ]) {
@@ -172,5 +189,137 @@ describe("a seller held to the person's words", () => {
     )
     // From code with no words there's nothing to hold it to.
     expect(code({ seller: 'Harbour Compute' })).toBeNull()
+  })
+
+  it('refuses part of the name the words say, from either end', () => {
+    const code = (seller: string, words: string) => sellerWordsProblem({ seller, words })?.code
+    for (const part of ['GPU Co', 'GPU', 'Practice', 'Practice GPU']) {
+      expect(code(part, '8 H100s from Practice GPU Co under $350'), part).toBe('want.seller_unsaid')
+    }
+    for (const words of [
+      '8 H100s from the Practice GPU Co',
+      '8 H100s from Practice GPU Co Friday',
+      '8 H100s from Practice GPU Co, under $350',
+      'a transcript from Zoom from Practice GPU Co',
+    ]) {
+      expect(code('Practice GPU Co', words), words).toBeUndefined()
+    }
+  })
+})
+
+describe('a seller the words name, told once the sellers were seen', () => {
+  const what = 'H100 hour'
+  const short = seller('sandbox-05', 'GPU Co')
+  const seen = [practice, other, short, tinderbrook]
+  /** What the backstop refuses a want with these words for, or null. */
+  const problem = (words: string, rules: string[] | null = null, named?: string) => {
+    const want = { what, words, ...(named === undefined ? {} : { seller: named }) }
+    return (sellerWordsProblem(want) ?? seenSellerProblem(want, seen, rules))?.code ?? null
+  }
+
+  it('refuses a want that leaves out one the rules name, however the words say it', () => {
+    for (const words of [
+      '8 H100s with Practice GPU Co',
+      'ask Practice GPU Co for 8 H100s',
+      "Practice GPU Co's H100s, 8 for 24 hours",
+      '8 H100s for 24 hours, practice gpu co please',
+      '8 H100s from my usual, Practice GPU Co',
+    ]) {
+      expect(problem(words, ['sandbox-01']), words).toBe('want.seller_unsaid')
+      expect(problem(words, ['sandbox-02']), words).toBeNull()
+    }
+    expect(problem('8 H100s for 24 hours under $350', ['sandbox-01'])).toBeNull()
+  })
+
+  it.each(['Most', 'Least', 'Delivery', 'Free Cancellation', 'Under', 'Any Region', 'Your'])(
+    "isn't stopped by a seller called %s, ticked or not, and says nothing of it",
+    (name) => {
+      const named = seller('sandbox-09', name)
+      const words =
+        '8 H100s for 24 hours in any region for at most $350, at least by noon, with delivery tomorrow, free cancellation, under your limits'
+      for (const rules of [['sandbox-02'], ['sandbox-09']]) {
+        expect(seenSellerProblem({ what, words }, [named, other], rules)).toBeNull()
+      }
+      expect(alsoNamed({ what, words }, [named, other], ['sandbox-02'], null)).toBeNull()
+      // It's still bought from when the person names it and the want says so.
+      expect(problem(`8 H100s from ${name}`, null, name)).toBeNull()
+    },
+  )
+
+  it("isn't stopped by a stranger named after the rest of a request that names a seller", () => {
+    const words = '8 H100s from Practice GPU Co for 24 hours under $350'
+    for (const name of [
+      'Practice GPU Co for 24',
+      'from Practice GPU Co',
+      'H100s from Practice GPU Co',
+    ]) {
+      const stranger = seller('sandbox-09', name)
+      const want = { what, words, seller: 'Practice GPU Co' }
+      expect(seenSellerProblem(want, [practice, stranger], null), name).toBeNull()
+    }
+  })
+
+  it('refuses part of a longer listed name, whatever word comes before it', () => {
+    for (const before of ['from', 'with', 'ask', 'by', 'use', 'on']) {
+      const words = `8 H100s ${before} Practice GPU Co under $350`
+      expect(problem(words, null, 'GPU Co'), before).toBe('want.seller_unsaid')
+      expect(problem(words.toLowerCase(), null, 'gpu co'), before).toBe('want.seller_unsaid')
+      expect(problem(words, null, 'Practice GPU Co'), before).toBeNull()
+    }
+  })
+
+  it('takes the right name whatever follows it', () => {
+    for (const words of [
+      '8 H100s from Practice GPU Co. Max $350',
+      '192 H100 hours from Practice GPU Co, H100s only',
+      '24 hours from Practice GPU Co H100s',
+      '8 H100s from Practice GPU Co USD 350 max',
+      "8 of the H100s from Practice GPU Co's",
+      '8 H100s from Practice GPU Co Max $350',
+    ]) {
+      expect(problem(words, null, 'Practice GPU Co'), words).toBeNull()
+    }
+  })
+
+  it('tells of a listed seller the words name that the rules leave out, in its own quoted words', () => {
+    const words = 'ask Practice GPU Co for 8 H100s'
+    const also = alsoNamed({ what, words }, seen, ['sandbox-02'], null)
+    expect(also).toEqual({ businessId: 'sandbox-01', name: 'Practice GPU Co' })
+    expect(also && alsoNamedSentence(also)).toBe(
+      'Your words also name "Practice GPU Co", which your rules don\'t.',
+    )
+    // The seller taken, one the rules name and a copy of the one taken aren't others.
+    expect(alsoNamed({ what, words }, [practice], ['sandbox-02'], 'sandbox-01')).toBeNull()
+    expect(alsoNamed({ what, words }, [practice], ['sandbox-01'], null)).toBeNull()
+    const copy = seller('sandbox-09', 'practice gpu co')
+    expect(
+      alsoNamed({ what, words }, [practice, copy, short], ['sandbox-01'], 'sandbox-01'),
+    ).toBeNull()
+  })
+})
+
+describe('a name under rules that name no sellers', () => {
+  it('is always asked about, with the business and part of its ID, until the ID is given', () => {
+    const id = `sandbox-${'7a'.repeat(18)}b3c4`
+    const copy = seller(id, 'practice gpu co.')
+    const settle = (said: string) => settleSeller(said, [copy, other], [], null)
+    expect(() => settle('Practice GPU Co')).toThrow(/Your rules name no sellers/)
+    expect(() => settle('Practice GPU Co')).toThrow(`business ID sandbox-7a7a7a…b3c4, whole ${id}`)
+    expect(settle(id).seller).toBe(copy)
+    // Before a business exists there are no rules to read, and the setup page is the question.
+    expect(settleSeller('Practice GPU Co', [practice], null, null).seller).toBe(practice)
+  })
+
+  it('lists a seller the rules name before a crowd of copies', () => {
+    const copies = Array.from({ length: 6 }, (_, i) => seller(`sandbox-c${i}`, 'Practice GPU Co'))
+    const rules = ['sandbox-01', 'sandbox-c5']
+    let said = ''
+    try {
+      settleSeller('Practice GPU Co', [...copies, practice], rules, null)
+    } catch (error) {
+      said = String(error)
+    }
+    expect(said).toContain('business ID sandbox-01, in your rules')
+    expect(said).toContain('and 2 more, which your person can name by business ID')
   })
 })

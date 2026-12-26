@@ -1641,6 +1641,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 2,
       deliver_by: by,
       max_total: 150,
+      seller: 'nobody named',
       asked_in_words: '2 transcripts within 2 days, at most $150',
     })
     expect(booked.isError).toBe(false)
@@ -1671,6 +1672,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 3,
       deliver_by: by,
       max_total: 150,
+      seller: 'nobody named',
       asked_in_words: '2 transcripts within 2 days',
     })
     expect(misread.isError).toBe(true)
@@ -1690,6 +1692,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 1,
       deliver_by: by,
       max_total: 5,
+      seller: 'nobody named',
       asked_in_words: 'one ping, at most $5',
     })
     expect(asked.isError).toBe(false)

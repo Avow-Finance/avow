@@ -17,7 +17,7 @@ A person tells their agent what they want in one sentence, such as "I want 8 H10
 | `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, written `YYYY-MM-DDT17:00:00+09:00` for 5 pm in Tokyo, or, when they named no time zone, the day alone or a time with no offset, as [No time zone given](#no-time-zone-given) says |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
 
-A fifth field, `seller`, is there only when the person says who to buy from, as [Naming the seller](#naming-the-seller) describes.
+A fifth, `seller`, says who the person named to buy from, as [Naming the seller](#naming-the-seller) describes.
 
 Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
 
@@ -43,12 +43,13 @@ The MCP tool takes one more field with every new want, `asked_in_words`, the per
 | `want.length_unclear` | The words name a length in months or years, or "overnight", against another unit, so no fixed rule turns one into the other |
 | `want.quantity_unaccounted` | The quantity doesn't account for the words, by the rules below |
 | `want.pick_unsaid` | The want gave `pick`, the words don't plainly say to pick that way, and the person won't choose between sellers |
-| `want.seller_unsaid` | The want names a seller the words don't, or the words say "from" someone and the want names no seller |
+| `want.seller_missing` | The MCP tool got a new want that doesn't say whether the person named a seller |
+| `want.seller_unsaid` | The want names a seller the words don't, or part of a longer name they say, or the words name one and the want names none |
 | `want.seller_unclear` | More than one seller could be the one named, or none has that name exactly |
 | `want.seller_unfound` | The agent sees no seller by that name with anything for sale |
 | `want.seller_no_fit` | The seller named lists nothing that fits the want |
 
-Each refusal ends with the next step for its reason and carries it as `nextStep` beside the reason, as every refusal from the MCP server and `avow-sandbox` does. [Refusal codes](/docs/reference/refusal-codes#reading-a-persons-want) lists the ten with what to do about each.
+Each refusal ends with the next step for its reason and carries it as `nextStep` beside the reason, as every refusal from the MCP server and `avow-sandbox` does. [Refusal codes](/docs/reference/refusal-codes#reading-a-persons-want) lists the eleven with what to do about each.
 
 What a thing is sold by decides how strict the check is. It's sold by time when `what` names a unit of time, such as `H100 hour`, `H100 per hour` or `hourly H100`, or when the offer the want would book does and `what` names none. An offer's unit is the one right after the thing, at the end of its name or before a comma, a bracket, a dash or a word such as pass, rental or slot. So "H100 hour (billed per minute)" and "H100 hour – weekly reserved" are sold by the hour and "H100 day pass, billed hourly" by the day. Where none stands there, a rate in the name decides, as in "hourly H100" or "H100 per hour". When `what` names a unit, an offer sold by another unit of time is left out, so 192 of `H100 hour` never books 192 days of an "H100 day".
 
@@ -111,6 +112,7 @@ The model calls `want` with the fields it read.
   "quantity": 192,
   "deliver_by": "<Friday's date>T17:00:00+09:00",
   "max_total": 400,
+  "seller": "nobody named",
   "asked_in_words": "8 H100s for 24 hours by Friday, no more than $400"
 }
 ```
@@ -132,6 +134,7 @@ The agent reads it as 192 units of `H100 hour`, delivered by the end of Friday i
   "quantity": 192,
   "deliver_by": "<Friday's date>",
   "max_total": 400,
+  "seller": "nobody named",
   "asked_in_words": "8 H100s for 24 hours by Friday, no more than $400"
 }
 ```
@@ -259,9 +262,11 @@ From 0.19.1, a person can say who to buy from, as in "get me 8 H100s for 24 hour
 
 A seller's name is that business's own words, and two businesses can hold the same one. So a seller is taken only when it has the name exactly, but for case, spacing, commas, full stops and apostrophes. The agent looks at every seller Avow lists for it, whatever they sell, and at the test sellers. A name that looks the same, is a letter or two away or adds a word counts as one that could be meant.
 
-When others could be meant too, the agent's mandate settles it, since its administrator approved each seller by business ID. The want takes the seller with the exact name when it's the only one of them the mandate names, and the answer opens by saying which business that is, by name and part of its ID, with `settled` beside its facts. A seller whose name only comes close is never taken for it, even one the mandate names. When the mandate names none of them, or more than one, the want books nothing and answers `want.seller_unclear` with each seller, its business ID and whether the agent's mandate names it. The agent asks its person, and the business ID they choose, given as `seller` and said in the request's words, settles it. Part of a name is never enough. An answer from Avow holds at most 50 offers in each group, so when it lists more, a name settles only on a seller the mandate names.
+When others could be meant too, the agent's mandate settles it, since its administrator approved each seller by business ID. The want takes the seller with the exact name when it's the only one of them the mandate names, and the answer opens by saying which business that is, by name and part of its ID, with `settled` beside its facts. A seller whose name only comes close is never taken for it, even one the mandate names. When the mandate names none of them, or more than one, the want books nothing and answers `want.seller_unclear` with each seller, its business ID and whether the agent's mandate names it. The agent asks its person, and the business ID they choose, given as `seller` and said in the request's words, settles it. Part of a name is never enough. When the mandate names no sellers at all, a name alone always asks, since nothing says which business the person knows by it. An answer from Avow holds at most 50 offers in each group, so when it lists more, a name settles only on a seller the mandate names, and a refusal says the answer was cut.
 
-`seller` is held to the person's words, as the quantity is. A seller the words don't say is refused, and so are words that say "from" someone when the want names no seller, as `want.seller_unsaid`. The check knows "from tomorrow" and "from English to Japanese" name nobody, and it refuses some requests that name none either, such as "from Tokyo". Saying the request without "from" gets those through. It doesn't see a seller said another way, such as "ask Practice GPU Co for", when the want leaves `seller` out.
+The MCP tool needs an answer in `seller` with every new want: the name exactly as the person said it, or `nobody named`. A call without one is refused as `want.seller_missing` before anything is asked or booked, so the model has to say whether its person named someone. The command and code leave it optional.
+
+The person's words then back that answer up. A seller they don't say is refused as `want.seller_unsaid`, and so is part of a longer listed name they do say, such as "GPU Co" for "Practice GPU Co". A want that names no seller is refused when the words say "from" and a name, or hold the name of a seller the mandate names. The check knows "from tomorrow" and "from English to Japanese" name nobody, and it refuses some requests that name none either, such as "from Tokyo", which go through without it. Anyone can take a name people often say, so a listed seller the mandate doesn't name never stops a want. When the words hold its name, the answer adds one line, such as "Your words also name "Practice GPU Co", which your rules don't."
 
 When the mandate doesn't name the seller, the want answers `needs_approval`, says first that the agent's rules don't name that seller yet, and gives the request that asks for it. An agent with no business yet sees the test sellers alone. A want that names a seller runs no tender.
 
@@ -273,7 +278,7 @@ The fits are ranked by `rankOffers` in `@avow-finance/spec`, the ranking Avow's 
 
 {/* docs-check: says "at most <<sdk.WANT_CHECKS_MAX as word>> of them" */}
 
-From the best fit down, at most ten of them, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's. A fit to bargain for goes through a thread order instead, as the next section says.
+From the best fit down, at most ten of them, those of the sellers its mandate names taking their places first from 0.19.1, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's. A fit to bargain for goes through a thread order instead, as the next section says.
 
 ## How it bargains
 
@@ -289,7 +294,7 @@ The agent never names the budget's unit price, and it loses no sale to a seller 
 
 Every price is in micros, the spec's unit, and the agent rounds each one down to a step set by the listing. An item listed at a dollar or more moves in whole cents. Below a dollar the step is the largest power of ten no more than a hundredth of the listed price, so a two-cent call moves in hundredths of a cent and the agent can offer 1.2 cents against it. Rounding down keeps every total the person reads within the budget. The rule picks a move and never widens one. Each move passes the thread's rules and the agent's mandate before it's signed, and the agreed terms pass the mandate again before the agent funds them. Then it waits for the seller to accept on the lock, and an agreed thread is no commitment until that acceptance lands, as [Negotiation](/docs/reference/negotiation) says.
 
-Bargaining shows each side something. The seller reads the agent's offers, and since this rule is public they say the budget to within about 5%, and never exactly. Accepting a counter-offer says the budget is at least that much. The buyer learns the price the seller's agent accepts at when it bargains to the end, and never the seller's lowest price, as [Negotiation](/docs/reference/negotiation) says.
+Bargaining shows each side something. The seller reads the agent's offers, and since this rule is public they say the budget to within about 5%. A round budget is easy to guess from that, since \$350 is often the only round figure left. Accepting a counter-offer says the budget is at least that much. The buyer learns the price the seller's agent accepts at when it bargains to the end, and never the seller's lowest price, as [Negotiation](/docs/reference/negotiation) says.
 
 The answer starts with the seller's ask and the opening, before any price is agreed.
 

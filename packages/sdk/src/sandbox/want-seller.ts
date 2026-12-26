@@ -96,6 +96,12 @@ const READ_AS: Record<string, string> = {
   τ: 't',
   υ: 'u',
   χ: 'x',
+  ...Object.fromEntries(
+    // Small capitals, then Cherokee letters, each beside the letter it looks like.
+    'ᴀa ʙb ᴄc ᴅd ᴇe ɢg ʜh ɪl ᴊj ᴋk ʟl ᴍm ɴn ᴏo ᴘp ʀr ᴛt ᴜu ᴠv ᴡw ᴢz ꭺa ꮯc ꭰd ꭼe ꮐg ꮋh ꭲl ꭻj ꮶk ꮮl ꮇm ꮲp ꮪs ꮤw ꮓz'
+      .split(' ')
+      .map((pair) => Array.from(pair) as [string, string]),
+  ),
 }
 
 /** Endings that say what kind of company a business is, which people leave out or mix up. */
@@ -212,81 +218,243 @@ const evened = (text: string) =>
     .filter(Boolean)
     .join(' ')
 
-/**
- * Words that follow "from" and name no seller: a time, or any seller at all. A word that starts
- * with a digit is a time too.
- */
-const NO_SELLER = new Set(
-  `a an any anybody anyone anywhere the this that these those next now today tonight tomorrow noon
-  midnight morning afternoon evening then there here it its them they whoever whichever whatever
-  wherever some someone somebody somewhere one two three several various different other another each
-  every both either all my our your their his her me us you scratch start beginning avow avows test
-  sellers seller monday tuesday wednesday thursday friday saturday sunday mon tue tues wed thu thur
-  thurs fri sat sun january february march april may june july august september october november
-  december jan feb mar apr jun jul aug sep sept oct nov dec`.split(/\s+/),
+const setOf = (words: string) => new Set(words.split(/\s+/))
+
+/** Words that open a phrase after "from" that names nobody, whatever comes next, as in "any GPU seller". */
+const NOBODY = setOf(
+  `a an any anybody anyone anywhere this that these those then there here it its them they whoever
+  whichever whatever wherever some someone somebody somewhere several various different other another
+  around each every both either all my our your their his her me us you scratch start beginning cheapest
+  cheaper best lowest soonest fastest quickest nearest closest same usual`,
+)
+
+/** Times and words for a seller in general, which name nobody unless another word is with them. */
+const NO_NAME = setOf(
+  `now today tonight tomorrow noon midnight morning afternoon evening next last monday tuesday
+  wednesday thursday friday saturday sunday mon tue tues wed thu thur thurs fri sat sun january
+  february march april may june july august september october november december jan feb mar apr jun
+  jul aug sep sept oct nov dec am pm utc gmt jst hour hours day days week weeks month months
+  avow avows s test one two three business seller sellers supplier suppliers provider providers vendor
+  vendors`,
 )
 
 /** Words that start the next part of a request, so a name said back stops before them. */
-const ENDS_NAME = new Set(
-  'and at before by delivered for in no on or tomorrow today under with within'.split(' '),
+const ENDS_NAME = setOf(
+  'and asap at before by delivered for from if in no on or please to tomorrow today under whether with within',
 )
 
+/** Plain words of a request, which a name made of nothing else shares with everyone's. */
+const PLAIN = setOf(
+  `ask book buy budget cancel cancellation cost cpu cpus compute delivery dollar dollars free get gpu gpus
+  have least less later max maximum min minimum money more most need no not over pay please price region
+  spend start than the total up usd use want will would your`,
+)
+
+/** The words of a name that aren't a time, a number, a seller in general or in `besides`. */
+const naming = (name: string, besides: ReadonlySet<string> = new Set()): string[] =>
+  evened(name)
+    .split(' ')
+    .filter(
+      (w) =>
+        w !== '' &&
+        !/^\d/.test(w) &&
+        !NO_NAME.has(w) &&
+        !besides.has(w) &&
+        !besides.has(w.replace(/s$/, '')),
+    )
+
 /**
- * The words after "from" that look like a seller's name in a want's words, or null when none do.
- * It reads no seller's name, so no business can stop another's wants by what it calls itself.
- * "From English to Japanese" and "from Tokyo to Osaka" name none.
+ * What a want's words say it buys from, one phrase for each "from" that a seller's name seems to
+ * follow. It reads no seller's name, so no business can stop another's wants by what it calls
+ * itself. "From Sun Compute" names one and "from Sun 9am" doesn't, and "from English to Japanese"
+ * names none.
  */
-export function sellerSaidIn(words: string): string | null {
-  for (const m of words.matchAll(/\bfrom\s+(\S+)((?:\s+\S+){0,3})/giu)) {
-    const [, first = '', rest = ''] = m
-    const word = evened(first).split(' ')[0] ?? ''
-    if (word === '' || /^\d/.test(word) || NO_SELLER.has(word)) continue
-    if (/^\s+(?:to|into|until|till|through)\s/iu.test(`${rest} `)) continue
-    const after = rest.trim() === '' ? [] : rest.trim().split(/\s+/)
-    const name = [first]
-    for (const next of after) {
-      if (/[.,;:!?]$/.test(name.at(-1) as string) || ENDS_NAME.has(next.toLowerCase())) break
-      name.push(next)
+function phrasesFrom(words: string): string[] {
+  const phrases: string[] = []
+  for (const m of words.matchAll(/\bfrom[:\s]+/giu)) {
+    let next = words.slice(m.index + m[0].length).split(/\s+/)
+    if (/^the$/iu.test(next[0] ?? '')) {
+      next = next.slice(1)
+      // "From the archive" is a thing, and "from the Practice GPU Co" a name.
+      if (/^\p{Ll}/u.test(next[0] ?? '')) continue
     }
-    return name.join(' ').replace(/[.,;:!?]+$/, '')
+    const [first = '', second = ''] = next
+    if (NOBODY.has(evened(first).split(' ')[0] ?? '')) continue
+    if (/^(?:to|into|until|till|through|of)$/iu.test(second)) continue
+    if (/^\d{1,2}(?::\d\d)?(?:am|pm)\b|^\d{1,2}:\d\d|^\d{4}-\d\d/iu.test(first)) continue
+    const phrase: string[] = []
+    for (const word of next.slice(0, 8)) {
+      if (ENDS_NAME.has(evened(word))) break
+      phrase.push(word)
+      if (/[.,;:!?]$/.test(word) && !COMPANY.has(looksLike(evened(word)))) break
+    }
+    const said = phrase.join(' ').replace(/[.,;:!?]+$/, '')
+    if (naming(said).length > 0) phrases.push(said)
   }
-  return null
+  return phrases
 }
+
+/** The first seller a want's words seem to say it buys from, or null when they say none. */
+export const sellerSaidIn = (words: string): string | null => phrasesFrom(words)[0] ?? null
+
+/** Whether `name` stands whole in `text`, both evened out. */
+const standsIn = (name: string, text: string): boolean =>
+  name !== '' && (/[^a-z0-9 ]/.test(name) ? text.includes(name) : ` ${text} `.includes(` ${name} `))
 
 const NOTHING = 'Nothing was booked or sent'
 const NOBODY_ELSE = `${NOTHING}, and nobody else was booked in its place`
 
+/** The words of a name that aren't ones everyone's request holds, `what` it asks for among them. */
+const ownWords = (name: string, what: string): string[] =>
+  naming(name, new Set(evened(what).split(' '))).filter(
+    (w) => !PLAIN.has(w) && !ENDS_NAME.has(w) && !NOBODY.has(w),
+  )
+
+/** Whether `seller` is all of the name `said` opens with, so "Practice GPU" isn't "Practice GPU Co". */
+function wholeOf(seller: string, said: string, what: string): boolean {
+  const name = evened(seller).split(' ')
+  const opens = evened(said).split(' ').slice(0, name.length)
+  if (opens.join(' ') !== name.join(' ')) return false
+  let read = 0
+  const all = said.split(/\s+/)
+  const last = all.findIndex((w) => {
+    read += evened(w).split(' ').filter(Boolean).length
+    return read >= name.length
+  })
+  // More of the name follows while each word is written as a name is, with no stop between them.
+  for (let i = last; !/[.,;:!?]$/.test(all[i] ?? ''); i++) {
+    const next = all[i + 1] ?? ''
+    if (!/^\p{Lu}/u.test(next)) return true
+    if (ownWords(next, what).length > 0) return false
+  }
+  return true
+}
+
+/** Whether one-word `name` is written in `words` as a name is, with a capital or in a script with none. */
+const writtenAsName = (name: string, words: string): boolean =>
+  /[^a-z0-9]/.test(name) ||
+  words.split(/[^\p{L}\p{N}]+/u).some((w) => evened(w) === name && !/^\p{Ll}/u.test(w))
+
+const unsaid = (detail: string): WantWordsProblem => ({ code: 'want.seller_unsaid', detail })
+
+const leftOut = (said: string) =>
+  unsaid(
+    `The words say ${quotedText(said)}, and the want names no seller. ${NOTHING}. When that's who your person wants to buy from, give the name as seller. When it isn't a seller, say the request again without it.`,
+  )
+
 /**
  * What's wrong between the seller a want names and its person's words, or null when nothing is or
- * the want carries no words. A seller has to be one the words say, so a model can't bring one of
- * its own or one a seller's text suggested, and words that say "from" someone need the seller, so
- * none is dropped and another booked instead.
+ * the want carries no words. A seller has to be the whole of one the words say, so a model can't
+ * bring one of its own, one a seller's text suggested or part of another company's name. Words that
+ * say "from" someone need the seller, so none is dropped and another booked instead.
  */
 export function sellerWordsProblem({
   seller,
   words,
-}: Pick<Want, 'seller' | 'words'>): WantWordsProblem | null {
+  what = '',
+}: Pick<Want, 'seller' | 'words'> & Partial<Pick<Want, 'what'>>): WantWordsProblem | null {
+  if (words === undefined) return null
+  const phrases = phrasesFrom(words)
+  if (seller === undefined) return phrases[0] === undefined ? null : leftOut(phrases[0])
+  if (evened(seller) === '' || !evened(words).includes(evened(seller))) {
+    return unsaid(
+      `The want names the seller ${quotedText(seller)}, and its words don't. ${NOTHING}. Name a seller only when your person did, and put the name in the words as they said it, such as "from Practice GPU Co".`,
+    )
+  }
+  if (phrases.length === 0 || phrases.some((said) => wholeOf(seller, said, what))) return null
+  return unsaid(
+    `The want names the seller ${quotedText(seller)}, and the words say ${quotedText(phrases[0] as string)}. ${NOTHING}. Give the whole name as seller, as your person said it.`,
+  )
+}
+
+/** Whether `words` say the whole of a listed name, and not only words everyone's request holds. */
+function saysName(name: string, words: string, what: string): boolean {
+  const whole = evened(name)
+  if (naming(name, new Set(evened(what).split(' '))).length === 0) return false
+  if (!standsIn(whole, evened(words))) return false
+  // "At most" isn't a seller called Most, and one lower-case word is seldom a name at all.
+  return whole.includes(' ')
+    ? ownWords(name, what).length > 0
+    : ownWords(name, what).length > 0 && writtenAsName(whole, words)
+}
+
+/**
+ * `sellerWordsProblem` once the sellers were seen. It's a backstop to the agent saying whom its
+ * person named, so it refuses in two cases alone. The want gives part of a listed seller's longer
+ * name, wherever the words say it. Or it gives none, and the words name a seller the agent's rules
+ * name. A stranger's name never stops a want that names no seller, since anyone can take a name
+ * people often say. `alsoNamed` tells the person of it instead.
+ */
+export function seenSellerProblem(
+  { seller, words, what }: Pick<Want, 'seller' | 'words' | 'what'>,
+  sellers: readonly SeenSeller[],
+  rules: readonly string[] | null,
+): WantWordsProblem | null {
   if (words === undefined) return null
   if (seller !== undefined) {
-    if (evened(seller) !== '' && evened(words).includes(evened(seller))) return null
-    return {
-      code: 'want.seller_unsaid',
-      detail: `The want names the seller ${quotedText(seller)}, and its words don't. ${NOTHING}. Name a seller only when your person did, and put the name in the words as they said it, such as "from Practice GPU Co".`,
-    }
+    const given = evened(seller)
+    const longer = sellers.flatMap(namesOf).find((name) => {
+      const whole = evened(name)
+      if (whole === given || !standsIn(given, whole) || !standsIn(whole, evened(words)))
+        return false
+      // Words of a request after the name, as in "Practice GPU Co under 350", make it no longer.
+      return ownWords(whole.replace(given, ' '), what).length > 0
+    })
+    return longer === undefined
+      ? null
+      : unsaid(
+          `The want names the seller ${quotedText(seller)}, and the words say ${quotedText(longer)}, another seller. ${NOTHING}. Ask your person which they mean, and give the whole name as seller, as they said it.`,
+        )
   }
-  const said = sellerSaidIn(words)
-  if (said === null) return null
-  return {
-    code: 'want.seller_unsaid',
-    detail: `The words say from ${quotedText(said)}, and the want names no seller. ${NOTHING}. When that's who your person wants to buy from, give the name as seller. When it isn't a seller, say the request again without "from".`,
-  }
+  const said = sellers
+    .filter((s) => rules?.includes(s.businessId))
+    .flatMap(namesOf)
+    .find((name) => saysName(name, words, what))
+  return said === undefined ? null : leftOut(said)
 }
+
+/** A listed seller a want's words name, that the want wasn't told to buy from. */
+export interface AlsoNamed {
+  businessId: string
+  name: string
+}
+
+/**
+ * A listed seller outside the agent's rules whose whole name stands in a want's words though the
+ * want gives another or none, or null. It stops nothing. The person hears of it in one line.
+ */
+export function alsoNamed(
+  { words, what }: Pick<Want, 'words' | 'what'>,
+  sellers: readonly SeenSeller[],
+  rules: readonly string[] | null,
+  taken: string | null,
+): AlsoNamed | null {
+  if (words === undefined || !rules || rules.length === 0) return null
+  const others = sellers.filter((s) => s.businessId !== taken && !rules.includes(s.businessId))
+  const named = others.filter((s) => namesOf(s).some((name) => saysName(name, words, what)))
+  // A copy of the name of the seller taken isn't another the words name.
+  const own = sellers.find((s) => s.businessId === taken)
+  const inOwn = (s: SeenSeller) =>
+    own !== undefined && namesOf(own).some((n) => standsIn(evened(s.name), evened(n)))
+  const [longest] = named
+    .filter((s) => !inOwn(s))
+    .sort((a, b) => evened(b.name).length - evened(a.name).length)
+  return longest ? { businessId: longest.businessId, name: longest.name } : null
+}
+
+/** The line that tells a person of `alsoNamed`, the name quoted as that business's own words. */
+export const alsoNamedSentence = ({ name }: AlsoNamed): string =>
+  `Your words also name ${quotedText(name)}, which your rules don't.`
 
 /** A seller as a question names it, with the ID that settles it. */
 const sellerChoice = (s: SeenSeller): string =>
   s.testBusiness
-    ? `${s.name}, business ID ${s.businessId}`
-    : `sandbox business ${quotedText(s.name)}, which no check has verified, business ID ${s.businessId}`
+    ? `${s.name}, ${idWords(s.businessId)}`
+    : `sandbox business ${quotedText(s.name)}, which no check has verified, ${idWords(s.businessId)}`
+
+/** A business ID cut for a person to compare, with the whole of it for the agent to give back. */
+const idWords = (id: string): string =>
+  partOfId(id) === id ? `business ID ${id}` : `business ID ${partOfId(id)}, whole ${id}`
 
 /** A seller the agent's rules picked out of several with one name, as an answer says it. */
 export interface SettledByRules {
@@ -313,7 +481,9 @@ export const partOfId = (id: string): string =>
 
 /** Which business a want took the person's words to mean, when others go by a name like it. */
 export function settledSentence(s: SettledByRules): string {
-  const who = s.testBusiness ? s.name : quotedText(s.name)
+  const who = s.testBusiness
+    ? s.name
+    : `the sandbox business ${quotedText(s.name)}, which no check has verified`
   const others =
     s.copies === 1
       ? "1 other business goes by that name or one like it, and your rules don't name it"
@@ -335,7 +505,10 @@ export interface SellerFacts {
 
 /** What a question says when Avow's answer held only some of the listings. */
 const CUT_SHORT =
-  'Avow lists more offers than one answer holds, so a seller may be among the ones it left out.'
+  'Avow lists more offers than one answer holds, so one may be among those it left out.'
+
+/** What a question says when the agent's rules let it book with anyone. */
+const NO_RULE = 'Your rules name no sellers, so a name alone never settles who is meant.'
 
 /** What the look for sellers may have left out. */
 export type UnseenSellers =
@@ -351,9 +524,13 @@ function unclear(
   named: readonly string[] | null,
   cut: boolean,
 ): WantWordsRefused {
+  // The ones the rules name first, so a crowd of copies never pushes one off the list.
+  const order = [...couldBe].sort(
+    (a, b) => Number(named?.includes(b.businessId)) - Number(named?.includes(a.businessId)),
+  )
   const allowed = (s: SeenSeller) =>
     named === null || named.length === 0 ? null : named.includes(s.businessId)
-  const list = couldBe.slice(0, ASKED_MAX).map((s) => {
+  const list = order.slice(0, ASKED_MAX).map((s) => {
     const rule = allowed(s)
     const words = rule === null ? '' : rule ? ', in your rules' : ', not in your rules'
     return `${sellerChoice(s)}${words}`
@@ -367,8 +544,8 @@ function unclear(
         : `${couldBe.length} sellers could be ${quotedText(said)}.`
   return new WantWordsRefused({
     code: 'want.seller_unclear',
-    detail: `${lead}${cut ? ` ${CUT_SHORT}` : ''} ${NOTHING}. Ask your person which they mean, and never choose for them. ${list.join('; ')}${more > 0 ? `; and ${more} more` : ''}. Then make the same want again with that business ID as seller, and say from that ID in the request's words.`,
-    sellers: couldBe.slice(0, ASKED_MAX).map((s) => ({
+    detail: `${lead}${cut ? ` ${CUT_SHORT}` : ''}${named?.length === 0 ? ` ${NO_RULE}` : ''} ${NOTHING}. Ask your person which they mean, and never choose for them. ${list.join('; ')}${more > 0 ? `; and ${more} more, which your person can name by business ID` : ''}. Then make the same want again with that business ID as seller, and say from that ID in the request's words.`,
+    sellers: order.slice(0, ASKED_MAX).map((s) => ({
       seller: s.businessId,
       name: s.name,
       testBusiness: s.testBusiness,
@@ -391,7 +568,12 @@ function offerWords(v: ServiceOfferVersion, quantity: number): string {
 }
 
 /** Refuses a want whose named seller lists nothing that fits, saying what it does list. */
-export function sellerFitsNothing(want: Want, seller: SeenSeller): WantWordsRefused {
+export function sellerFitsNothing(
+  want: Want,
+  seller: SeenSeller,
+  /** Whether Avow's answer left offers out, so this seller may list one that fits. */
+  cut: boolean,
+): WantWordsRefused {
   const who = seller.testBusiness
     ? seller.name
     : `sandbox business ${quotedText(seller.name)}, which no check has verified,`
@@ -404,7 +586,7 @@ export function sellerFitsNothing(want: Want, seller: SeenSeller): WantWordsRefu
           .join('; ')}.`
   return new WantWordsRefused({
     code: 'want.seller_no_fit',
-    detail: `${who} lists nothing that fits ${want.quantity} of ${quotedText(want.what)} delivered by ${momentWords(want.deliverBy, want.offsetMinutes)} for at most ${formatUsd(want.maxTotal)}. ${NOBODY_ELSE}. ${lists} Tell your person, and ask what to change or whether another seller would do.`,
+    detail: `${cut ? `This agent saw nothing from ${who} that fits` : `${who} lists nothing that fits`} ${want.quantity} of ${quotedText(want.what)} delivered by ${momentWords(want.deliverBy, want.offsetMinutes)} for at most ${formatUsd(want.maxTotal)}. ${cut ? `${CUT_SHORT} ` : ''}${NOBODY_ELSE}. ${lists} Tell your person, and ask what to change or whether another seller would do.`,
   })
 }
 
@@ -412,7 +594,8 @@ export function sellerFitsNothing(want: Want, seller: SeenSeller): WantWordsRefu
  * The one seller a want names, among the ones seen, or a refusal that says why none was settled on.
  * `named` is the sellers the agent's mandate names, when it was read. When the look for sellers was
  * cut short, another may hold the same name unseen, so a name settles only on a seller the mandate
- * names, and otherwise the person is asked.
+ * names, and otherwise the person is asked. They're asked too when the mandate names no seller at
+ * all, since nothing then says which business they know by that name.
  */
 export function settleSeller(
   said: string,
@@ -424,7 +607,8 @@ export function settleSeller(
   const cut = unseen?.kind === 'cut'
   if (found.kind === 'one') {
     const { businessId } = found.seller
-    if (!cut || businessId === said.trim() || named?.includes(businessId)) return found
+    const sure = businessId === said.trim() || named?.includes(businessId) === true
+    if (sure || (!cut && named?.length !== 0)) return found
     throw unclear(said, { kind: 'unclear', exact: 1, couldBe: [found.seller] }, named, cut)
   }
   if (found.kind === 'unclear') throw unclear(said, found, named, cut)

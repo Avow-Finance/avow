@@ -79,6 +79,15 @@ export type WantWords =
 export const restateAnswer = (text: string, reason: WantReason): ToolAnswer =>
   refusedAnswer({ text, structured: { status: 'restate', reason }, isError: true }, reason)
 
+/** What a new want hears when the model didn't say whether its person named a seller, or null. */
+export const sellerUnanswered = (seller: unknown): ToolAnswer | null =>
+  seller !== undefined && seller !== null
+    ? null
+    : restateAnswer(
+        'Say whom your person named to buy from in seller, exactly as they said it, or nobody named when they named no one, since nothing was booked or sent.',
+        'want.seller_missing',
+      )
+
 /** `restateAnswer` for a refusal thrown where the want's fits were read, and null for any other error. */
 export function restateFor(error: unknown): ToolAnswer | null {
   if (!(error instanceof WantWordsRefused)) return null

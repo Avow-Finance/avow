@@ -40,8 +40,11 @@ import { bargainPrices, budgetVersion, opensPrice } from './want-opening.js'
 import { pickOf, type WantPick, type WantPickedHow } from './want-pick.js'
 import { readAskedQuantity, soldByOf, WantWordsRefused } from './want-quantity.js'
 import {
+  type AlsoNamed,
+  alsoNamed,
   type SeenSeller,
   type SettledByRules,
+  seenSellerProblem,
   sellerFitsNothing,
   sellerWordsProblem,
   settledByRules,
@@ -212,6 +215,8 @@ export interface WantRead {
   fits?: number
   /** Set when the name the person gave could be others' too, and the agent's rules settled it. */
   settled?: SettledByRules
+  /** Set when the person's words name a listed seller the agent's rules don't and the want wasn't told of. */
+  alsoNamed?: AlsoNamed
 }
 
 /** What a want found before anything is sent. */
@@ -506,6 +511,8 @@ export async function discoverForWant(
   testSellers: boolean
   /** How the agent's rules settled the seller's name, when others go by one like it. */
   settled: SettledByRules | null
+  /** A listed seller the words name that the rules don't, and the want wasn't told of. */
+  alsoNamed: AlsoNamed | null
   /** The test sellers as the sandbox listed them, which a want's tender reads its tender offers from. */
   sellers: SandboxTestSellers
 }> {
@@ -569,15 +576,24 @@ export async function discoverForWant(
       }
     }
   }
+  // Who the rules name matters only to a want held to its person's words or the seller they named.
+  const heldTo = want.words !== undefined || want.seller !== undefined
+  const rules = heldTo ? ((await deps.mandate?.())?.suppliers ?? null) : null
+  const seen = seenSellers([found, listing], sellers, testNames)
+  const missaid = seenSellerProblem(want, seen, rules)
+  if (missaid) throw new WantWordsRefused(missaid)
   const named =
-    want.seller === undefined
-      ? null
-      : settleSeller(
-          want.seller,
-          seenSellers([found, listing], sellers, testNames),
-          (await deps.mandate?.())?.suppliers ?? null,
-          unseenBy(listing),
-        )
+    want.seller === undefined ? null : settleSeller(want.seller, seen, rules, unseenBy(listing))
+  // The search for this want can be cut before a dear offer of the seller meant, which the look for
+  // sellers may still have shown.
+  for (const version of named?.seller.offers ?? []) {
+    const bargain = fitKind(search, version, now)
+    if (named === null || bargain === null) continue
+    const at = bargain.bargain ? listedSearch(search, version) : search
+    const m = offerMatch(at, version, named.seller.name, now)
+    if (byId.has(m.id)) continue
+    byId.set(m.id, { ...m, version, testBusiness: named.seller.testBusiness, ...bargain })
+  }
   // A fit sold by another unit of time than the one `what` names would count the quantity in it,
   // so 192 of "H100 hour" would book 192 days of an "H100 day", and is left out.
   const ranked = rankOffers([...byId.values()]).filter((c) => {
@@ -585,13 +601,16 @@ export async function discoverForWant(
     const sold = timeUnitOf(c.version.item.name)
     return unit === null || sold === null || sold === unit
   })
-  if (named !== null && ranked.length === 0) throw sellerFitsNothing(want, named.seller)
+  if (named !== null && ranked.length === 0) {
+    throw sellerFitsNothing(want, named.seller, unseenBy(found)?.kind === 'cut')
+  }
   return {
     candidates:
-      want.words === undefined || timed ? ranked : accountedFits(want, want.words, ranked),
+      want.words === undefined || timed ? ranked : accountedFits(want, want.words, ranked, rules),
     listed: found.ok,
     testSellers: sellers.listed,
     settled: named !== null && named.copies > 0 ? settledByRules(named) : null,
+    alsoNamed: alsoNamed(want, seen, rules, named?.seller.businessId ?? null),
     sellers,
   }
 }
@@ -602,13 +621,19 @@ export async function discoverForWant(
  * hour and against a thing sold by the piece as a count. This is the one place every path to an
  * order, a setup or a bargain reads its fits from. When the best fit doesn't account for the
  * words, the want is refused, since that's the one it would act on, and a lower fit that doesn't
- * is left out.
+ * is left out. The best is the best of the sellers the agent's rules name, where one fits.
  */
-function accountedFits(want: Want, words: string, ranked: WantCandidate[]): WantCandidate[] {
-  return ranked.filter((candidate, i) => {
+function accountedFits(
+  want: Want,
+  words: string,
+  ranked: WantCandidate[],
+  rules: readonly string[] | null,
+): WantCandidate[] {
+  const best = ranked.find((c) => rules?.includes(c.version.supplier)) ?? ranked[0]
+  return ranked.filter((candidate) => {
     const read = readAskedQuantity(want, words, soldByOf(candidate.version.item.name))
     if (!('problem' in read)) return true
-    if (i === 0) throw new WantWordsRefused(read.problem)
+    if (candidate === best) throw new WantWordsRefused(read.problem)
     return false
   })
 }
@@ -668,14 +693,28 @@ export function wantChange(
  */
 export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantChoice> {
   const found = await discoverForWant(deps, want, deps.clock())
-  const { listed, testSellers, candidates, settled } = found
+  const { listed, testSellers, candidates, settled, alsoNamed } = found
   return {
     listed,
     testSellers,
     fits: candidates.length,
     ...(settled === null ? {} : { settled }),
+    ...(alsoNamed === null ? {} : { alsoNamed }),
     ...(await chooseAmong(deps, want, found)),
   }
+}
+
+/**
+ * The fits a want checks, at most `WANT_CHECKS_MAX`, best first. Those of the sellers the agent's
+ * rules name take their places before anyone else's, since anyone can list ten cheap offers, and the
+ * rest fill what's left. They're still checked in the ranking's order, so an answer says which
+ * cheaper ones the rules refused.
+ */
+function fitsToCheck(ranked: readonly WantCandidate[], rules: readonly string[]): WantCandidate[] {
+  const named = ranked.filter((c) => rules.includes(c.version.supplier))
+  const others = ranked.filter((c) => !rules.includes(c.version.supplier))
+  const taken = new Set([...named, ...others].slice(0, WANT_CHECKS_MAX))
+  return ranked.filter((c) => taken.has(c))
 }
 
 /** `chooseForWant` once the offers that fit were read. */
@@ -694,7 +733,8 @@ async function chooseAmong(
   // The fits every limit passes that the mandate hands to a person, each with its refusal while
   // another fit passes without one.
   const handed = new Map<PassedOver, Passing>()
-  for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
+  const { suppliers: rules } = await deps.mandate()
+  for (const candidate of fitsToCheck(found.candidates, rules)) {
     const builtAt = deps.clock()
     // A fit to bargain for is checked at the agent's opening, the terms it would sign first.
     const opening = candidate.bargain
@@ -814,7 +854,9 @@ async function chooseAmong(
     }
   }
   let blocked: WantBlocked | null = null
-  for (const passed of passedOver) {
+  // A change for a seller the rules already name comes before one that would add a stranger.
+  const inRules = (p: PassedOver) => rules.includes(p.candidate.version.supplier)
+  for (const passed of [...passedOver.filter(inRules), ...passedOver.filter((p) => !inRules(p))]) {
     if (passed.change === null) continue
     const lifted = await liftFor(
       deps,

@@ -34,7 +34,7 @@ import {
   wantReceipt,
 } from '../sandbox/want.js'
 import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
-import { settledSentence } from '../sandbox/want-seller.js'
+import { alsoNamedSentence, settledSentence } from '../sandbox/want-seller.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -74,6 +74,15 @@ export interface WantInput {
   /** Who the person said to buy from, in their words, when they said so. */
   seller?: unknown
 }
+
+/** What `seller` says when the person named nobody, which the MCP tool needs said. */
+export const NOBODY_NAMED = 'nobody named'
+
+/** The seller a tool's `seller` gives, or undefined for none given or nobody named. */
+export const sellerGiven = (seller: unknown): unknown =>
+  typeof seller === 'string' && seller.trim().toLowerCase() === NOBODY_NAMED
+    ? undefined
+    : (seller ?? undefined)
 
 /** Every field a want needs, in the order an answer names the missing ones. */
 export const WANT_FIELDS = ['what', 'quantity', 'deliver_by', 'max_total'] as const
@@ -561,6 +570,12 @@ export function bookedTermsLines(
   ]
 }
 
+/** What a want says of its seller before the rest: which business a shared name took, and any it left. */
+export const sellerLines = ({ settled, alsoNamed }: WantChoice): string[] => [
+  ...(settled ? [settledSentence(settled)] : []),
+  ...(alsoNamed ? [alsoNamedSentence(alsoNamed)] : []),
+]
+
 /** What a want booked, with the reserve first, then the links, then what, for how much and the way out. */
 export function bookedLines(
   choice: Extract<WantChoice, { kind: 'book' }>,
@@ -779,8 +794,7 @@ export function wantOutcomeLines(
   now: bigint,
 ): string[] {
   if (outcome.kind !== 'booked') {
-    const said = outcome.settled ? [settledSentence(outcome.settled)] : []
-    return [...said, ...unsentLines(outcome, want)]
+    return [...sellerLines(outcome), ...unsentLines(outcome, want)]
   }
   const { choice } = outcome
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
