@@ -8,6 +8,7 @@ import {
   type ThreadOrder,
   threadStateAt,
 } from '@avow-finance/spec'
+import type { Address, Hex } from 'viem'
 import { json, wire } from './agent-folder.js'
 import { deployment, LOCK } from './sandbox-business.js'
 
@@ -19,8 +20,12 @@ const now = () => BigInt(Math.floor(Date.now() / 1000))
 /**
  * Avow's mailbox for one thread order a business opens, on the paths a thread order takes. It keeps
  * a move only when the thread takes it, and moves the order on as each side reports, as Avow's does.
+ * `held` is the account and mandate Avow holds for the buyer, where a test checks them.
  */
-export function threadMailbox(buyer: string) {
+export function threadMailbox(
+  buyer: string,
+  held: { account: Address; mandateHash: Hex } = { account: LOCK, mandateHash: MANDATE },
+) {
   let order: ThreadOrder | null = null
   const reported: unknown[] = []
   const domain = { chainId: deployment.chainId, verifyingContract: LOCK }
@@ -43,7 +48,7 @@ export function threadMailbox(buyer: string) {
         orderId: request.orderId,
         thread: {
           base: request.base,
-          buyer: { businessId: buyer, mandateHash: MANDATE },
+          buyer: { businessId: buyer, mandateHash: held.mandateHash },
           settlement: {
             arbiter: deployment.arbiter,
             day90SupplierShareBps: deployment.day90SupplierShareBps,
@@ -52,10 +57,10 @@ export function threadMailbox(buyer: string) {
         },
         buyer: {
           businessId: buyer,
-          account: LOCK,
+          account: held.account,
           lock: LOCK,
           chainId: deployment.chainId,
-          mandateHash: MANDATE,
+          mandateHash: held.mandateHash,
         },
         requestedAt: now(),
         status: 'open',
