@@ -2317,7 +2317,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         ...(o.screenUrl === undefined ? {} : { screenUrl: o.screenUrl }),
         fetch: context.send,
       }),
-    check: (o) => checkBuyer({ ...o, forPerson: true }),
+    check: checkBuyer,
     mandate: async () => (await buyerAgent()).mandate.message,
     ceilings: () => readSetupCeilings(deployment, context.send),
     agentKey: async () => (await buyerAgent()).mandate.message.agentKey,
@@ -2384,8 +2384,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       }
       // A want already bought runs no tender. One this folder posted before is carried on above.
       await intents.before({ words: w.what, quantity: w.quantity }, { ...intent, ...saidOf(w) })
-      // An award passes over a bid the mandate hands to a person, so no such seller is invited.
-      const plan = await planWantTender({ ...wantDeps, check: checkBuyer }, w)
+      const plan = await planWantTender(wantDeps, w)
       if (!plan) {
         if (earlier) await saveWantTender(store, null)
         return null
