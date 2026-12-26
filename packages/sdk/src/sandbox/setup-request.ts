@@ -39,6 +39,7 @@ import {
   setupBusinessMissing,
   setupBusinessName,
   setupCeilingProblem,
+  setupCountryProblem,
   setupHash,
   setupOfferedBudgetProblem,
   setupOptionFor,
@@ -675,9 +676,11 @@ export function askPriceProblem(
 export class SetupProposalRefused extends Error {
   readonly reason: SetupProblem['code']
   constructor(problem: SetupProblem) {
-    super(
-      `Avow would refuse this setup, so it wasn't sent. ${problem.detail}. Propose a limit within it, from what your person or the task needs. Once the business exists, its administrator can change the agent's limits from the console.`,
-    )
+    const next =
+      problem.code === 'setup.over_ceiling'
+        ? " Propose a limit within it, from what your person or the task needs. Once the business exists, its administrator can change the agent's limits from the console."
+        : ''
+    super(`Avow would refuse this setup, so it wasn't sent. ${problem.detail}.${next}`)
     this.name = 'SetupProposalRefused'
     this.reason = problem.code
   }
@@ -827,6 +830,9 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   if (await loadAgentItem(store)) {
     throw new Error('This folder already has an agent. Set up a new agent from a fresh folder.')
   }
+  // A country that names none is refused before anything is read, made or sent.
+  const country = o.proposal ? setupCountryProblem(o.proposal.business) : null
+  if (country) throw new SetupProposalRefused(country)
   const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
   const held = await loadSetupItem(store)
   if (!held && !o.proposal) {

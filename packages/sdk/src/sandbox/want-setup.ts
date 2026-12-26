@@ -39,6 +39,7 @@ import {
   setupBudgetEnd,
   setupBudgetWeeklyDefault,
   setupCeilingProblem,
+  setupCountryProblem,
   setupDailyLimitProblem,
   setupOfferedBudgetProblem,
   setupOptionsOf,
@@ -71,6 +72,7 @@ import {
   readSetupStanding,
   type SetupCallOptions,
   type SetupProposal,
+  SetupProposalRefused,
   type SetupStanding,
   savedSetup,
   setupAskingKey,
@@ -926,7 +928,8 @@ export const WANT_DIRECTORY_NEEDS_AUTHORITY =
 
 /**
  * `chooseForSetup` against the sandbox: its test sellers and the setup ceilings it publishes. Avow
- * checks the ceilings again when it takes the setup.
+ * checks the ceilings again when it takes the setup. A draft that names no real country is refused
+ * first, before a key is made or a seller is asked.
  */
 export async function proposeForWant(
   want: Want,
@@ -945,6 +948,8 @@ export async function proposeForWant(
     store?: SandboxStore
   } = {},
 ): Promise<WantSetupChoice> {
+  const country = setupCountryProblem(draft.business)
+  if (country) throw new SetupProposalRefused(country)
   const send = o.fetch ?? processFetch
   const screenUrl = o.screenUrl ?? SANDBOX_SCREEN_URL
   const deployment = () => loadSandboxDeployment(screenUrl, send)
