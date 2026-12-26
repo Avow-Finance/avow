@@ -33,7 +33,6 @@ import {
   sellerMandateTermsJson,
   serviceOfferQuote,
   TEST_BUSINESS_LABEL,
-  threadStateAt,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -123,8 +122,8 @@ import {
 import { wantBooking } from './mcp-want.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
-import { readSearchInput, searchSentences } from './offer-search.js'
-import { NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
+import { readSearchInput, STRANGERS_WORDS, searchSentences } from './offer-search.js'
+import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
 import {
   bookingSentence,
   declineSentence,
@@ -141,7 +140,7 @@ import {
   unfinishedFor,
 } from './services.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
-import { threadFacts, threadMoves } from './thread-facts.js'
+import { threadFacts, threadMoves, threadStanding } from './thread-facts.js'
 import { sellerThreadLines, sellThreadTool, threadMoveTools } from './thread-tools.js'
 import { sendable, type ToolAnswer, usd } from './tool-answer.js'
 import { listedTool } from './tool-description.js'
@@ -1136,7 +1135,7 @@ export function mcpAgentOn(host: McpHost) {
     if (!waits) return { lead: `Request ${request.id} asks your business to ${what}.`, opened }
     return {
       lead: opened
-        ? `Opened the page where your person approves this with their passkey, in the default browser on this computer. It asks your business to ${what}. If they don't see it, send them this link, which grants nothing by itself: ${link}`
+        ? `Opened the page where your person approves this with their passkey, in the default browser on this computer. It asks your business to ${what}. ${linkToo(link)}`
         : `Send your person this link, where they approve with their passkey: ${link}. It asks your business to ${what}, and the link grants nothing by itself.`,
       opened,
     }
@@ -1609,7 +1608,7 @@ export function mcpAgentOn(host: McpHost) {
         ? {
             listed: true,
             amountsIn: AMOUNTS_IN,
-            ...(ids ? { howToUse: ids } : {}),
+            ...(ids ? { howToUse: `${ids} ${STRANGERS_WORDS}` } : {}),
             ...wireFacts(outcome.result),
           }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
@@ -2154,9 +2153,9 @@ export function mcpAgentOn(host: McpHost) {
     const state =
       order.status === 'reserved' || order.status === 'accepted'
         ? order.status
-        : threadStateAt(order.thread, BigInt(Math.floor(Date.now() / 1000))).status
+        : threadStanding(order)
     return {
-      text: `Thread ${orderId} on ${quotedText(order.thread.base.item.name)} from ${order.thread.base.supplier} stands ${state}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
+      text: `Thread ${orderId} on ${quotedText(order.thread.base.item.name)} from ${order.thread.base.supplier} stands ${threadStanding(order)}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
       structured: {
         order: orderId,
         status: state,

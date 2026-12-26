@@ -374,7 +374,7 @@ export function relayLines(
         ]
       : []),
     opened
-      ? `The page is open in your browser, so ${next.charAt(0).toLowerCase()}${next.slice(1)} there with your passkey once it shows that pairing code.`
+      ? `${next} on the page now open on your computer, or at ${s.link}, once it shows that pairing code.`
       : `${next} at ${s.link} once it shows pairing code ${s.pairingCode}.`,
     linkApprovesNothing(booked ? options.map((o) => o.candidate) : [candidate]),
   ]
@@ -501,11 +501,6 @@ export function proposedLines(
     send,
     relay.join('\n'),
     [
-      ...(opened
-        ? [
-            `If they don't see the page, send them this link, which grants nothing by itself: ${s.link}`,
-          ]
-        : []),
       'The rest is for you.',
       ...setupFactLines(choice, want, s),
       ...withdrawnWords(choice.withdrawn),

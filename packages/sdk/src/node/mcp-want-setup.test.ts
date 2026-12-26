@@ -434,7 +434,7 @@ describe('a want from an agent whose person has no business', () => {
     )
     expect(asked.text).toMatch(/This deal lapses at .+, and this agent has to ask again/)
     expect(asked.text).toMatch(
-      /The page is open in your browser, so approve it there with your passkey once it shows that pairing code/,
+      /Approve it on the page now open on your computer, or at https:\/\/testnet\.avow\.finance\/#setup-[0-9a-f]{32}, once it shows that pairing code/,
     )
     // The link stays in case the window opened where the person can't see it.
     expect(asked.text).toContain(`#setup-${'ab'.repeat(16)}`)

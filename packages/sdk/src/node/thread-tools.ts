@@ -7,7 +7,6 @@ import {
   THREAD_PROPOSALS_MAX,
   THREAD_SECONDS,
   type ThreadOrder,
-  threadStateAt,
 } from '@avow-finance/spec'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
@@ -25,7 +24,7 @@ import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { OFFER_ID_PROPERTY } from './offer-by-id.js'
 import { threadReceipt } from './services.js'
-import { MOVE_AS_AGREED, threadFacts } from './thread-facts.js'
+import { MOVE_AS_AGREED, threadFacts, threadStanding } from './thread-facts.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -181,9 +180,8 @@ export function readProposalArgs(args: Record<string, unknown>): {
 /** Where a thread stands after a move, in the words a tool answers with. */
 export function stands(order: ThreadOrder): string {
   const head = order.thread.moves.at(-1)?.move
-  const state = threadStateAt(order.thread, BigInt(Math.floor(Date.now() / 1000))).status
   const terms = head ? `${head.quantity} at ${formatUsd(head.unitPrice)} a unit` : ''
-  return `Thread ${order.orderId} stands ${state}, its last move ${terms}.`
+  return `Thread ${order.orderId} stands ${threadStanding(order)}, its last move ${terms}.`
 }
 
 /** What a refusal says of the check that made it. */

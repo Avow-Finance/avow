@@ -125,12 +125,13 @@ function clockWords(at: Date): string {
 }
 
 /**
- * A moment beside a line that already names the zone, as short as it reads safely, such as "1:24 pm
- * today" or "5:00 pm on Fri 11 Dec". The day is the person's, by the same offset.
+ * A moment as short as it reads safely, such as "1:24 pm today (UTC+9)" or "5:00 pm on Fri 11 Dec
+ * (UTC+9)". The offset is the one the person gave for a later day, and their clock may show another
+ * now, before a change to or from summer time, so the time never goes without it.
  */
 export function nearMomentWords(unix: bigint, now: bigint, offsetMinutes = 0): string {
   const at = () => offsetMinutes
   const ahead = dayOf(unix, at) - dayOf(now, at)
   const day = ahead === 0 ? 'today' : ahead === 1 ? 'tomorrow' : `on ${dateWords(dayOf(unix, at))}`
-  return `${clockWords(new Date((Number(unix) + offsetMinutes * 60) * 1000))} ${day}`
+  return `${clockWords(new Date((Number(unix) + offsetMinutes * 60) * 1000))} ${day} (${zoneWords(offsetMinutes)})`
 }

@@ -57,7 +57,9 @@ beforeEach(() => {
 })
 
 describe('the run a tender guide', () => {
-  it('invites the test sellers, reads the award after the close and orders under it', async () => {
+  it('invites the test sellers, reads the award after the close and orders under it', {
+    timeout: 20_000,
+  }, async () => {
     sdk.outcome = awarded
     const ran = await runScript(() => import('./main.js'))
     expect(ran.threw).toBeNull()

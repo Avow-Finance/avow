@@ -177,7 +177,7 @@ describe('the lines a person reads before they open the setup page', () => {
       false,
     )
     expect(relay).toEqual([
-      'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today, $76.80 held.',
+      'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today (UTC+9), $76.80 held.',
       'Approve it at https://example.test/#setup-x once it shows pairing code AB-12.',
       'The link approves nothing by itself, and a test business delivers and bills nothing.',
     ])
@@ -193,8 +193,8 @@ describe('the lines a person reads before they open the setup page', () => {
       SETUP,
     )
     expect(relay).toEqual([
-      'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today, $76.80 held.',
-      'Tinderbrook Compute (test business), $397.44 (listed $441.60), delivered by 6:00 pm today, $79.49 held.',
+      'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today (UTC+9), $76.80 held.',
+      'Tinderbrook Compute (test business), $397.44 (listed $441.60), delivered by 6:00 pm today (UTC+9), $79.49 held.',
       'Pick one at https://example.test/#setup-x once it shows pairing code AB-12.',
       'The link approves nothing by itself, and test businesses deliver and bill nothing.',
     ])
@@ -230,7 +230,7 @@ describe('the lines a person reads before they open the setup page', () => {
       const opened = relayFor(bargain ? listed : h100({}), true, bargain, true)
       expect(opened).toHaveLength(sent.length)
       expect(opened.at(-2)).toMatch(
-        /^The page is open in your browser, so approve .+ once it shows/,
+        /^Approve .+ on the page now open on your computer, or at https:\S+, once it shows/,
       )
       expect(opened.filter((_, i) => i !== opened.length - 2)).toEqual(
         sent.filter((_, i) => i !== sent.length - 2),

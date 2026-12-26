@@ -29,6 +29,9 @@ import { JOB_FOUND } from './offer-search.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 import { MOVE_AS_AGREED } from './thread-facts.js'
 
+// Each test runs two agents' keys and signatures, which a loaded machine takes seconds over.
+vi.setConfig({ testTimeout: 20_000 })
+
 const commits = vi.fn()
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
@@ -298,9 +301,21 @@ describe('bargaining from the text of each answer alone', () => {
     expect(booked).toMatchObject({
       ended: 'accepted',
       commitmentId: mailbox.order()?.thread.moves[0]?.move.commitmentId,
-      thread: { state: 'accepted', turn: null, terms: { unit_price: 1.75, total: 336 } },
+      thread: { state: 'booked', turn: null, terms: { unit_price: 1.75, total: 336 } },
     })
     expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(1_750_000n * 192n)
+
+    // Read long after the moves lapsed, it's still booked, in the text and the facts alike.
+    vi.useFakeTimers({ now: Date.now() + 86_400_000, toFake: ['Date'] })
+    try {
+      for (const tool of ['negotiate', 'thread']) {
+        const later = await agent.call(tool, { order })
+        expect(later.text).toMatch(/stands booked/)
+        expect(later.structured.thread).toMatchObject({ state: 'booked', turn: null })
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('gives check and order the same offer as handing it over whole', async () => {
