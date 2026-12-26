@@ -73,9 +73,10 @@ import {
   sandboxServices,
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
-import type { SandboxSupplier } from '../sandbox/store.js'
+import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { waitingBooking } from '../sandbox/waiting-bookings.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
 import { unnamedAgentIn } from './agent-name.js'
@@ -726,7 +727,7 @@ export function mcpAgentOn(host: McpHost) {
     const quantity = args.quantity === undefined ? 1 : args.quantity
     if (typeof quantity !== 'number') throw new RangeError('The quantity is a number of units')
     const agent = await open('check')
-    const answer = await agent.checkOrder({ offer, quantity })
+    const answer = await agent.checkOrder({ offer, quantity, forPerson: true })
     const dollars = (micros: bigint | null) => (micros === null ? null : Number(micros) / 1_000_000)
     const amounts = answer.amounts && {
       needed: dollars(answer.amounts.needed),
@@ -747,6 +748,9 @@ export function mcpAgentOn(host: McpHost) {
       return {
         text: [
           `Ordering ${what} would pass now, and nothing was ordered.`,
+          ...(answer.needsAdministrator
+            ? ['Your mandate asks your person before this one, so an order of it waits on them.']
+            : []),
           `It would reserve ${usd(amounts?.needed ?? null)}, which is what your mandate's reserve limits count. The price is ${usd(price)}, paid outside the lock.`,
           priceLimitSentence(amounts?.pricePerCommitment?.limit ?? null),
           ...periodSentenceOf(amounts?.pricePerPeriod ?? null),
@@ -755,6 +759,7 @@ export function mcpAgentOn(host: McpHost) {
         ].join(' '),
         structured: {
           status: 'would_pass',
+          ...(answer.needsAdministrator ? { needsAdministrator: true } : {}),
           ...shared,
           unchecked: [...SERVICE_PREFLIGHT_UNCHECKED],
         },
@@ -1504,12 +1509,15 @@ export function mcpAgentOn(host: McpHost) {
 
   /** Carries on the order or the thread a request asked about, or null when the folder keeps none. */
   async function carryBooking(requestId: string): Promise<ToolAnswer | null> {
-    const { request } = await agentRequest(requestId, {
-      store,
-      ...(options.fetch ? { fetch: options.fetch } : {}),
-    })
-    if (request.kind !== 'booking' || request.terms.terms.template === GPU_RESERVATION) return null
-    const id = request.terms.commitmentId.toLowerCase()
+    const item = await loadAgentItem(store)
+    const domain = item && {
+      chainId: item.business.chainId,
+      verifyingContract: item.business.lock,
+    }
+    // The folder keeps what each request asked about, so a GPU booking is funded as it always was.
+    const kept = domain && (await waitingBooking(store, domain, requestId))
+    if (!kept || kept.terms.template === GPU_RESERVATION) return null
+    const id = kept.agreement.message.commitmentId.toLowerCase()
     const mine = await services()
     const sent = (await mine.unfinished()).find((r) => r.commitmentId.toLowerCase() === id)
     if (sent) return order({ order: sent.orderId })

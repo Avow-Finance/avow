@@ -75,12 +75,12 @@ export type CardOption = {
 }
 
 /**
- * What a card or an answer says of a reserve the mandate hands to a person that reached no person,
- * as with an order of a service, which can't be put to one yet. A GPU booking goes to the
- * administrator instead, and this is what's said when one arrives without their approval.
+ * What a card or an answer says of a reserve the mandate hands to a person that reached no person.
+ * A booking goes to the administrator instead, and this is what's said when one arrives without
+ * their approval.
  */
 export const HANDED_TO_PERSON =
-  "Your mandate asks your administrator before a booking this size, and this one wasn't put to them, so nothing was booked. A smaller booking can pass, a GPU booking can be confirmed again to ask them, or your administrator can change the mandate."
+  "Your mandate asks your administrator before a booking this size, and this one wasn't put to them, so nothing was booked. A smaller booking can pass, or book it again to ask them about this one."
 
 /** What a card says of an option the mandate hands to the administrator. */
 export const ASKS_ADMINISTRATOR =
