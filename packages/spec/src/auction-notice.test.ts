@@ -451,7 +451,7 @@ describe('the versions the new messages leave alone', () => {
     expect(MESSAGE_VERSIONS.SealedBid).toBe('1')
     expect(SUPPORTED_MESSAGE_VERSIONS.NegotiationMove).toEqual(['1'])
     expect(SUPPORTED_MESSAGE_VERSIONS.TermsAgreement).toEqual(['1', '2'])
-    expect(SUPPORTED_MESSAGE_VERSIONS.Mandate).toEqual(['1', '2', '3', '4'])
+    expect(SUPPORTED_MESSAGE_VERSIONS.Mandate).toEqual(['1', '2', '3', '4', '5'])
     expect(SUPPORTED_MESSAGE_VERSIONS.SellerMandate).toEqual(['1', '2'])
   })
 })

@@ -1,6 +1,8 @@
 import {
   buyerStoppedSentence,
   type JobBuyer,
+  MANDATE_VERSIONS_HEADER,
+  MANDATE_VERSIONS_SAID,
   type MandateChain,
   type SandboxDeployment,
   type SupplierProfile,
@@ -282,6 +284,8 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         key: signingRequestKey(signing),
         retryFor: 120n,
         fetch: send,
+        // Avow holds back a quote for a mandate the seller couldn't read once it's funded.
+        headers: { [MANDATE_VERSIONS_HEADER]: MANDATE_VERSIONS_SAID },
       })
     : null
   const needSupplier = () => {

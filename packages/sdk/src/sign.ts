@@ -3,6 +3,7 @@ import {
   type HashSigner,
   type HumanApproval,
   humanApprovalTypedData,
+  isAskPriceTypedData,
   isPeriodTypedData,
   isPriceTypedData,
   isReplacementTypedData,
@@ -72,15 +73,17 @@ export async function signMandate(
   }
   const td = mandateTypedData(mandate, d)
   // Every branch makes the same call, since viem types its argument by one table.
-  const signature = isPeriodTypedData(td)
+  const signature = isAskPriceTypedData(td)
     ? await signer.signTypedData(td)
-    : isPriceTypedData(td)
+    : isPeriodTypedData(td)
       ? await signer.signTypedData(td)
-      : isReplacementTypedData(td)
+      : isPriceTypedData(td)
         ? await signer.signTypedData(td)
-        : await signer.signTypedData(td)
-  // The envelope carries the version the typed data signed at, which the limits on the price and
-  // `replaces` decided.
+        : isReplacementTypedData(td)
+          ? await signer.signTypedData(td)
+          : await signer.signTypedData(td)
+  // The envelope carries the version the typed data signed at, which the limits on the price, the
+  // price it asks above and `replaces` decided.
   return { ...envelope('Mandate', d, mandate, signature), schemaVersion: td.domain.version }
 }
 

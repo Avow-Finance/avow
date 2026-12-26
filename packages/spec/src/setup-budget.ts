@@ -403,7 +403,9 @@ export function setupWeeklyTotalBounds(amount: bigint): {
  * Which choices a deployment's setups may offer beside a booking. `budget` says whether Avow takes
  * a setup that offers a budget, and `options` whether it takes one that offers several bookings to
  * pick from, as `alternatives`. `businessOptional` says whether it takes one whose agent left out the
- * business's name or country, which its setup page then fills in. A deployment that serves no such
+ * business's name or country, which its setup page then fills in. `askAbovePrice` says whether its
+ * pages show the price a mandate asks above, so whether an agent may propose one in a setup or a
+ * connect request, or ask to change one. A deployment that serves no such
  * answer, or one that can't be read, takes none of them, so the SDK offers one booking, allowed
  * once, there, and asks its person for the name and country before it proposes.
  */
@@ -411,6 +413,7 @@ export interface SetupChoices {
   readonly budget: boolean
   readonly options: boolean
   readonly businessOptional: boolean
+  readonly askAbovePrice: boolean
 }
 
 /** What a deployment takes when it says nothing: one booking, allowed once, for a business named. */
@@ -418,18 +421,21 @@ export const NO_SETUP_CHOICES: SetupChoices = {
   budget: false,
   options: false,
   businessOptional: false,
+  askAbovePrice: false,
 }
 
 /**
  * The choices as a deployment publishes them at `SANDBOX_PATHS.setupChoices`. The reader is
  * lenient, leaving out any field it doesn't know, so a deployment can add a choice later without
- * an SDK from before it reading the answer as unreadable. `options` and `businessOptional` joined
- * after `budget`, so a deployment from before either says nothing of it, which reads as false.
+ * an SDK from before it reading the answer as unreadable. `options`, `businessOptional` and
+ * `askAbovePrice` joined after `budget`, so a deployment from before one says nothing of it, which
+ * reads as false.
  */
 export const setupChoicesJson = z.object({
   budget: z.boolean(),
   options: z.boolean().optional(),
   businessOptional: z.boolean().optional(),
+  askAbovePrice: z.boolean().optional(),
 })
 
 /** Reads a deployment's setup choices, as `NO_SETUP_CHOICES` when the answer doesn't read. */
@@ -440,6 +446,7 @@ export function parseSetupChoices(json: unknown): SetupChoices {
         budget: read.data.budget,
         options: read.data.options === true,
         businessOptional: read.data.businessOptional === true,
+        askAbovePrice: read.data.askAbovePrice === true,
       }
     : NO_SETUP_CHOICES
 }

@@ -68,6 +68,16 @@ export const MANDATE_PRICE_VERSION = '3'
 export const MANDATE_PERIOD_VERSION = '4'
 
 /**
+ * The domain version of a mandate that asks a person about a booking priced above an amount, first
+ * or replacement, with or without a price limit or a limit over a period. It carries
+ * `priceCapPerCommitment` and `pricePeriodLimit`, each zero when the mandate has none,
+ * `approvalAbovePrice`, and `replaces` as the zero hash for a first mandate. A mandate without the
+ * rule signs at version 1, 2, 3 or 4 exactly as before, and a reader from before the rule refuses
+ * this version rather than read a mandate that asks as one that doesn't.
+ */
+export const MANDATE_ASK_PRICE_VERSION = '5'
+
+/**
  * The domain version of a terms agreement that names the seller's mandate the supplier's agent
  * agreed under. An agreement that names none keeps version 1 byte for byte, so every sale made
  * under no seller's mandate signs and reads exactly as before.
@@ -117,6 +127,7 @@ export const SUPPORTED_MESSAGE_VERSIONS: { readonly [T in VersionedType]: readon
     MANDATE_REPLACEMENT_VERSION,
     MANDATE_PRICE_VERSION,
     MANDATE_PERIOD_VERSION,
+    MANDATE_ASK_PRICE_VERSION,
   ],
   SellerMandate: [MESSAGE_VERSIONS.SellerMandate, SELLER_MANDATE_NEGOTIABLE_VERSION],
   SellerKeyRevocation: [MESSAGE_VERSIONS.SellerKeyRevocation],
@@ -167,8 +178,9 @@ export const COMMITMENT_RECORD_VERSION = '3'
  * The version of the mandate check in `checkMandate`, recorded on every decision. Version 2 holds a
  * commitment's price to the mandate's price limit, when it has one. Version 3 holds what the agent
  * committed within the mandate's rolling window, with this commitment, to its limit over a period.
+ * Version 4 hands a booking priced above the mandate's `approvalAbovePrice` to a person.
  */
-export const POLICY_VERSION = 'mandate-check/3'
+export const POLICY_VERSION = 'mandate-check/4'
 
 /** The version of the seller's mandate check in `checkSellerMandate`, for a decision to record. */
 export const SELLER_POLICY_VERSION = 'seller-mandate-check/1'

@@ -12,7 +12,8 @@ import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain } from './eip712.js'
 import { COUNTRY_CODE } from './fields.js'
 import { hexBytes, u64, u256 } from './json-fields.js'
-import { isPricePeriodLimit } from './mandate.js'
+import { isPricePeriodLimit, neverAsksProblem } from './mandate.js'
+import { agentReadsAskPrice, readsMandateVersionsJson } from './mandate-reading.js'
 import type { ReasonCode } from './reasons.js'
 import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
 import { type SetupAsked, setupAskedJson, setupAskedProblem } from './setup-asked.js'
@@ -106,6 +107,12 @@ const proposalFields = {
   /** The network the setup is for, as its chain id. Avow takes a setup only for its own chain. */
   chainId: z.number().int().positive(),
   ...proposalShape,
+  /**
+   * The mandate versions the agent reads, which it says only where the deployment's setup choices
+   * say `askAbovePrice`, so an absent field leaves the terms hashing as before. It's for the page and
+   * Avow, as `agentReadsAskPrice` says, and is no limit a person approves.
+   */
+  readsMandateVersions: readsMandateVersionsJson.optional(),
   /**
    * The one booking the setup approves beside its buyer's mandate, or absent for a setup that
    * approves ongoing authority alone. An absent field leaves the terms hashing as before.
@@ -225,7 +232,8 @@ export const setupApprovedHash = (approved: SetupApproved): Hex =>
  *
  * A limit over a period has no ceiling of its own. Leaving it out is always allowed, and one that's
  * there only narrows what the mandate allows, so a ceiling on it would refuse a tighter mandate and
- * pass a looser one. The key's daily limit is what holds what an agent moves over time.
+ * pass a looser one. The key's daily limit is what holds what an agent moves over time. The price
+ * a mandate asks above has none for the same reason, since a mandate without one asks less.
  */
 export interface SetupCeilings {
   /** The most a buyer's mandate may allow for one commitment, in base units. */
@@ -481,7 +489,8 @@ export interface SetupTermsToCheck {
 /**
  * Why the mandates a setup proposes or approves can't stand at `now`, or null when they can. A
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
- * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
+ * ends after `now`, and holds any limit over a period to one that can stand. A price it asks above
+ * is above zero and could ask, as `neverAsksProblem` reads it. A seller's mandate
  * binds a signing key other than the agent's own key. A booking, when there is one, stands beside
  * them as `setupBookingProblem` reads it, and a firm quote it carries is for exactly that booking
  * and the agent's key, as `firmQuoteProblem` reads it, refused with its own `firm_quote.*` or
@@ -515,6 +524,11 @@ export function setupTermsProblem(
     if (b.expiry <= c.now) return no("The buyer's mandate ends after now")
     if (b.pricePeriodLimit !== null && !isPricePeriodLimit(b.pricePeriodLimit)) {
       return no('The limit over a period is an amount above zero over a window that can stand')
+    }
+    if (b.approvalAbovePrice !== undefined) {
+      if (b.approvalAbovePrice <= 0n) return no('The price it asks above is above zero')
+      const never = neverAsksProblem(b)
+      if (never) return no(never)
     }
   }
   const s = t.seller
@@ -624,13 +638,21 @@ function alternativeProblem(
  * person can't change.
  */
 export function setupApprovedProblem(
-  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives'>,
+  proposed: Pick<
+    SetupTerms,
+    'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives' | 'readsMandateVersions'
+  >,
   approved: SetupApproved,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.approval_mismatch', detail })
   if (approved.buyer !== null && proposed.buyer === null) {
     return no("The agent didn't propose a buyer's mandate")
+  }
+  if (approved.buyer?.approvalAbovePrice !== undefined && !agentReadsAskPrice(proposed)) {
+    return no(
+      "The agent's software can't read a mandate that asks above a price, so it has to update first",
+    )
   }
   if (approved.seller !== null && proposed.seller === null) {
     return no("The agent didn't propose a seller's mandate")

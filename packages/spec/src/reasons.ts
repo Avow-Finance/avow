@@ -126,7 +126,7 @@ export const REASON_CODES = {
     "The new mandate doesn't name the agent's current mandate as the one it replaces, or one in the agent's chain of mandates doesn't name the one before it",
   'mandate.change_pending':
     "The agent's limits just changed, and Avow approves under the new ones once every approval given under the old ones has expired, which takes at most a few minutes, so send it again then",
-  'approval.human_required': 'The mandate asks the administrator to approve this reserve',
+  'approval.human_required': 'The mandate asks the administrator to approve this booking',
   'slice.invalid':
     "The slice isn't well formed: its limits conflict, or it names a worker's key that is the issuer's or the account's, or a signer that is neither",
   'slice.widens':

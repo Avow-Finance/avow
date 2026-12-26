@@ -2,8 +2,10 @@ import {
   type ApprovalRequest,
   approvalTermsHash,
   describeReason,
+  MANDATE_VERSIONS_READ,
   NO_SETUP_CEILINGS,
   NO_SETUP_CHOICES,
+  neverAsksProblem,
   pairingCode,
   parseApprovalRequest,
   parseSetupCeilings,
@@ -446,6 +448,8 @@ async function askOf(
   proposal: SetupProposal,
   keys: { agentKey: Address; signingHex: Hex | undefined },
   deployment: SandboxDeployment,
+  /** The mandate versions this agent reads, where Avow asks agents to say so. */
+  reads: readonly string[] | undefined,
 ) {
   const signer = keys.signingHex ? privateKeyToAccount(keys.signingHex) : null
   const seller =
@@ -468,6 +472,7 @@ async function askOf(
       buyer: proposal.buyer,
       seller,
       reasons: proposal.reasons,
+      ...(reads ? { readsMandateVersions: [...reads] } : {}),
       ...(proposal.booking ? { booking: proposal.booking } : {}),
       ...(proposal.asked ? { asked: proposal.asked } : {}),
       ...(proposal.budget ? { budget: proposal.budget } : {}),
@@ -641,6 +646,31 @@ export function setupBusinessNeeded(
   return choices.businessOptional ? null : new SetupBusinessNeeded(missing, 'deployment')
 }
 
+/** Why a deployment takes no price to ask above, or null when it does or its choices are unread. */
+export const askPriceUnavailable = (choices: SetupChoices | null): SetupProblem | null =>
+  choices?.askAbovePrice === false
+    ? {
+        code: 'approval_request.kind_unavailable',
+        detail: 'This Avow deployment takes no price to ask above yet, as its setup choices say',
+      }
+    : null
+
+/**
+ * Why a price a proposal asks above can't be sent, or null when it can: the deployment
+ * says it doesn't take one, or beside the limits named it could never ask. Choices that couldn't be
+ * read say neither, so Avow decides then.
+ */
+export function askPriceProblem(
+  b: Pick<SetupBuyer, 'approvalAbovePrice' | 'priceLimit' | 'pricePeriodLimit'> | null,
+  choices: SetupChoices | null,
+): SetupProblem | null {
+  if (b?.approvalAbovePrice === undefined) return null
+  const unavailable = askPriceUnavailable(choices)
+  if (unavailable) return unavailable
+  const never = neverAsksProblem(b)
+  return never === null ? null : { code: 'setup.terms_invalid', detail: never }
+}
+
 /** A proposal the SDK refused before sending, since Avow would refuse it for the same reason. */
 export class SetupProposalRefused extends Error {
   readonly reason: SetupProblem['code']
@@ -805,12 +835,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   // A proposal missing what the deployment needs, or over its ceilings, stops before any key is
   // made or anything is sent.
   let proposal = o.proposal
+  let reads: readonly string[] | undefined
   if (proposal) {
-    // Read once for the name and country and the budget alike, and only when either turns on it.
-    const reads =
-      setupBusinessMissing(proposal.business).length > 0 || proposal.budget !== undefined
-    const choices =
-      o.choices ?? (reads ? await tryReadSetupChoices(deployment, send) : NO_SETUP_CHOICES)
+    // Read once for everything that turns on them: the name and country, the budget, the price to
+    // ask above, and whether to say which mandates this agent reads.
+    const choices = o.choices ?? (await tryReadSetupChoices(deployment, send))
+    reads = choices?.askAbovePrice ? MANDATE_VERSIONS_READ : undefined
     const needed = setupBusinessNeeded(proposal, choices)
     if (needed) throw needed
     const ceilings = await readSetupCeilings(deployment, send)
@@ -819,6 +849,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
     const problem =
+      askPriceProblem(buyer, choices) ??
       setupCeilingProblem(terms, { now, ceilings }) ??
       (proposal.alternatives ?? [])
         .map((a) => setupCeilingProblem({ buyer: a.buyer, seller: null }, { now, ceilings }))
@@ -861,6 +892,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       proposal,
       { agentKey: client.agentKey, signingHex: item.signingKey },
       deployment,
+      reads,
     )
     o.onMayHold?.(true)
     try {

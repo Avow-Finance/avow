@@ -329,13 +329,16 @@ export function sliceReplacementProblem(
  * A slice read as a mandate with the slice's limits, for the mandate check to run on its level. It
  * keeps the agent's key, since the agent's key funds every reserve a worker makes, and the slice's
  * id stands as the mandate's. Its price limits are the slice's own, never the mandate's, so its
- * limit over a period is checked against what was committed under the slice.
+ * limit over a period is checked against what was committed under the slice. A slice has no price it
+ * asks above of its own, so the field is left out here, and `checkSlicedMandate` still asks above
+ * the mandate's, since it checks the mandate a person signed before any slice.
  */
 export function sliceAsMandate(mandate: Mandate, s: Slice): Mandate {
   const {
     replaces: _replaces,
     priceCapPerCommitment: _price,
     pricePeriodLimit: _period,
+    approvalAbovePrice: _askPrice,
     ...fields
   } = mandate
   return {
