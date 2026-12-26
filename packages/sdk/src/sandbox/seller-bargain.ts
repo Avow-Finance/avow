@@ -11,6 +11,7 @@ import {
 } from '@avow-finance/spec'
 import { encodeAbiParameters, type Hex, hexToBigInt, keccak256, slice } from 'viem'
 import type { CounterChange } from './thread-moves.js'
+import { wholeCentStep } from './want-opening.js'
 
 /**
  * How a selling agent answers a buyer's proposal in a thread by itself. The rule is short enough to
@@ -20,6 +21,7 @@ import type { CounterChange } from './thread-moves.js'
  *    agree to.
  * 2. Otherwise it counters, halfway between the buyer's price and its own last ask, and never under
  *    the accept-at price. Its last counter-offer the thread allows is the accept-at price itself.
+ *    Either is rounded up to a unit price whose total is whole cents, by `wholeCentStep`.
  * 3. When the thread allows it no more counter-offers, it accepts a proposal at or above its
  *    accept-at price, and declines anything lower with `negotiation.rounds_exhausted`.
  *
@@ -86,6 +88,12 @@ export interface SellerBargainInput {
 const atLeast = (a: bigint, b: bigint) => (a > b ? a : b)
 const atMost = (a: bigint, b: bigint) => (a < b ? a : b)
 const halfwayUp = (a: bigint, b: bigint) => (a + b + 1n) / 2n
+
+/** A unit price raised to one that totals whole cents for `quantity`, never above the listing. */
+function wholeCents(price: bigint, quantity: number, listed: bigint): bigint {
+  const step = wholeCentStep(listed, quantity)
+  return step === null ? price : atMost(((price + step - 1n) / step) * step, listed)
+}
 
 /** The share of the span between floor and listing a private accept-at price sits at, out of 2^32. */
 const SHARE_BITS = 32n
@@ -165,13 +173,16 @@ export function sellerBargainMove(input: SellerBargainInput): SellerBargainMove 
     input.moves.findLast((m) => m.move.side === 'supplier' && m.move.kind === 'counter')?.move
       .unitPrice ?? base.unitPrice
   const last = input.proposals + 1 === limit
-  const price = !moves(mandate, 'unitPrice')
+  const picked = !moves(mandate, 'unitPrice')
     ? base.unitPrice
     : head.unitPrice >= acceptAt
       ? head.unitPrice
       : last
         ? acceptAt
         : atLeast(halfwayUp(head.unitPrice, ownLast), acceptAt)
+  // A price worked out here and never one a side named, so the total a person approves reads whole.
+  const worked = moves(mandate, 'unitPrice') && head.unitPrice < acceptAt
+  const price = worked ? wholeCents(picked, quantity, base.unitPrice) : picked
   const change: CounterChange = {}
   if (price !== head.unitPrice) change.unitPrice = price
   if (quantity !== head.quantity) change.quantity = quantity

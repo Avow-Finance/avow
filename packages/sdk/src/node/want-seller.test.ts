@@ -266,8 +266,9 @@ describe('one sentence that names its seller', () => {
     expect(told.structured).toMatchObject({ status: 'bargaining', reserved: null })
     expect(commits).not.toHaveBeenCalled()
     const heard = JSON.stringify([told, wire(m.mailbox.order())])
-    // The last counter-offer is the price the seller's agent accepts at, 192 for $345.792.
-    expect(told.text).toContain('Its agent came down to $345.792.')
+    // The last counter-offer is the price the seller's agent accepts at, 192 for $345.792, rounded
+    // up to a total in whole cents.
+    expect(told.text).toContain('Its agent came down to $345.84.')
     expect(heard).not.toContain(String(FLOOR))
     expect(heard).not.toMatch(/313\.8|1\.63/)
   })
