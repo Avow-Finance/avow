@@ -37,7 +37,7 @@ import {
 import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
 import { alsoNamedSentence, settledSentence } from '../sandbox/want-seller.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
-import { bookedChat } from './booked-chat.js'
+import { bookedChat, paymentDue } from './booked-chat.js'
 import {
   type Acceptance,
   acceptanceAt,
@@ -629,6 +629,7 @@ export function bookedWantChat(
   return bookedChat({
     head,
     receipt,
+    testBusiness: choice.candidate.testBusiness,
     want,
     listed: choice.candidate.quote.total,
     now,
@@ -817,12 +818,19 @@ export function wantFacts(
     price: r && Number(r.price) / 1_000_000,
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
-    ...bookedFacts(order && wantBookedHead(choice, order, now), r),
+    ...bookedFacts(order && wantBookedHead(choice, order, now), r, choice.candidate.testBusiness),
   }
 }
 
+const paymentFacts = (due: WantReceipt['payment'] | null) =>
+  due && { route: due.route, dueBy: Number(due.dueBy) }
+
 /** A booked head's facts, or each of them null before the reserve landed. */
-export const bookedFacts = (head: BookedHead | null, r: WantReceipt | null) => ({
+export const bookedFacts = (
+  head: BookedHead | null,
+  r: WantReceipt | null,
+  testBusiness: boolean,
+) => ({
   ...(head
     ? bookedHeadFacts(head)
     : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }),
@@ -832,7 +840,8 @@ export const bookedFacts = (head: BookedHead | null, r: WantReceipt | null) => (
     noShow: Number(r.noShow) / 1_000_000,
   },
   heldUntil: r && Number(r.releaseDate),
-  payment: r && { route: r.payment.route, dueBy: Number(r.payment.dueBy) },
+  // Null where nothing is due, as the chat's own words say.
+  payment: paymentFacts(paymentDue(head?.acceptance, r, testBusiness)),
 })
 
 /**

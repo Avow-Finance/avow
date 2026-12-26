@@ -2,7 +2,7 @@ import { formatUsd, quotedText } from '@avow-finance/spec'
 import { nearMomentWords } from '../sandbox/time-words.js'
 import type { Want, WantReceipt } from '../sandbox/want.js'
 import { wantCountWords } from '../sandbox/want-reading.js'
-import { type BookedHead, RECEIPT_SHOWS, STOP_DOES } from './booked-report.js'
+import { type Acceptance, type BookedHead, RECEIPT_SHOWS, STOP_DOES } from './booked-report.js'
 import { SELLERS_NAMES } from './offer-search.js'
 
 /**
@@ -19,6 +19,8 @@ const link = (name: string, url: string) => `[${name}](${url})`
 export function bookedChat(o: {
   head: BookedHead
   receipt: WantReceipt
+  /** Whether the seller is one of Avow's test businesses, which bill nobody. */
+  testBusiness: boolean
   /** What the person asked for, or null where the folder no longer says. */
   want: Pick<Want, 'what' | 'quantity' | 'words'> | null
   /** The price the seller listed, said when the agent agreed less. */
@@ -61,11 +63,38 @@ export function bookedChat(o: {
     'The rest is for you. Send your person the lines above as they are, with each link by its name and never its address, and add nothing.',
     `If they want to share the receipt, tell them this first. ${RECEIPT_SHOWS}`,
     `The stop link stops new commitments. ${STOP_DOES}`,
-    `The price is paid outside the lock, by ${r.payment.route}, by ${near(r.payment.dueBy)}.`,
+    ...payWords(o, near),
     ...(o.rest ?? []),
     SELLERS_NAMES,
   ]
   return `${lines.join('\n\n')}\n\n${rest.join(' ')}`
+}
+
+/**
+ * How and by when the price is paid, or null where nothing is due: the seller hasn't accepted, or
+ * it's a test business, which bills nobody.
+ */
+export const paymentDue = (
+  acceptance: Acceptance | undefined,
+  r: WantReceipt | null,
+  testBusiness: boolean,
+): WantReceipt['payment'] | null =>
+  r && acceptance === 'accepted' && !testBusiness ? r.payment : null
+
+/** What the model hears of paying the price, so it never tells its person to pay when nothing's due. */
+function payWords(
+  o: { head: BookedHead; receipt: WantReceipt; testBusiness: boolean },
+  near: (unix: bigint) => string,
+): string[] {
+  const { acceptance } = o.head
+  if (acceptance === 'missed') return ['Nothing is due, since nothing was booked.']
+  if (o.testBusiness) {
+    return ['Nothing is due, since a test business delivers nothing and bills nothing.']
+  }
+  const due = paymentDue(acceptance, o.receipt, o.testBusiness)
+  return due
+    ? [`The price is paid outside the lock, by ${due.route}, by ${near(due.dueBy)}.`]
+    : ['Nothing is due unless the seller accepts.']
 }
 
 /** Until when cancelling is free, and what the seller can charge after that and for what. */

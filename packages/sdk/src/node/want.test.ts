@@ -228,6 +228,11 @@ describe("a want's report", () => {
     expect(wantFacts(choice, accepted, NOW)).toMatchObject({
       charges: { lateCancellation: 76.8, noShow: 76.8 },
       heldUntil: expect.any(Number),
+      // Tinderbrook is a test business, which bills nobody.
+      payment: null,
+    })
+    const bills = { ...choice, candidate: { ...choice.candidate, testBusiness: false } }
+    expect(wantFacts(bills, accepted, NOW)).toMatchObject({
       payment: { route: 'invoice', dueBy: expect.any(Number) },
     })
   })

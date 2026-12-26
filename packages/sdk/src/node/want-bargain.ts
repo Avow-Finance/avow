@@ -129,6 +129,7 @@ export function bargainedChat(
   return bookedChat({
     head,
     receipt,
+    testBusiness: choice.candidate.testBusiness,
     want,
     listed: choice.candidate.quote.total,
     now,
@@ -182,7 +183,11 @@ export function bargainFacts(
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     price: r && dollars(r.price),
-    ...bookedFacts(order && bargainBookedHead(choice, order, now), r),
+    ...bookedFacts(
+      order && bargainBookedHead(choice, order, now),
+      r,
+      choice.candidate.testBusiness,
+    ),
     reserved: r && dollars(r.reserve),
   }
 }
