@@ -22,6 +22,7 @@ import {
   chooseForSetup,
   loadPendingWant,
   plannedQuote,
+  proposeForWant,
   savePendingWant,
   type WantSetupDeps,
   wantAsked,
@@ -313,6 +314,25 @@ describe('a want with no business', () => {
       draft,
     )
     expect(short).toMatchObject({ kind: 'over_ceiling' })
+  })
+
+  it('refuses a country that names none before it makes a key or reads anything', async () => {
+    const store = memoryStore()
+    const reads: string[] = []
+    const refused = proposeForWant(
+      want,
+      { business: { country: 'UK' }, label: 'Research agent' },
+      {
+        store,
+        fetch: (async (input: unknown) => {
+          reads.push(String(input))
+          throw new Error('Nothing should be read')
+        }) as typeof fetch,
+      },
+    )
+    await expect(refused).rejects.toThrow('GB for the United Kingdom')
+    expect(reads).toEqual([])
+    expect(await store.read('setup')).toBeNull()
   })
 
   it('finds no fit when nothing fits or the sandbox lists no test sellers', async () => {

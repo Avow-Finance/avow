@@ -2,6 +2,7 @@ import {
   AGENT_LABEL_RULE,
   agentLabelOf,
   agentLabelProblem,
+  COUNTRY_RULE,
   describeReason,
   formatUsd,
   lengthOf,
@@ -131,7 +132,7 @@ export const WANT_SETUP_PROPERTIES = {
   country: {
     type: 'string',
     description:
-      "Only when your person told you it, and has no Avow business yet: the business's country as two capital letters, such as JP or US. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser",
+      "Only when your person told you it, and has no Avow business yet: the business's country as two capital letters, such as JP, or GB for the United Kingdom. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser",
   },
   name: {
     type: 'string',
@@ -177,8 +178,7 @@ export function readWantDraft(
   const business = readDraftBusiness(args.business_name, args.country)
   if (!business.success) {
     return {
-      error:
-        'business_name has to be the business name on one line of plain text, and country two capital letters such as JP',
+      error: `business_name has to be the business name on one line of plain text, and country ${COUNTRY_RULE}`,
     }
   }
   const named = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : null

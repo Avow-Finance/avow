@@ -76,8 +76,18 @@ describe("a selling agent's bargaining rule", () => {
     // A price the mandate doesn't let the agent move stays at the listing.
     expect(floorOf(base, mandate(['quantity']))).toBe(dollars(50))
     expect(floorOf(base, null)).toBe(dollars(50))
-    // A developer's accept-at price is held between the floor and the listing.
-    expect(acceptAtOf(base, mandate(), { acceptAt: dollars(30) })).toBe(dollars(40))
+    // One set under the floor never becomes the floor, which the last counter-offer would show.
+    expect(acceptAtOf(base, mandate(), { acceptAt: dollars(30) })).toBe(own)
+    // A price kept from before counts only above the floor, and is never over the listing.
+    for (const [kept, used] of [
+      [dollars(30), own],
+      [dollars(40), own],
+      [dollars(40) + 1n, dollars(40) + 1n],
+      [dollars(90), dollars(50)],
+    ] as const) {
+      expect(acceptAtOf(base, mandate(), { keptAcceptAt: kept })).toBe(used)
+    }
+    expect(acceptAtOf(base, null, { keptAcceptAt: dollars(45) })).toBe(dollars(50))
     expect(acceptAtOf(base, mandate(), { acceptAt: dollars(90) })).toBe(dollars(50))
   })
 

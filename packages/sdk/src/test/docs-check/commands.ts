@@ -283,6 +283,7 @@ const GUIDED_ANSWERS: Record<(typeof GUIDED_FLAGS)[keyof typeof GUIDED_FLAGS], s
   buyers: 'any',
   decides: 'agent',
   may_bargain: 'yes',
+  accept_at: 'none',
 }
 
 /**

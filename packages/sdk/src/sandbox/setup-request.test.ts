@@ -472,6 +472,24 @@ describe("the deployment's ceilings", () => {
     expect(await savedSetup(store)).toBeNull()
   })
 
+  it('refuses a country that names none the same way, with the code to give in its place', async () => {
+    for (const country of ['UK', 'ZZ']) {
+      const store = memoryStore()
+      const world = avow({ ceilings })
+      const business = { ...proposal.business, country }
+      const refused = setUpAvow({
+        proposal: { ...proposal, business },
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+      })
+      await expect(refused).rejects.toMatchObject({ reason: 'setup.terms_invalid' })
+      await expect(refused).rejects.toThrow(/or GB for the United Kingdom\.$/)
+      expect(world.asks).toHaveLength(0)
+      expect(await savedSetup(store)).toBeNull()
+    }
+  })
+
   it('sends a proposal within them as before', async () => {
     const world = avow({ ceilings })
     await setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 })

@@ -9,6 +9,7 @@ import {
   HELD_BUSINESS_NAME_MAX,
 } from './business-name.js'
 import { canonicalJson } from './canonical.js'
+import { COUNTRY_RULE, isCountry } from './countries.js'
 import { type AvowDomain, domain } from './eip712.js'
 import { COUNTRY_CODE } from './fields.js'
 import { hexBytes, u64, u256 } from './json-fields.js'
@@ -67,7 +68,11 @@ import type { Parsed } from './wire.js'
 
 export { SETUP_LIFETIME }
 
-/** The business a person approves: its name and its country, as ISO 3166-1 alpha-2. */
+/**
+ * The business a person approves: its name and its country, as ISO 3166-1 alpha-2. It reads an
+ * approval Avow kept too, so any two capital letters read, and `setupApprovedProblem` holds a new
+ * approval's country to `COUNTRIES`.
+ */
 export const setupBusinessJson = z.strictObject({
   legalName: z.string().refine(businessNameFits, BUSINESS_NAME_RULE),
   country: z.string().regex(COUNTRY_CODE),
@@ -80,13 +85,18 @@ export type SetupBusiness = z.infer<typeof setupBusinessJson>
  * names the business with `defaultBusinessName` and reads its country from the browser, and the
  * approval always names both. An absent field leaves the terms hashing as canonical JSON does, so a
  * draft with both hashes as before either could be left out. A deployment says whether it takes a
- * draft without them, as `SetupChoices.businessOptional`.
+ * draft without them, as `SetupChoices.businessOptional`. A country it gives is one of `COUNTRIES`.
  */
-export const setupDraftBusinessJson = setupBusinessJson.partial()
+export const setupDraftBusinessJson = setupBusinessJson
+  .extend({ country: setupBusinessJson.shape.country.refine(isCountry, COUNTRY_RULE) })
+  .partial()
 export type SetupDraftBusiness = z.infer<typeof setupDraftBusinessJson>
 
-/** A business draft read back from a request Avow holds, under the cap names had before. */
-const heldSetupBusinessJson = setupDraftBusinessJson.extend({
+/**
+ * A business draft read back from a request Avow holds, under the cap names had before, and with a
+ * country from before the list.
+ */
+const heldSetupBusinessJson = setupBusinessJson.partial().extend({
   legalName: z.string().trim().min(1).max(HELD_BUSINESS_NAME_MAX).optional(),
 })
 
@@ -641,11 +651,24 @@ function alternativeProblem(
 }
 
 /**
+ * Why a setup can't name this country for its new business, or null when it can. A country nobody
+ * gave is no problem here, since the person's page fills it in.
+ */
+export const setupCountryProblem = (business: SetupDraftBusiness): SetupProblem | null =>
+  business.country === undefined || isCountry(business.country)
+    ? null
+    : {
+        code: 'setup.terms_invalid',
+        detail: `The business's country has to be ${COUNTRY_RULE}`,
+      }
+
+/**
  * Why what the person approved can't carry out what the agent proposed, or null when it can. The
  * person may change any limit, and may approve one mandate and leave the other, so each is
  * approved on its own terms. They can't approve a mandate nobody proposed, and a seller's mandate
  * keeps the signing key the agent proved it holds, and a booking is approved exactly as proposed,
- * since its terms hash is what the supplier signs. What they approved is then held to
+ * since its terms hash is what the supplier signs. The business's country is one of `COUNTRIES`.
+ * What they approved is then held to
  * `setupTermsProblem`, ceilings and all, beside the person's ask the agent proposed, which the
  * person can't change.
  */
@@ -658,6 +681,10 @@ export function setupApprovedProblem(
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.approval_mismatch', detail })
+  // The person's page can fill in or change the country, so it's held to the list here, before their
+  // passkey's approval of it is taken.
+  const country = setupCountryProblem(approved.business)
+  if (country) return country
   if (approved.buyer !== null && proposed.buyer === null) {
     return no("The agent didn't propose a buyer's mandate")
   }

@@ -2,7 +2,9 @@ import {
   type AvowDomain,
   BUSINESS_NAME_RULE,
   businessNameFits,
+  COUNTRY_RULE,
   formatUsd,
+  isCountry,
   mandateHash,
   REFUSED_BY,
   type SandboxDeployment,
@@ -50,7 +52,7 @@ import { openKey, sealKey } from './vault.js'
 export interface SandboxBusinessConfig {
   /** The name the business registers under. */
   name: string
-  /** Two capital letters, `US` when left out. */
+  /** One of the spec's `COUNTRIES` for a new business, `US` when left out. */
   country?: string
   /**
    * The most the agent can hold in bookings at once, in dollars. Avow refuses a booking past it, and
@@ -227,8 +229,8 @@ export async function prepareSandboxBusiness(
   const { config, prompts } = options
   const log = options.log ?? ((line: string) => console.log(line))
   const send = options.fetch ?? processFetch
-  // A business set up before names were capped keeps its longer name, so only a registration is
-  // held to the cap, before anything is asked.
+  // A business set up before names were capped, or before countries were held to a list, keeps what
+  // it gave, so only a new business is held to either, before anything is asked.
   if (typeof config.name !== 'string' || config.name.trim() === '') {
     throw new RangeError("The business's name can't be blank")
   }
@@ -253,6 +255,7 @@ export async function prepareSandboxBusiness(
   const fresh = !item
   if (!item) {
     if (!businessNameFits(config.name)) throw new RangeError(BUSINESS_NAME_RULE)
+    if (!isCountry(country)) throw new RangeError(`The country has to be ${COUNTRY_RULE}`)
     if ((await store.read('agent')) !== null) {
       throw new Error(
         "The business's file is gone from .avow but its agent's file is there, so the business's key is missing. Restore .avow/business.json, or start over with npm run fresh.",

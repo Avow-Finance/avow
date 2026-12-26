@@ -1,4 +1,5 @@
 import {
+  COUNTRY_RULE,
   describeReason,
   SETUP_CATEGORIES,
   type SellerMandateTerms,
@@ -31,7 +32,7 @@ export const SETUP_INPUT_SHAPE = {
     country: {
       type: 'string',
       description:
-        "Only when your person told you it: the business's country as two capital letters, such as JP or US. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser. A setup with a seller needs it",
+        "Only when your person told you it: the business's country as two capital letters, such as JP, or GB for the United Kingdom. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser. A setup with a seller needs it",
     },
     name: {
       type: 'string',
@@ -192,7 +193,7 @@ export function readSetupInput(
   const business = readDraftBusiness(args.businessName, args.country)
   if (!business.success) {
     throw new RangeError(
-      'businessName has to be the business name on one line of plain text, and country two capital letters such as JP',
+      `businessName has to be the business name on one line of plain text, and country ${COUNTRY_RULE}`,
     )
   }
   if (typeof args.name !== 'string' || args.name.trim() === '') {
