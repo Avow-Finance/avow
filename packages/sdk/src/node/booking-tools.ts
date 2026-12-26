@@ -65,6 +65,11 @@ export function bookingTools(deps: {
   ) => Promise<{ orderId: string } | { open: string }>
   /** Carries an order on and sees it through, as `order` with an order's id does. */
   carryOn: (orderId: string) => Promise<ToolAnswer>
+  /**
+   * Carries on the order a request asked a person about, or null for a GPU booking, which is
+   * funded here.
+   */
+  carryBooking: (requestId: string) => Promise<ToolAnswer | null>
   screen: () => string | null
   /**
    * How an answer about a booking just put to the administrator opens, with its link, and whether
@@ -314,6 +319,8 @@ export function bookingTools(deps: {
 
   /** Books a booking the administrator approved, from the folder where it waited. */
   async function bookApproved(requestId: string): Promise<ToolAnswer> {
+    const carried = await deps.carryBooking(requestId)
+    if (carried) return carried
     const agent = await open('book')
     try {
       const c = await agent.confirmBooking(requestId)

@@ -9,7 +9,13 @@ import {
 import type { SandboxAgent } from '../sandbox/agent.js'
 import type { SandboxServices, ServiceBuyStep } from '../sandbox/services.js'
 import type { SandboxTestSellers } from '../sandbox/test-sellers.js'
-import { orderedAgainSentence, orderSentence, outcomeSentence, unfinishedFor } from './services.js'
+import {
+  askedLine,
+  orderedAgainSentence,
+  orderSentence,
+  outcomeSentence,
+  unfinishedFor,
+} from './services.js'
 import { type TryEnd, untilPasses, type WaitDeps } from './try-ask.js'
 
 /**
@@ -45,6 +51,8 @@ export function buyStepLine(step: ServiceBuyStep): string {
       return orderedAgainSentence(step)
     case 'quoted':
       return 'The seller quoted. Your agent checks the quote carries exactly the terms the offer builds before it funds anything.'
+    case 'asked':
+      return askedLine(step.asked)
     case 'reserved':
       return "Funded in your business's lock. Waiting for the seller to accept."
     case 'accepted':

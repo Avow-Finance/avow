@@ -11,7 +11,13 @@ import { type ChainReader, type LockedBacking, readBacking } from '@avow-finance
 import { type Address, type Hex, parseAbi } from 'viem'
 import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts'
 import { Account } from 'viem/tempo'
-import { type AgentKey, createAgent, type QuoteResult, type SignedQuote } from '../agent.js'
+import {
+  type AgentKey,
+  createAgent,
+  type PrepareResult,
+  type QuoteResult,
+  type SignedQuote,
+} from '../agent.js'
 import {
   AvowApiError,
   agentRequestKey,
@@ -82,6 +88,11 @@ export interface MailboxContext {
    * caller that has more to read passes the `acting` read it started for this very quote.
    */
   commit(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<QuoteResult>
+  /**
+   * Signs a supplier's quote as the buyer under the agent's current mandate and funds nothing, so
+   * the administrator can be asked about exactly that booking.
+   */
+  prepareQuote(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<PrepareResult>
   /** Reads the mandates the agent acts under now, from Avow and the chain. Nothing keeps them. */
   acting(): Promise<MandateChain>
   /**
@@ -166,6 +177,27 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     quote: SignedQuote,
     mandates: Promise<MandateChain> = acting(),
   ): Promise<QuoteResult> {
+    const agent = await agentUnder(mandates)
+    return 'reason' in agent
+      ? { ok: false, reason: agent.reason, layer: 'avow' }
+      : agent.commitToQuote(quote)
+  }
+
+  async function prepareQuote(
+    quote: SignedQuote,
+    mandates: Promise<MandateChain> = acting(),
+  ): Promise<PrepareResult> {
+    const agent = await agentUnder(mandates)
+    return 'reason' in agent ? { ok: false, reason: agent.reason } : agent.prepareQuote(quote)
+  }
+
+  /** The agent under the mandate it acts under now, or why that mandate couldn't be read. */
+  async function agentUnder(
+    mandates: Promise<MandateChain>,
+  ): Promise<
+    | Pick<ReturnType<typeof createAgent>, 'commitToQuote' | 'prepareQuote'>
+    | { reason: 'agent.revoked' | 'service.unavailable' }
+  > {
     // The quote has to name the mandate the agent commits under, and Avow fills it with the
     // agent's current one, so the folder's mandate from enrollment would refuse every quote after
     // a replacement. A read that fails commits nothing, since the limits may have been lowered.
@@ -176,8 +208,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       mandate = chain.current.proof
       mandateHash = chain.current.hash
     } catch (error) {
-      const reason = saysRevoked(error) ? 'agent.revoked' : 'service.unavailable'
-      return { ok: false, reason, layer: 'avow' }
+      return { reason: saysRevoked(error) ? 'agent.revoked' : 'service.unavailable' }
     }
     const avow = httpAvowApi({
       baseUrl: deployment.apiUrl,
@@ -221,7 +252,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         )
         return counted.committed
       },
-    }).commitToQuote(quote)
+    })
   }
 
   async function reportReserved<Order>(
@@ -343,6 +374,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     held: (commitmentId) => readBacking(client, business.lock, commitmentId, 'buyer'),
     finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
     commit,
+    prepareQuote,
     acting,
     reportReserved,
     needSupplier,
