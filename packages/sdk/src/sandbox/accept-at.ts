@@ -3,8 +3,9 @@ import { inTurn, readJson, type SandboxStore, write } from './store.js'
 /**
  * The accept-at price a seller's person chose for an item, kept in `.avow` beside the agent's own
  * records. It's the lowest unit price the selling agent takes in a bargain, and it goes to nobody:
- * no listing, request, mandate or answer to a buyer carries it. The bargaining rule still holds it
- * between the lowest price in the seller's mandate and the listed price, so it widens nothing.
+ * no listing, request, mandate or answer to a buyer carries it. The bargaining rule uses
+ * it only above the lowest price in the seller's mandate and never over the listed one, so it widens
+ * nothing.
  */
 
 interface KeptPrice {
@@ -30,6 +31,12 @@ async function keptPrices(store: SandboxStore): Promise<KeptPrice[]> {
   }
   return prices
 }
+
+/** Every accept-at price the folder keeps, in micros, each with the item it was set for. */
+export const keptAcceptAts = async (
+  store: SandboxStore,
+): Promise<{ item: string; acceptAt: bigint }[]> =>
+  (await keptPrices(store)).map((p) => ({ item: p.item, acceptAt: BigInt(p.acceptAt) }))
 
 /** The accept-at price kept for an item, in micros, or none when its person set none. */
 export async function keptAcceptAt(store: SandboxStore, item: string): Promise<bigint | undefined> {

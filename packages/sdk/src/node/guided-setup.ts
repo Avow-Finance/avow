@@ -8,6 +8,7 @@ import {
   JOB_CATEGORY,
   type OfferVersion,
   type OpenTerm,
+  quotedText,
   SERVICE_CATEGORY,
   type SellerCategory,
   type SellerMandateTerms,
@@ -320,8 +321,8 @@ export function readGuidedInput(
   input: GuidedInput,
   selling: Selling,
   now: bigint,
-):
-  | { ok: true; answers: SellerTermsAnswers; acceptAt: bigint | null }
+): /** `acceptAt` is null for the agent's own pick, and undefined where nothing was answered. */
+  | { ok: true; answers: SellerTermsAnswers; acceptAt: bigint | null | undefined }
   | { ok: false; missing: Key[] }
   | { error: string } {
   const asked = questions(selling)
@@ -343,8 +344,9 @@ export function readGuidedInput(
     got[key] = read.value
   }
   const v = got as Values
-  const acceptAt = v.accept_at ?? null
-  const outside = selling.offer && acceptAt !== null ? underLowest(acceptAt, v.lowest_price) : null
+  const acceptAt = v.accept_at
+  const outside =
+    selling.offer && typeof acceptAt === 'bigint' ? underLowest(acceptAt, v.lowest_price) : null
   if (outside) return { error: outside }
   return {
     ok: true,
@@ -545,7 +547,13 @@ export function waitingAskLines(asked: AskedChange, terms: SellerMandateTerms): 
 
 type Services = Pick<
   SandboxServices,
-  'sellerStanding' | 'keptSellAsk' | 'termsToSell' | 'askToSell' | 'published' | 'setAcceptAt'
+  | 'sellerStanding'
+  | 'keptSellAsk'
+  | 'termsToSell'
+  | 'askToSell'
+  | 'published'
+  | 'setAcceptAt'
+  | 'keptAcceptAts'
 >
 
 /** What guided setup needs from whoever runs it. */
@@ -597,7 +605,7 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   // The accept-at price is the folder's own, so with no mandate to ask for it's set by itself.
   const { accept_at: acceptAt, ...others } = deps.input
   if (standing.state !== 'missing' && acceptAt !== undefined) {
-    const set = await setAcceptAt(services, acceptAt)
+    const set = await setAcceptAt(services, acceptAt, { asking: others.may_bargain !== undefined })
     if ('stop' in set) return refuse(deps, set.stop)
     log(set.said)
     if (Object.values(others).every((v) => v === undefined)) return { at: 'ready' }
@@ -631,6 +639,11 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
     // ended is asked again only when a person runs this by name. A request that reads as signed
     // counts as ended only once Avow still serves this agent no mandate after it.
     if (!hasSettled(kept.asked.request)) {
+      // The price is the folder's own, so it's set while the ask waits and the ask stays as it is.
+      if (acceptAt !== undefined) {
+        const set = await setAcceptAt(services, acceptAt)
+        log('stop' in set ? set.stop : set.said)
+      }
       const lines =
         kept.asked.request.status.state === 'waiting'
           ? waitingAskLines(kept.asked, kept.terms)
@@ -675,7 +688,9 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
         delete input[q.key]
       }
       while (ask) {
-        const typed = (await ask(`${q.ask}: `))?.trim()
+        const typed = (
+          await ask(`${q.ask}${q.optional ? '. Press Enter to leave it out' : ''}: `)
+        )?.trim()
         if (typed === undefined) ask = null
         else if (q.optional && typed === '') break
         else {
@@ -718,20 +733,28 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
 }
 
 /**
- * Keeps the accept-at price a person answered, or forgets an earlier one when they left it out, and
- * says which, or null for an offer whose price is fixed. It's no part of what the administrator signs.
+ * Keeps the accept-at price a person answered, forgets an earlier one when they answered none, and
+ * leaves it as it was when they gave no answer. It says which, or null for an offer whose price is
+ * fixed. It's no part of what the administrator signs.
  */
 export async function keepAnswered(
-  services: Pick<SandboxServices, 'setAcceptAt'>,
+  services: Pick<SandboxServices, 'setAcceptAt' | 'keptAcceptAts'>,
   selling: Selling,
-  acceptAt: bigint | null,
+  acceptAt: bigint | null | undefined,
 ): Promise<string | null> {
   const { offer } = selling
   if (offer === null || isJobOfferVersion(offer) || !openedBy(offer).includes('unitPrice')) {
     return null
   }
-  await services.setAcceptAt(offer.item.name, acceptAt)
-  return acceptAtSaid(offer.item.name, acceptAt)
+  const { name } = offer.item
+  if (acceptAt === undefined) {
+    const kept = (await services.keptAcceptAts()).some((p) => p.item === name)
+    return kept
+      ? `The accept-at price you set earlier for ${quotedText(name)} stays. Your agent uses it while it's above the lowest price your administrator signs.`
+      : acceptAtSaid(name, false)
+  }
+  await services.setAcceptAt(name, acceptAt)
+  return acceptAtSaid(name, acceptAt !== null)
 }
 
 /** Asks the administrator for these terms, and says where the ask stands or why none was taken. */

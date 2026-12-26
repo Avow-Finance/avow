@@ -258,6 +258,7 @@ function world(o: {
     sells: o.sells ?? true,
     published: async () => [],
     setAcceptAt: async () => {},
+    keptAcceptAts: async () => [],
     inbox: async () => {
       if (stopped && o.stopRead) throw o.stopRead
       return orders
@@ -439,6 +440,7 @@ describe('a listener', () => {
       sells: true,
       published: async () => [],
       setAcceptAt: async () => {},
+      keptAcceptAts: async () => [],
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
       sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
@@ -488,6 +490,7 @@ describe('a listener', () => {
       sells: true,
       published: async () => [],
       setAcceptAt: async () => {},
+      keptAcceptAts: async () => [],
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
       sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),

@@ -42,11 +42,18 @@ import type { CounterChange } from './thread-moves.js'
 /** What a developer can set about how its selling agent bargains. */
 export interface BargainPolicy {
   /**
-   * The lowest unit price, in micros, the agent accepts. It's held between the floor and the listed
-   * price. Left out, it's `privateAcceptAt`. The agent's last counter-offer shows it to any buyer
-   * that bargains to the end, so an accept-at price at the floor shows the floor.
+   * The lowest unit price, in micros, the agent accepts. One over the listed price is held at it, and
+   * one under the floor isn't used, so `privateAcceptAt` stands in. Left out, it's `keptAcceptAt` or
+   * `privateAcceptAt`. The agent's last counter-offer shows it to any buyer that bargains to the
+   * end, so an accept-at price set here at the floor shows the floor.
    */
   acceptAt?: bigint
+  /**
+   * The accept-at price a person set earlier, as `setAcceptAt` keeps it. A mandate signed since can
+   * have raised the floor to it or past it, where using it would show the floor to a buyer, so it
+   * counts only while it's above the floor.
+   */
+  keptAcceptAt?: bigint
   /**
    * Whether the agent answers a firm quote ask from a buying agent whose person has no business
    * yet, with one signed quote at the price this rule picks. Left out, it answers none, so a seller
@@ -137,10 +144,11 @@ export function acceptAtOf(
   policy: BargainPolicy = {},
 ): bigint {
   const floor = floorOf(base, mandate)
-  const asked =
-    policy.acceptAt ??
-    (mandate ? privateAcceptAt(floor, base.unitPrice, mandate.mandateId, base.item.name) : floor)
-  return atMost(atLeast(asked, floor), base.unitPrice)
+  const { acceptAt, keptAcceptAt: kept } = policy
+  const set = acceptAt ?? (kept !== undefined && kept > floor ? kept : undefined)
+  // A price under the floor never becomes the floor, since the last counter-offer would show it.
+  if (set !== undefined && set >= floor) return atMost(set, base.unitPrice)
+  return mandate ? privateAcceptAt(floor, base.unitPrice, mandate.mandateId, base.item.name) : floor
 }
 
 /** Whether the mandate lets the agent move a term. */

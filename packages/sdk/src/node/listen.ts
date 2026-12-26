@@ -20,7 +20,7 @@ import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js
 import { savedSetup } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
-import { readAcceptAt, setAcceptAt } from './accept-at.js'
+import { acceptAtNotice, readAcceptAt, setAcceptAt } from './accept-at.js'
 import { type AgentPlace, agentPlaceOf, placeOf, runOn } from './agent-home.js'
 import { UNNAMED_AGENT } from './agent-name.js'
 import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
@@ -389,6 +389,7 @@ type Services = Pick<
   | 'termsToSell'
   | 'askToSell'
   | 'setAcceptAt'
+  | 'keptAcceptAts'
   | 'awaitSellRequest'
 >
 
@@ -632,6 +633,15 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
         )
       }
     }
+    // The seller hears of a price they set that isn't used as set, once until that changes, since a
+    // mandate signed while this listens can raise the lowest price past it.
+    let priceNotice: string | null = null
+    const tellPrice = async () => {
+      const notice = await acceptAtNotice(services).catch(message)
+      if (notice !== null && notice !== priceNotice) out.log(notice)
+      priceNotice = notice
+    }
+    await tellPrice()
     out.log('Stop with Ctrl+C. A process manager stops it the same way.')
     const tally = newTally(now())
     // A step that fails is tried again on every read, so its reason is said once an order.
@@ -710,6 +720,7 @@ export async function runListener(deps: ListenDeps): Promise<ListenStop> {
         countStep(tally, step)
         out.log(threadSellSentence(order.orderId, step))
         out.status(statusLine(tally))
+        void tellPrice()
       },
       ...(deps.policy ? { policy: deps.policy } : {}),
       onFirmQuote: (ask: { id: string }, step: FirmQuoteSellStep) => {

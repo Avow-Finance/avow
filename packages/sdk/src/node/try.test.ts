@@ -878,6 +878,7 @@ describe('try salesperson', () => {
         },
         published: async () => (published ? [published] : []),
         setAcceptAt: async () => {},
+        keptAcceptAts: async () => [],
         sellerStanding: async () =>
           ({ state: signed ? 'in_force' : (o.standing ?? 'missing'), notice: '' }) as never,
         keptSellAsk: async () => null,

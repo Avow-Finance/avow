@@ -101,6 +101,8 @@ function folder(o: {
   typed?: (string | null)[]
   input?: GuidedInput
   byName?: boolean
+  /** The accept-at price an earlier run kept. */
+  priceKept?: bigint
 }) {
   const asks: SellerMandateTerms[] = []
   const said: string[] = []
@@ -117,6 +119,8 @@ function folder(o: {
       setAcceptAt: async (item, price) => {
         prices.push([item, price])
       },
+      keptAcceptAts: async () =>
+        o.priceKept === undefined ? [] : [{ item: 'Transcript', acceptAt: o.priceKept }],
       termsToSell: async (answers: SellerTermsAnswers, category) => {
         const sold = sellingOf(published, category)
         if ('ok' in sold) return sold
@@ -158,7 +162,7 @@ describe('guided setup’s answers', () => {
     )
     expect(read).toEqual({
       ok: true,
-      acceptAt: null,
+      acceptAt: undefined,
       answers: {
         item: 'Transcript',
         minUnitPrice: dollars(40),
@@ -552,29 +556,56 @@ describe('the accept-at price in guided setup', () => {
   const answers = { ...whole, may_bargain: 'yes' }
 
   it('is asked on a terminal as optional, says what leaving it out does, and is kept and never sent', async () => {
-    const typed = folder({ published: [bargained], input: answers, typed: ['39', '60', '45'] })
+    const typed = folder({ published: [bargained], input: answers, typed: ['40', '60', '45'] })
     expect(await guidedSetup(typed.deps)).toMatchObject({ at: 'open' })
     // Under the lowest price or over the listed one is asked again with why.
     expect(typed.asked).toHaveLength(3)
     expect(typed.asked[0]).toMatch(
-      /This is optional\. Left out, your agent picks a price of its own/,
+      /This is optional\. Left out, a price you set before stays.+Press Enter to leave it out: $/,
     )
-    expect(said(typed)).toMatch(/can't be under the lowest price/)
+    expect(said(typed)).toMatch(/has to be above the lowest price/)
     expect(said(typed)).toMatch(/can't be over your listed \$50/)
     expect(typed.prices).toEqual([['Transcript', dollars(45)]])
     expect(JSON.stringify(toWire(typed.asks[0]))).not.toContain('45000000')
 
     const blank = folder({ published: [bargained], input: answers, typed: [''] })
     expect(await guidedSetup(blank.deps)).toMatchObject({ at: 'open' })
-    expect(blank.prices).toEqual([['Transcript', null]])
+    expect(blank.prices).toEqual([])
     expect(said(blank)).toMatch(/picks its own accept-at price/)
+  })
+
+  it('keeps a price set earlier when the question is left out, and says so', async () => {
+    const earlier = { published: [bargained], input: answers, priceKept: dollars(45) }
+    const blank = folder({ ...earlier, typed: [''] })
+    expect(await guidedSetup(blank.deps)).toMatchObject({ at: 'open' })
+    expect(blank.prices).toEqual([])
+    expect(said(blank)).toMatch(/price you set earlier for "Transcript" stays/)
+    expect(said(blank)).not.toContain('$45')
+    // Only none goes back to the agent's own pick.
+    const none = folder({ ...earlier, typed: ['none'] })
+    expect(await guidedSetup(none.deps)).toMatchObject({ at: 'open' })
+    expect(none.prices).toEqual([['Transcript', null]])
+  })
+
+  it('is set while an ask already waits, and the ask stays as it is', async () => {
+    const waits = folder({
+      published: [bargained],
+      kept: { asked: request('waiting') },
+      input: { accept_at: '45' },
+    })
+    expect(await guidedSetup(waits.deps)).toMatchObject({ at: 'open' })
+    expect(waits.prices).toEqual([['Transcript', dollars(45)]])
+    expect(waits.asks).toEqual([])
   })
 
   it('is never missing, is named as optional to a model, and is refused outside its two prices', () => {
     expect(readGuidedInput(answers, sellingBargained, NOW)).toMatchObject({
       ok: true,
-      acceptAt: null,
+      acceptAt: undefined,
     })
+    expect(readGuidedInput({ ...answers, accept_at: 'none' }, sellingBargained, NOW)).toMatchObject(
+      { ok: true, acceptAt: null },
+    )
     expect(readGuidedInput({ ...answers, accept_at: 45 }, sellingBargained, NOW)).toMatchObject({
       ok: true,
       acceptAt: dollars(45),

@@ -115,9 +115,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            line, keeps a second listener off the folder, and when it stops says why, what still
            waits and how to resume. --answer-firm-quotes also answers firm price asks from agents
            whose person has no business yet. --accept-at <dollars> sets the lowest price a unit
-           it accepts when a buyer bargains, between your lowest and your listed price. It's
-           optional and kept until you set it again. Left out, or set to none, the agent picks
-           one between them
+           it accepts when a buyer bargains, above your lowest and at most your listed price.
+           It's optional and kept until you set it again. With none, the agent picks its own
   sales    says what this folder's selling agent sold and at what price, beside the listing, how
            much of each offer's day is committed and what's due by when. --since <time> reads
            from then, a day back when left out. It reads the folder alone and sends nothing
