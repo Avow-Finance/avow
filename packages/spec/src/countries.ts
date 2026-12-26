@@ -2,7 +2,8 @@
  * Every country a business can name, as its ISO 3166-1 alpha-2 code, in order. It's the 249 codes
  * ISO assigns, with `XK`, which browsers and payment systems use for Kosovo though ISO has assigned
  * it none. Two capital letters can also spell a union, such as `EU`, a code ISO only reserves, such as
- * `UK`, or nothing, such as `ZZ`, and none of those is here.
+ * `UK`, or nothing, such as `ZZ`, and none of those is here. The codes were checked one for one on
+ * 26 December 2026 against `iso3166.tab` in IANA's time zone database, which copies ISO 3166-1.
  *
  * Whatever takes a country for a new business holds it to this list. Whatever reads one back holds
  * it to `COUNTRY_CODE` alone, so a business registered before the list, and an approval kept from

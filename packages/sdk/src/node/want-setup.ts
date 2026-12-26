@@ -132,7 +132,7 @@ export const WANT_SETUP_PROPERTIES = {
   country: {
     type: 'string',
     description:
-      "Only when your person told you it, and has no Avow business yet: the business's country as two capital letters, such as JP or US. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser",
+      "Only when your person told you it, and has no Avow business yet: the business's country as two capital letters, such as JP, or GB for the United Kingdom. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser",
   },
   name: {
     type: 'string',

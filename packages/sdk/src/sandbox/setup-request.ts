@@ -37,6 +37,7 @@ import {
   setupBusinessMissing,
   setupBusinessName,
   setupCeilingProblem,
+  setupCountryProblem,
   setupHash,
   setupOfferedBudgetProblem,
   setupOptionFor,
@@ -645,9 +646,11 @@ export function setupBusinessNeeded(
 export class SetupProposalRefused extends Error {
   readonly reason: SetupProblem['code']
   constructor(problem: SetupProblem) {
-    super(
-      `Avow would refuse this setup, so it wasn't sent. ${problem.detail}. Propose a limit within it, from what your person or the task needs. Once the business exists, its administrator can change the agent's limits from the console.`,
-    )
+    const next =
+      problem.code === 'setup.over_ceiling'
+        ? " Propose a limit within it, from what your person or the task needs. Once the business exists, its administrator can change the agent's limits from the console."
+        : ''
+    super(`Avow would refuse this setup, so it wasn't sent. ${problem.detail}.${next}`)
     this.name = 'SetupProposalRefused'
     this.reason = problem.code
   }
@@ -802,10 +805,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   if (!held && !o.proposal) {
     throw new Error('This folder has no setup to resume. Start one with what the business needs.')
   }
-  // A proposal missing what the deployment needs, or over its ceilings, stops before any key is
-  // made or anything is sent.
+  // A proposal that names no real country, misses what the deployment needs or is over its ceilings
+  // stops before any key is made or anything is sent.
   let proposal = o.proposal
   if (proposal) {
+    const country = setupCountryProblem(proposal.business)
+    if (country) throw new SetupProposalRefused(country)
     // Read once for the name and country and the budget alike, and only when either turns on it.
     const reads =
       setupBusinessMissing(proposal.business).length > 0 || proposal.budget !== undefined

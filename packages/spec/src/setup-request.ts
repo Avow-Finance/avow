@@ -625,6 +625,18 @@ function alternativeProblem(
 }
 
 /**
+ * Why a setup can't name this country for its new business, or null when it can. A country nobody
+ * gave is no problem here, since the person's page fills it in.
+ */
+export const setupCountryProblem = (business: SetupDraftBusiness): SetupProblem | null =>
+  business.country === undefined || isCountry(business.country)
+    ? null
+    : {
+        code: 'setup.terms_invalid',
+        detail: `The business's country has to be ${COUNTRY_RULE}`,
+      }
+
+/**
  * Why what the person approved can't carry out what the agent proposed, or null when it can. The
  * person may change any limit, and may approve one mandate and leave the other, so each is
  * approved on its own terms. They can't approve a mandate nobody proposed, and a seller's mandate
@@ -642,12 +654,8 @@ export function setupApprovedProblem(
   const no = (detail: string): SetupProblem => ({ code: 'setup.approval_mismatch', detail })
   // The person's page can fill in or change the country, so it's held to the list here, before their
   // passkey's approval of it is taken.
-  if (!isCountry(approved.business.country)) {
-    return {
-      code: 'setup.terms_invalid',
-      detail: `The business's country has to be ${COUNTRY_RULE}`,
-    }
-  }
+  const country = setupCountryProblem(approved.business)
+  if (country) return country
   if (approved.buyer !== null && proposed.buyer === null) {
     return no("The agent didn't propose a buyer's mandate")
   }

@@ -32,7 +32,7 @@ export const SETUP_INPUT_SHAPE = {
     country: {
       type: 'string',
       description:
-        "Only when your person told you it: the business's country as two capital letters, such as JP or US. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser. A setup with a seller needs it",
+        "Only when your person told you it: the business's country as two capital letters, such as JP, or GB for the United Kingdom. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser. A setup with a seller needs it",
     },
     name: {
       type: 'string',
