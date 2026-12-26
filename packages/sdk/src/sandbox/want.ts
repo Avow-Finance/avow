@@ -214,6 +214,11 @@ type WantFound =
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
       /**
+       * Set when every limit passes and the mandate hands this booking to a person, which happens
+       * only when no fit passes without one. Its order asks the administrator before it's funded.
+       */
+      needsAdministrator?: true
+      /**
        * How the agent picked between fitting sellers when the person said how, in this want or once
        * under a weekly budget, with the fits it ranked behind the one it booked, which the receipt
        * names. Null when it took the best by the usual ranking.
@@ -237,6 +242,8 @@ type WantFound =
       agentKey: Address
       /** Better fits the check refused first, best first. */
       passedOver: PassedOver[]
+      /** Set when the opening already goes to a person, as for a fit it books. */
+      needsAdministrator?: true
       /**
        * How the agent picked this seller to bargain with among fitting sellers, as for a fit it
        * books, with the others the check passed, or null when it took the best by the usual ranking.
@@ -303,6 +310,8 @@ export interface WantDeps {
     builtAt: bigint
     assume?: MandateChangeTerms
     assumeSigned?: SignedLimits
+    /** Whether a booking the mandate hands to a person can be put to one, so it passes. */
+    forPerson?: true
   }) => Promise<ServicePreflight>
   /** The mandate the agent holds now, which the check read. */
   mandate: () => Promise<Mandate>
@@ -559,6 +568,9 @@ async function chooseAmong(
   // With no pick the first fit that passes is booked. With one, every fit is checked and the pick
   // reads each that passed, so what it passed over was checked too.
   const passes: Passing[] = []
+  // The fits every limit passes that the mandate hands to a person, each with its refusal while
+  // another fit passes without one.
+  const handed = new Map<PassedOver, Passing>()
   for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
     const builtAt = deps.clock()
     // A fit to bargain for is checked at the agent's opening, the terms it would sign first.
@@ -570,11 +582,29 @@ async function chooseAmong(
             unitPrice: opening,
             leadTime: candidate.version.rules.leadTime,
           })
-    const checked = await deps.check({ offer, quantity: want.quantity, builtAt })
+    const checked = await deps.check({
+      offer,
+      quantity: want.quantity,
+      builtAt,
+      forPerson: true,
+    })
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
-      passes.push({ candidate, terms, builtAt, opening, authorized: checked.authorized })
+      const passing = { candidate, terms, builtAt, opening, authorized: checked.authorized }
+      if (checked.needsAdministrator) {
+        const refusal = {
+          code: 'approval.human_required',
+          layer: 'sdk',
+          amounts: checked.amounts,
+        } as const
+        const passed = { candidate, refusal, change: null }
+        passedOver.push(passed)
+        termsOf.set(passed, terms)
+        handed.set(passed, passing)
+        continue
+      }
+      passes.push(passing)
       if (how === null) break
       continue
     }
@@ -583,6 +613,17 @@ async function chooseAmong(
     const passed = { candidate, refusal, change }
     passedOver.push(passed)
     termsOf.set(passed, terms)
+  }
+  // A person who said how to pick, in this want or once for a budget, meant every fit their limits
+  // allow, so those they'd decide are ranked too. When they said nothing, one is asked about only
+  // when nothing books without them. A key set up for the one booking its person already approved
+  // asks for no other.
+  const said = how !== null && how.by !== 'budget_default'
+  const asks = handed.size > 0 && !(await deps.beganAsOneBooking?.())
+  if (asks && (said || passes.length === 0)) {
+    const theirs = new Set(handed.values())
+    passes.push(...theirs)
+    passes.sort((a, b) => rankAmongAsked(a, b, theirs, found.candidates))
   }
   if (passes.length > 0) {
     const chosen =
@@ -594,10 +635,15 @@ async function chooseAmong(
           }))
     const agentKey = await deps.agentKey()
     const { candidate, terms, builtAt, opening, authorized } = chosen
+    const asked = [...handed.values()].includes(chosen)
     // Fits the check refused before the one chosen, in the order they were checked.
     const refusedFirst = passedOver.filter(
-      (p) => found.candidates.indexOf(p.candidate) < found.candidates.indexOf(candidate),
+      (p) =>
+        // One the pick ranked is behind the chosen fit, or is it.
+        !(handed.has(p) && passes.includes(handed.get(p) as Passing)) &&
+        found.candidates.indexOf(p.candidate) < found.candidates.indexOf(candidate),
     )
+    const person = asked ? { needsAdministrator: true as const } : {}
     const picked =
       how === null
         ? null
@@ -612,6 +658,7 @@ async function chooseAmong(
         authorized,
         agentKey,
         passedOver: refusedFirst,
+        ...person,
         picked,
       }
     }
@@ -623,6 +670,7 @@ async function chooseAmong(
       authorized,
       agentKey,
       passedOver: refusedFirst,
+      ...person,
       picked,
     }
   }
@@ -661,6 +709,24 @@ async function chooseAmong(
     blocked ??= { passed, changes: lifted.changes, stop: lifted.stop }
   }
   return { kind: 'refused', best: blocked?.passed ?? first, blocked, passedOver }
+}
+
+/**
+ * The usual ranking of two fits, with one that needs nobody before one a person decides when they
+ * cost the same and deliver at the same moment, so a tie never asks for a yes.
+ */
+function rankAmongAsked(
+  a: Passing,
+  b: Passing,
+  theirs: ReadonlySet<Passing>,
+  ranked: readonly WantCandidate[],
+): number {
+  const even =
+    a.candidate.quote.total === b.candidate.quote.total &&
+    a.candidate.deliverBy === b.candidate.deliverBy &&
+    (a.opening === null) === (b.opening === null)
+  const needs = Number(theirs.has(a)) - Number(theirs.has(b))
+  return even && needs !== 0 ? needs : ranked.indexOf(a.candidate) - ranked.indexOf(b.candidate)
 }
 
 /** Whether a check refused for what the mandate, its key or a person's approval allows. */
@@ -776,7 +842,12 @@ export async function liftFor(
   let refusal = passed.refusal
   let terms = firstTerms
   if (candidate.bargain) {
-    const atBudget = await deps.check({ offer, quantity: want.quantity, builtAt: deps.clock() })
+    const atBudget = await deps.check({
+      offer,
+      quantity: want.quantity,
+      builtAt: deps.clock(),
+      forPerson: true,
+    })
     // A mandate that refuses the opening refuses a higher price too, so this check refuses, and
     // its refusal and terms replace the opening's.
     if (!atBudget.passes) {
@@ -816,6 +887,7 @@ export async function liftFor(
       offer,
       quantity: want.quantity,
       builtAt: deps.clock(),
+      forPerson: true,
       ...(assume ? { assume } : {}),
       ...(changes.every(isAskable) ? {} : { assumeSigned: { ...signed } }),
     })

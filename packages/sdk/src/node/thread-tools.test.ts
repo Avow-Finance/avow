@@ -267,7 +267,9 @@ describe('the negotiate tool', () => {
     const tools = threadMoveTools(services)
     const answer = await tools.accept({ order: ORDER })
     expect(answer.text).toContain('funds the thread under your mandate once it')
-    expect(resumed).toEqual([{ resume: ORDER, signal: expect.any(AbortSignal) }])
+    expect(resumed).toEqual([
+      { resume: ORDER, onStep: expect.any(Function), signal: expect.any(AbortSignal) },
+    ])
     expect(tools.seeing(ORDER)).toBe(true)
   })
 })

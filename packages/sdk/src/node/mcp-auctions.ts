@@ -20,6 +20,7 @@ import {
   type BidInput,
   type SandboxAuctions,
 } from '../sandbox/auctions.js'
+import type { AskedChange } from '../sandbox/requests.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { toDollars } from '../sandbox/terms.js'
 import { AwardOrderRefusal, type ThreadBuyStep } from '../sandbox/thread-buying.js'
@@ -38,6 +39,7 @@ import {
 import { dollarsOf, exactTime } from './booking-input.js'
 import { type BusinessNamer, namerFrom, type TestBusinesses } from './business-words.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
+import { askedLine, awaitingPersonSentence, personFacts } from './services.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -530,6 +532,8 @@ export interface AuctionToolDeps {
    */
   testBusinesses: () => Promise<TestBusinesses>
   now: () => bigint
+  /** How an answer about a booking just put to a person opens, with its link. */
+  askLead?: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
   /** How long `order_award` waits on its order before it answers, in milliseconds. */
   wait?: number
   pollEvery?: number
@@ -541,6 +545,8 @@ type AwardRun = {
   failed: { error: unknown } | null
   /** The order the run opened, once it says so, or null while it hasn't. */
   orderId: string | null
+  /** The request the order waits on, once the mandate handed it to a person. */
+  asked: AskedChange | null
   stop: AbortController
   done: Promise<void>
 }
@@ -694,11 +700,13 @@ export function auctionTools(deps: AuctionToolDeps) {
       ended: null,
       failed: null,
       orderId: null,
+      asked: null,
       stop,
       done: Promise.resolve(),
     }
     const onStep = (step: ThreadBuyStep) => {
       if (step.step === 'opened') run.orderId = step.order.orderId
+      run.asked = step.step === 'asked' ? step.asked : null
     }
     run.done = auctions.orderAward(notice, { ...every, onStep, signal: stop.signal }).then(
       (ordered) => {
@@ -714,15 +722,34 @@ export function auctionTools(deps: AuctionToolDeps) {
 
   async function orderAward(args: Record<string, unknown>): Promise<ToolAnswer> {
     const notice = noticeOf(args)
+    // The person has to hear of a new ask at once, and a later call waits on their answer.
+    const told = runs.get(notice)?.asked?.request.id
     const run = see(await deps.auctions(), notice)
     const started = Date.now()
     const wait = deps.wait ?? 45_000
-    while (!run.ended && !run.failed && Date.now() - started < wait) {
+    const news = () => run.asked !== null && run.asked.request.id !== told
+    while (!run.ended && !run.failed && !news() && Date.now() - started < wait) {
       await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
     }
     if (run.failed) {
       runs.delete(notice)
       throw run.failed.error
+    }
+    const { asked } = run
+    if (!run.ended && asked) {
+      const { lead, opened } = deps.askLead
+        ? await deps.askLead(asked)
+        : { lead: askedLine(asked), opened: false }
+      return {
+        text: `${lead}\n\n${awaitingPersonSentence(asked)} Call order_award with the notice again to read where it got to.`,
+        structured: {
+          notice,
+          status: 'ordering',
+          seeingThrough: true,
+          approval: { ...personFacts(asked), opened },
+        },
+        isError: false,
+      }
     }
     if (!run.ended) {
       return {

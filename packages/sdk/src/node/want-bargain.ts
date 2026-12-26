@@ -12,6 +12,7 @@ import {
   bookedFacts,
   bookedTermsLines,
   fundedHead,
+  passedOverWords,
   rankedFacts,
   rankedWords,
   sellerWords,
@@ -92,6 +93,7 @@ export function bargainedLines(
     return [
       ...moves,
       threadOutcomeSentence(outcome),
+      ...passedOverWords(choice.passedOver),
       ...rankedWords(choice.picked),
       STRANGERS_WORDS,
     ]
@@ -101,6 +103,7 @@ export function bargainedLines(
     ...moves,
     HISTORY_STAYS,
     ...bookedTermsLines(r, head.acceptance, want.offsetMinutes),
+    ...passedOverWords(choice.passedOver),
     ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]

@@ -15,13 +15,19 @@ export const toPerson = (words: string): string => words.replaceAll('your person
 const sellerSaid = (c: WantCandidate) =>
   c.testBusiness ? testBusinessAloud(c.supplier.name) : `sandbox business ${c.version.supplier}`
 
+/** A passed-over fit's price, said to be the listing's where the agent would have bargained. */
+export const passedPrice = (c: Pick<WantCandidate, 'quote' | 'bargain'>): string =>
+  `${c.bargain ? 'listed at' : 'at'} ${formatUsd(c.quote.total)}`
+
 /** Why a want with authority chose the seller it orders from or bargains with. */
 export function wantChosenWords(
   choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>,
   want: Pick<Want, 'maxTotal'>,
 ): string {
   const { picked, passedOver } = choice
-  const refused = passedOver.length
+  // One within every limit that only its person can approve wasn't refused.
+  const theirs = passedOver.filter((p) => p.refusal.code === 'approval.human_required')
+  const refused = passedOver.length - theirs.length
   return [
     picked
       ? toPerson(
@@ -31,7 +37,13 @@ export function wantChosenWords(
             picked.behind.map((c) => `${sellerSaid(c)} at ${formatUsd(c.quote.total)} listed`),
           ),
         )
-      : 'This agent took the best offer its limits allowed, by lowest total price and then earliest delivery.',
+      : theirs.length === 0
+        ? 'This agent took the best offer its limits allowed, by lowest total price and then earliest delivery.'
+        : 'This agent took the best offer it may book by itself, by lowest total price and then earliest delivery.',
+    ...theirs.map(
+      ({ candidate: c }) =>
+        `It passed over ${sellerSaid(c)} ${passedPrice(c)}, which only you can approve.`,
+    ),
     ...(refused === 0
       ? []
       : [

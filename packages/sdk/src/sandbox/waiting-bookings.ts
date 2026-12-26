@@ -5,7 +5,7 @@ import {
   parseSupplierProfile,
   parseTerms,
 } from '@avow-finance/spec'
-import { isHex } from 'viem'
+import { type Hex, isHex } from 'viem'
 import type { PreparedBooking } from '../agent.js'
 import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
 
@@ -54,9 +54,13 @@ async function load(store: SandboxStore, domain: AvowDomain): Promise<WaitingBoo
 }
 
 /**
- * Keeps a booking that waits on the administrator, dropping any whose supplier's agreement has
- * expired, since none of those can be funded any more.
+ * How long a booking is kept past its supplier's agreement, in seconds. Avow may have approved its
+ * reserve before the agreement expired, and only what's kept here says whom to ask about it, so an
+ * order that ends lets its own go, and a day clears the rest.
  */
+const KEPT_PAST_AGREEMENT = 86_400n
+
+/** Keeps a booking that waits on the administrator, dropping any long past its agreement. */
 export function keepWaitingBooking(
   store: SandboxStore,
   domain: AvowDomain,
@@ -65,7 +69,9 @@ export function keepWaitingBooking(
 ): Promise<void> {
   return inTurn(store, async () => {
     const kept = (await load(store, domain)).filter(
-      (b) => b.requestId !== booking.requestId && b.prepared.agreement.message.expiry > now,
+      (b) =>
+        b.requestId !== booking.requestId &&
+        b.prepared.agreement.message.expiry + KEPT_PAST_AGREEMENT > now,
     )
     await write(store, 'bookings', { bookings: [...kept, booking] })
   })
@@ -79,6 +85,20 @@ export async function waitingBooking(
 ): Promise<PreparedBooking | null> {
   const found = (await load(store, domain)).find((b) => b.requestId === requestId)
   return found?.prepared ?? null
+}
+
+/** The request that asks about a commitment, or null when the folder keeps none for it. */
+export async function requestForBooking(
+  store: SandboxStore,
+  domain: AvowDomain,
+  commitmentId: Hex,
+): Promise<string | null> {
+  const id = commitmentId.toLowerCase()
+  // The newest comes last, so an ask made again after a mandate changed is the one read.
+  const found = (await load(store, domain)).findLast(
+    (b) => b.prepared.agreement.message.commitmentId.toLowerCase() === id,
+  )
+  return found?.requestId ?? null
 }
 
 /** Drops the booking a request asks about, once Avow has been asked to fund it. */

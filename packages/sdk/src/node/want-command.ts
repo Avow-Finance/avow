@@ -68,7 +68,7 @@ import { alreadyBoughtLines, carriesOn, type NamedIntent, takeIntentFlags } from
 import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
-import { orderSentence, outcomeSentence } from './services.js'
+import { askedLine, orderSentence, outcomeSentence } from './services.js'
 import { withCancelLine } from './set-up.js'
 import { COMMAND_MOVES } from './thread-commands.js'
 import { threadOutcomeSentence } from './thread-tools.js'
@@ -129,13 +129,15 @@ export interface WantCommandIo {
 
 /** What `avow-sandbox want` prints at each step of its order. */
 const stepLine = (step: ServiceBuyStep): string =>
-  step.step === 'ordered' || step.step === 'ordered_again'
-    ? orderSentence(step.order)
-    : step.step === 'quoted'
-      ? 'Quoted. Checking the terms against the order.'
-      : step.step === 'reserved'
-        ? 'Funded. Waiting for the seller to accept.'
-        : 'Accepted.'
+  step.step === 'asked'
+    ? askedLine(step.asked)
+    : step.step === 'ordered' || step.step === 'ordered_again'
+      ? orderSentence(step.order)
+      : step.step === 'quoted'
+        ? 'Quoted. Checking the terms against the order.'
+        : step.step === 'reserved'
+          ? 'Funded. Waiting for the seller to accept.'
+          : 'Accepted.'
 
 /**
  * What `avow-sandbox want` prints once the person approved, as the setup is carried out, or once
@@ -462,7 +464,13 @@ async function carryOnEarlier(
   }
   const { kind, orderId } = earlier.order
   if (kind === 'thread') {
-    const outcome = await services.negotiate({ resume: orderId, ...seeing })
+    const outcome = await services.negotiate({
+      resume: orderId,
+      ...seeing,
+      onStep: (step) => {
+        if (step.step === 'asked') io.out(askedLine(step.asked))
+      },
+    })
     if (!outcome.ok) {
       const next = outcome.turn === 'buyer' ? ` Then run negotiate ${orderId} to carry it on.` : ''
       io.out(`${threadOutcomeSentence(outcome, COMMAND_MOVES)}${next}`)
@@ -720,6 +728,7 @@ async function runRead(
         )
       },
       onThreadStep: (step) => {
+        if (step.step === 'asked') io.out(askedLine(step.asked))
         if (step.step === 'reserved')
           io.out('Funded the agreed terms. Waiting for the seller to accept.')
       },

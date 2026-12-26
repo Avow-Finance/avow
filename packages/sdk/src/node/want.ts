@@ -14,6 +14,7 @@ import {
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
+import { passedPrice } from '../sandbox/choice-words.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
@@ -507,10 +508,20 @@ function blockedLines(b: WantBlocked, seller: SellerOf, offsetMinutes?: number):
 }
 
 /** How many better fits the mandate refused before the one booked, when any were. */
-function passedOverWords(passed: readonly PassedOver[]): string[] {
-  if (passed.length === 0) return []
+export function passedOverWords(passed: readonly PassedOver[]): string[] {
+  // One only its person can allow is named with its price, so they can say they'd rather have it.
+  const theirs = passed.filter((p) => p.refusal.code === 'approval.human_required')
+  const refused = passed.length - theirs.length
   return [
-    `Your mandate refused ${passed.length === 1 ? 'a cheaper or sooner fit' : `${passed.length} cheaper or sooner fits`} first, so this is the best that passed.`,
+    ...(refused === 0
+      ? []
+      : [
+          `Your mandate refused ${refused === 1 ? 'a cheaper or sooner fit' : `${refused} cheaper or sooner fits`} first, so this is the best that passed.`,
+        ]),
+    ...theirs.map(
+      ({ candidate: c }) =>
+        `This agent passed over ${sellerWords(c)} ${passedPrice(c)}, which only your person can approve.`,
+    ),
   ]
 }
 

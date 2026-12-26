@@ -102,7 +102,7 @@ describe('what authority says about asking before a booking', () => {
     expect(answer.text).not.toMatch(/asks your administrator/)
   })
 
-  it('names the reserve above which it asks, and says the administrator approves one GPU booking', async () => {
+  it('names the reserve above which it asks, and says the administrator approves one booking', async () => {
     const answer = await (await agentWith({ kind: 'above', amount: dollars(200) })).call(
       'authority',
       {},
@@ -117,10 +117,9 @@ describe('what authority says about asking before a booking', () => {
     expect(answer.text).toMatch(
       /your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit\. Nothing is booked until they do\./,
     )
-    // Only a GPU booking can be put to the administrator, so a service order it hands to them is
-    // still refused, and nothing says no booking can be approved.
+    // A service order is put to the administrator too, and only one under an award is refused.
     expect(answer.text).toMatch(
-      /An order of a service it hands to them can't be put to them yet, so it's refused\./,
+      /For such a GPU booking or order of a service your agent asks .* An order under an award that it hands to them can't be put to them, so it's refused\./,
     )
     expect(answer.text).not.toMatch(/nothing lets them approve/)
     // The rule reads a reserve, so its words say nothing of a price or spending. The price limit

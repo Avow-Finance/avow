@@ -383,6 +383,22 @@ export function parseApprovalAsk(json: unknown): Parsed<ApprovalAsk> {
     : { ok: false, reason: 'message.invalid' }
 }
 
+/**
+ * When an agent can ask its administrator again, from Avow's refusal of an ask made too soon after a
+ * decline or past the day's asks, in unix seconds by Avow's clock, or null for any other body.
+ */
+export function parseAskAgainAt(json: unknown): bigint | null {
+  const read = z
+    .object({
+      error: z.object({
+        reason: z.enum(['approval_request.cooling_down', 'approval_request.asks_exhausted']),
+        retryAt: u64,
+      }),
+    })
+    .safeParse(json)
+  return read.success ? read.data.error.retryAt : null
+}
+
 /** Where a request stands. */
 export const APPROVAL_STATES = [
   'waiting',

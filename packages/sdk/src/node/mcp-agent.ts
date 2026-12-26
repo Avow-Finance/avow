@@ -10,6 +10,7 @@ import {
   describeReason,
   formatPeriod,
   formatUsd,
+  GPU_RESERVATION,
   isApprovalRequestId,
   isJobOfferVersion,
   isOrderId,
@@ -67,12 +68,14 @@ import {
   type SandboxServices,
   SellAskWaiting,
   type ServiceBuyOutcome,
+  type ServiceBuyStep,
   sandboxServices,
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
-import type { SandboxSupplier } from '../sandbox/store.js'
+import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { waitingBooking } from '../sandbox/waiting-bookings.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
 import { unnamedAgentIn } from './agent-name.js'
@@ -125,6 +128,7 @@ import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
 import { readSearchInput, STRANGERS_WORDS, searchSentences } from './offer-search.js'
 import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
 import {
+  awaitingPersonSentence,
   bookingSentence,
   declineSentence,
   declineWaiting,
@@ -134,6 +138,7 @@ import {
   orderSentence,
   outcomeRefusal,
   outcomeSentence,
+  personFacts,
   readOfferInput,
   readSharedOffer,
   SELLER_DECLINE_REASONS,
@@ -257,15 +262,15 @@ const priceLimitSentence = (dollars: number | null) =>
 /**
  * What the mandate's approval rule means for the agent, in a sentence, or nothing when it asks no
  * one. It hands a booking to the administrator only after every limit has passed, so it widens
- * nothing. For a GPU booking the agent asks the administrator, who approves that one booking with
- * the passkey, and nothing is booked until then. An order of a service can't be put to a person
- * yet, so one the rule hands to the administrator is refused.
+ * nothing. The agent asks the administrator about that one GPU booking or order of a service, who
+ * approves it with the passkey, and nothing is booked until then. An order under an award can't be
+ * put to a person, so one the rule hands to the administrator is refused.
  */
 const askSentence = (rule: ApprovalRule): string[] =>
   rule.kind === 'never'
     ? []
     : [
-        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above. For such a GPU booking your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order of a service it hands to them can't be put to them yet, so it's refused.`,
+        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above. For such a GPU booking or order of a service your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order under an award that it hands to them can't be put to them, so it's refused.`,
       ]
 
 /**
@@ -497,6 +502,8 @@ export function mcpAgentOn(host: McpHost) {
     services: () => services(),
     sendOnce,
     order,
+    seeThread: (orderId) => threadTools.keepSeeing(orderId),
+    askLead,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
     ...(options.wantBargainWait === undefined ? {} : { wantBargainWait: options.wantBargainWait }),
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -715,7 +722,7 @@ export function mcpAgentOn(host: McpHost) {
     const quantity = args.quantity === undefined ? 1 : args.quantity
     if (typeof quantity !== 'number') throw new RangeError('The quantity is a number of units')
     const agent = await open('check')
-    const answer = await agent.checkOrder({ offer, quantity })
+    const answer = await agent.checkOrder({ offer, quantity, forPerson: true })
     const dollars = (micros: bigint | null) => (micros === null ? null : Number(micros) / 1_000_000)
     const amounts = answer.amounts && {
       needed: dollars(answer.amounts.needed),
@@ -736,6 +743,9 @@ export function mcpAgentOn(host: McpHost) {
       return {
         text: [
           `Ordering ${what} would pass now, and nothing was ordered.`,
+          ...(answer.needsAdministrator
+            ? ['Your mandate asks your person before this one, so an order of it waits on them.']
+            : []),
           `It would reserve ${usd(amounts?.needed ?? null)}, which is what your mandate's reserve limits count. The price is ${usd(price)}, paid outside the lock.`,
           priceLimitSentence(amounts?.pricePerCommitment?.limit ?? null),
           ...periodSentenceOf(amounts?.pricePerPeriod ?? null),
@@ -744,6 +754,7 @@ export function mcpAgentOn(host: McpHost) {
         ].join(' '),
         structured: {
           status: 'would_pass',
+          ...(answer.needsAdministrator ? { needsAdministrator: true } : {}),
           ...shared,
           unchecked: [...SERVICE_PREFLIGHT_UNCHECKED],
         },
@@ -1025,7 +1036,12 @@ export function mcpAgentOn(host: McpHost) {
     // One sale changes no limit, so none of the words about a change landing fit it.
     if (request.kind === 'sale') return saleSentence(request.status.state, link)
     if (request.kind === 'booking')
-      return bookingRequestSentence(request.id, request.status.state, link)
+      return bookingRequestSentence(
+        request.id,
+        request.status.state,
+        link,
+        request.terms.terms.template !== GPU_RESERVATION,
+      )
     switch (s.state) {
       case 'waiting':
         return `It waits for your business's administrator until ${new Date(Number(request.expiresAt) * 1000).toISOString()}. Send your person this link to decide it with their passkey: ${link}. Keep within your current limits until it's active.`
@@ -1081,20 +1097,26 @@ export function mcpAgentOn(host: McpHost) {
     id: string,
     state: ApprovalRequest['status']['state'],
     link: string,
+    /** Whether it's an order from a seller's agent, which this server funds by itself. */
+    ordered: boolean,
   ): string {
     switch (state) {
       case 'waiting':
         return `It waits for your business's administrator. Send your person this link to review it on Avow, where they approve or decline it with their passkey: ${link}. Nothing is booked until it's approved.`
       case 'approved':
+        if (ordered)
+          return `Your administrator approved this one booking, and none of your limits changed. Your agent books it by itself while this server runs. Call confirm_booking with request ${id} to hear where it got to, or to carry it on.`
         return `Your administrator approved this one booking, and none of your limits changed. Call confirm_booking with request ${id} to book it. The approval lasts an hour at most.`
       case 'active':
         return 'This booking was funded on its approval, which is now used up.'
       case 'declined':
         return 'Your business declined this booking, so nothing was booked.'
       case 'expired':
-        return 'It lapsed, so nothing was booked. Call book again for a new card.'
+        return ordered
+          ? 'It lapsed, so nothing was booked.'
+          : 'It lapsed, so nothing was booked. Call book again for a new card.'
       case 'stale':
-        return "Your agent's mandate changed since it asked, so this approval can never be used. Call book again for a new card."
+        return `Your agent's mandate changed since it asked, so this approval can never be used.${ordered ? '' : ' Call book again for a new card.'}`
       case 'executing':
       case 'failed':
         throw new RangeError('a request for one booking has no change to land')
@@ -1475,9 +1497,35 @@ export function mcpAgentOn(host: McpHost) {
         : { orderId: sent.orderId }
     },
     carryOn: (orderId) => order({ order: orderId }),
+    carryBooking,
     screen,
     askLead,
   })
+
+  /** Carries on the order or the thread a request asked about, or null when the folder keeps none. */
+  async function carryBooking(requestId: string): Promise<ToolAnswer | null> {
+    const item = await loadAgentItem(store)
+    const domain = item && {
+      chainId: item.business.chainId,
+      verifyingContract: item.business.lock,
+    }
+    // The folder keeps what each request asked about, so a GPU booking is funded as it always was.
+    const kept = domain && (await waitingBooking(store, domain, requestId))
+    if (!kept || kept.terms.template === GPU_RESERVATION) return null
+    const id = kept.agreement.message.commitmentId.toLowerCase()
+    const mine = await services()
+    const sent = (await mine.unfinished()).find((r) => r.commitmentId.toLowerCase() === id)
+    if (sent) return order({ order: sent.orderId })
+    const thread = (await mine.threads()).find(
+      (r) => r.proposal.move.commitmentId.toLowerCase() === id,
+    )
+    if (thread) return threadTools.negotiate({ order: thread.orderId })
+    return {
+      text: `The order this request asked about is over, so there's nothing to carry on. Call commitments to hear what this agent booked.`,
+      structured: { status: 'ended', request: requestId },
+      isError: false,
+    }
+  }
 
   const shared = (version: OfferVersion) => ({
     id: offerIdOf(version),
@@ -1686,7 +1734,12 @@ export function mcpAgentOn(host: McpHost) {
    */
   const buying = new Map<
     string,
-    { ended: ServiceBuyOutcome | null; failed: { error: unknown } | null }
+    {
+      ended: ServiceBuyOutcome | null
+      failed: { error: unknown } | null
+      /** The request the booking waits on, once the mandate handed it to a person. */
+      asked: AskedChange | null
+    }
   >()
   /**
    * Stops every buy this server sees through, at its next wait. A buy checks the signal only
@@ -1763,10 +1816,17 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
-    const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
+    const run: NonNullable<ReturnType<typeof buying.get>> = {
+      ended: null,
+      failed: null,
+      asked: null,
+    }
+    const onStep = (step: ServiceBuyStep) => {
+      run.asked = step.step === 'asked' ? step.asked : null
+    }
     buying.set(orderId, run)
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    const seen = mine.buy({ resume: orderId, ...every, signal: stopping.signal }).then(
+    const seen = mine.buy({ resume: orderId, ...every, onStep, signal: stopping.signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -1844,7 +1904,10 @@ export function mcpAgentOn(host: McpHost) {
     if (run) {
       const started = Date.now()
       const wait = options.orderWait ?? ORDER_WAIT_MS
-      while (!run.ended && !run.failed && Date.now() - started < wait) {
+      // The person has to hear of a new ask at once, and a later call waits on their answer.
+      const told = run.asked?.request.id
+      const news = () => run.asked !== null && run.asked.request.id !== told
+      while (!run.ended && !run.failed && !news() && Date.now() - started < wait) {
         await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
       }
     }
@@ -1859,13 +1922,17 @@ export function mcpAgentOn(host: McpHost) {
     const now = outcome ? outcome.order : await mine.read(orderId)
     const link = orderLink(now)
     const open = now.status !== 'accepted' && now.status !== 'expired'
+    const asked = outcome ? null : (run?.asked ?? null)
+    const led = asked && (await askLead(asked))
     const again = outcome && canOrderAgain(outcome) ? outcome : null
     // A lapsed order from a card isn't sent again, since its deadlines are the person's.
     const fromCard =
       outcome && !again && now.status === 'expired' && (await mine.purchaseOf(orderId))?.fixed
     const answer: ToolAnswer = {
       text: [
+        ...(led ? [`${led.lead}\n\n`] : []),
         ...said,
+        ...(asked ? [awaitingPersonSentence(asked)] : []),
         orderSentence(now),
         again
           ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
@@ -1886,6 +1953,7 @@ export function mcpAgentOn(host: McpHost) {
         againFor: again ? again.againFor : null,
         orderAgainBefore: again ? Number(again.orderAgainBefore) : null,
         seeingThrough: run !== null && outcome === null,
+        ...(asked ? { approval: { ...personFacts(asked), opened: led?.opened ?? false } } : {}),
         link,
       },
       isError: false,
@@ -2129,6 +2197,7 @@ export function mcpAgentOn(host: McpHost) {
 
   const threadTools = threadMoveTools(services, {
     readOffer: readSharedOffer,
+    askLead,
     wait: options.orderWait ?? ORDER_WAIT_MS,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
   })
@@ -2219,6 +2288,7 @@ export function mcpAgentOn(host: McpHost) {
     auctions: () => sandboxAuctions({ store, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     testBusinesses: () => sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
     now: clock,
+    askLead,
   })
   // A want's tender orders under its award through `order_award`, so one run sees each order through.
   const wantTender = wantTenderTool({
