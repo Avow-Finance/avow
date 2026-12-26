@@ -84,6 +84,12 @@ async function checkKept(store: SandboxStore, pending: PendingWant): Promise<Pen
   throw new WantTaken(taken && isSame(taken.want, pending) ? taken : null)
 }
 
+/** Keeps the want that went out as `orderId` again, unless the folder has kept another since. */
+async function giveBack(store: SandboxStore, orderId: string): Promise<void> {
+  const taken = await loadTakenWant(store)
+  if (taken?.orderId === orderId) await savePendingWant(store, taken.want)
+}
+
 /** The claim of a kept want booked within a mandate: it's let go as its order is kept. */
 export function wantClaim(store: SandboxStore, pending: PendingWant, as: TakenAs): OrderClaim {
   return {
@@ -93,27 +99,30 @@ export function wantClaim(store: SandboxStore, pending: PendingWant, as: TakenAs
     taken: async (orderId) =>
       saveTaken(store, { orderId, as, want: await checkKept(store, pending) }),
     asked: async (requestId) => {
-      const now = await checkKept(store, pending)
-      await savePendingWant(store, { ...now, heldRequest: requestId })
+      const now = await stillKept(store, pending)
+      if (now) await savePendingWant(store, { ...now, heldRequest: requestId })
     },
-    refused: async (orderId) => {
-      const taken = await loadTakenWant(store)
-      if (taken?.orderId === orderId) await savePendingWant(store, taken.want)
-    },
+    refused: (orderId) => giveBack(store, orderId),
   }
 }
 
 /**
- * The claim of the kept want whose booking a person decides by `requestId`, for a run that carries
- * the booking on with no claim of its own, as after a restart. Null when the folder keeps no such
- * want any more, so the booking they approved still goes out.
+ * The claim of a booking a person decides by `requestId`, for whichever run orders it, after a
+ * restart too. The kept want that names the request is let go as the order is kept. Where the folder
+ * keeps that want no more, as once its person asked for something else, the booking they approved
+ * still goes out.
  */
-export async function heldWantClaim(
-  store: SandboxStore,
-  requestId: string,
-): Promise<OrderClaim | null> {
-  const now = await loadPendingWant(store)
-  return now?.heldRequest === requestId ? wantClaim(store, now, 'order') : null
+export function heldWantClaim(store: SandboxStore, requestId: string): OrderClaim {
+  return {
+    check: async () => {},
+    taken: async (orderId) => {
+      const now = await loadPendingWant(store)
+      if (now?.heldRequest === requestId)
+        await saveTaken(store, { orderId, as: 'order', want: now })
+    },
+    asked: async () => {},
+    refused: (orderId) => giveBack(store, orderId),
+  }
 }
 
 /** The claim of a booking its person approved: the want stays, bound to the order it went out as. */

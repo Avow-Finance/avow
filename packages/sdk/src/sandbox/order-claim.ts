@@ -11,6 +11,7 @@ export interface OrderClaim {
   /**
    * Says the want waits on a person as `requestId`, at a price its seller holds, before any order.
    * The want stays kept and names the request, so whichever run books it later lets the want go.
+   * It does nothing for a want the folder let go meanwhile, since the person has been asked by then.
    */
   asked(requestId: string): Promise<void>
   /** Gives the want back when Avow refused `orderId` outright, so nothing holds it any more. */
