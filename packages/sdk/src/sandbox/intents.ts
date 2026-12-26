@@ -159,7 +159,7 @@ export function earlierSentence(
       return `${did('ordered')}, and it waits for the seller to accept.${receipt}`
     case 'under_way':
       if (p.order?.kind === 'held') {
-        return `${did('asked for')}, and it waits on your administrator with nothing reserved yet.`
+        return `${did('asked for')}, and it's your administrator's to approve, with nothing reserved yet.`
       }
       return `${did('ordered')}, and it's still under way with nothing reserved yet.`
     case 'unsettled':

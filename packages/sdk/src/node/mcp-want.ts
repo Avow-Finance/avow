@@ -5,7 +5,7 @@ import {
   type ServiceOfferVersion,
 } from '@avow-finance/spec'
 import { wantChosenWords } from '../sandbox/choice-words.js'
-import { type BuyingIntent, saidOf } from '../sandbox/intents.js'
+import { AlreadyBought, type BuyingIntent, saidOf } from '../sandbox/intents.js'
 import {
   bookKeptBooking,
   loadTakenWant,
@@ -18,6 +18,7 @@ import type { SandboxServices } from '../sandbox/services.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { WANT_BY_WORDS } from '../sandbox/time-words.js'
 import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.js'
+import { BargainEnded, heldForPerson } from '../sandbox/want-bargain.js'
 import { WANT_PICKS } from '../sandbox/want-pick.js'
 import { commitmentOfThread, type WantTrace } from '../sandbox/want-report.js'
 import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/want-setup.js'
@@ -42,8 +43,10 @@ import {
   bargainedLines,
   bargainFacts,
   bargainingLines,
+  bargainMoveWords,
   bargainReceipt,
   bargainStartWords,
+  HELD_FOR_PERSON,
 } from './want-bargain.js'
 import { BUSINESS_IF_SAID } from './want-first.js'
 import { approvedBookingAnswer, WANT_SETUP_PROPERTIES } from './want-setup.js'
@@ -137,7 +140,7 @@ export function wantBooking(o: {
     order: {
       offer: ServiceOfferVersion
       quantity: number
-      builtAt?: bigint
+      builtAt: bigint
       chosen?: string
       claim?: OrderClaim
     } & BuyingIntent,
@@ -146,6 +149,8 @@ export function wantBooking(o: {
   order: (args: { order: string }) => Promise<ToolAnswer>
   /** Asks a person to decide a booking while its seller holds the price, or null when none is held. */
   buyHeld: ReturnType<typeof heldBookings>['buy']
+  /** Follows a booking a bargain just put to a person at the price its seller holds. */
+  followHeld: ReturnType<typeof heldBookings>['carryOn']
   /** Keeps seeing a thread through once a want stops waiting on it. */
   seeThread: (orderId: string) => Promise<void>
   /** How an answer about a booking just put to a person opens, with its link. */
@@ -298,6 +303,7 @@ export function wantBooking(o: {
         ...every,
         ...intent,
         ...(claim ? { claim } : {}),
+        holds: true,
         signal: stop.signal,
         onMove: (o) => {
           orderId = o.orderId
@@ -322,7 +328,37 @@ export function wantBooking(o: {
       await new Promise((done) => setTimeout(done, 250).unref())
     }
     const now = clock
-    const settled = ended as Awaited<typeof run> | null
+    let settled = ended as Awaited<typeof run> | null
+    if (!settled) {
+      stop.abort(new Error('Stopped waiting on the bargain'))
+      const last = await run
+      // A price the seller held as the wait ended is a person's to decide, so it's never dropped,
+      // and a thread that ended for it is never said to be one to carry on.
+      const over =
+        'outcome' in last
+          ? heldForPerson(last.outcome)
+          : last.error instanceof BargainEnded || last.error instanceof AlreadyBought
+      if (over) settled = last
+    }
+    if (settled && 'outcome' in settled && heldForPerson(settled.outcome)) {
+      const { outcome } = settled
+      const at = await o.followHeld(outcome.asked.request.id, { linkFirst: true })
+      if (at && 'orderId' in at) return o.order({ order: at.orderId })
+      if (at) {
+        return {
+          ...at.answer,
+          text: [
+            at.answer.text,
+            [...bargainMoveWords(choice, outcome.order, read), HELD_FOR_PERSON].join(' '),
+          ].join('\n\n'),
+          structured: {
+            ...bargainFacts(choice, null, read, now()),
+            price: Number(outcome.choice.candidate.quote.total) / 1_000_000,
+            ...at.answer.structured,
+          },
+        }
+      }
+    }
     if (settled && 'outcome' in settled) {
       // One moment for the text and the structured answer, so both read the deadline the same way.
       const at = now()
@@ -342,8 +378,6 @@ export function wantBooking(o: {
       if (answer) return { ...answer, text: `${bargainStartWords(choice, read)} ${answer.text}` }
       throw settled.error
     }
-    stop.abort(new Error('Stopped waiting on the bargain'))
-    await run
     const id = orderId as string | null
     if (id === null) {
       return {

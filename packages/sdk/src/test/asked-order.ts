@@ -2,6 +2,7 @@ import {
   API_PATHS,
   bookingApprovalExpiry,
   bookingApprovalOf,
+  digestOf,
   dollars,
   FIRM_QUOTE_BUYER_HEADER,
   firmQuoteAskStandingJson,
@@ -12,11 +13,16 @@ import {
   parseServiceOrder,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
+  type SellerMandate,
   type ServiceOfferVersion,
+  sellerMandateTypedData,
+  sellerMandateVersion,
+  type ThreadOrder,
   toWire,
 } from '@avow-finance/spec'
-import { type Hex, zeroHash } from 'viem'
+import { type Address, type Hex, zeroHash } from 'viem'
 import { Account } from 'viem/tempo'
+import type { BargainPolicy } from '../sandbox/seller-bargain.js'
 import { sandboxServices } from '../sandbox/services.js'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadSupplierItem } from '../sandbox/supplier-key.js'
@@ -95,6 +101,8 @@ export async function askingFolder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
   rule: 'above' | 'never' | { askAbove: bigint } = 'above',
+  /** Whether the seller's offer opens its price, so a want under its listing is bargained for. */
+  opens = false,
 ) {
   const buyer = await folderWithAgent(BUYER, {
     suppliers: [SELLER],
@@ -132,7 +140,16 @@ export async function askingFolder(
     inboxReads: [] as (string | null)[],
   }
   /** What the seller does with a firm quote ask and an order while nobody else answers it. */
-  const sellerAct = { tampers: false, holds: true, answersOrders: false, soldOut: false }
+  const sellerAct = {
+    tampers: false,
+    holds: true,
+    answersOrders: false,
+    soldOut: false,
+    /** How Avow shows the seller a withdrawn thread: as it is, still open, or as another buyer's. */
+    threadShown: 'withdrawn' as 'withdrawn' | 'open' | 'strangers',
+    /** Avow refuses the buyer's withdrawal of its thread. */
+    keepsThread: false,
+  }
   let held: Record<string, unknown> | null = null
   /** What Avow holds as the basis of an ask, and why it refuses one, when it does. */
   const avow = {
@@ -147,10 +164,6 @@ export async function askingFolder(
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
     reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread' | 'too_late',
   }
-  const thread = threadMailbox(BUYER, {
-    account: item.business.account,
-    mandateHash: item.mandateHash,
-  })
   let request: Record<string, unknown> = {}
   let quote: unknown = null
   let status = 'requested'
@@ -185,6 +198,13 @@ export async function askingFolder(
         }
       : {}),
   })
+  const sellersMandate = opens ? await bargainingMandate(seller) : null
+  const mailbox = threadMailbox(BUYER, {
+    account: item.business.account,
+    mandateHash: item.mandateHash,
+  })
+  let bargains: BargainPolicy = {}
+  let sellerMoves: ((thread: ThreadOrder) => Promise<void>) | null = null
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
     const path = url.pathname
@@ -195,6 +215,28 @@ export async function askingFolder(
     const body = raw
       ? JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw as Uint8Array))
       : {}
+    if (path.startsWith(SANDBOX_PATHS.threadOrders)) {
+      if (sellerAct.keepsThread && body.move?.kind === 'decline') {
+        return json({ error: { reason: 'order.out_of_step', message: 'No' } }, 409)
+      }
+      const shown = mailbox.order()
+      if (seen.orders.length > 0 && shown?.thread.moves.at(-1)?.move.kind === 'decline') {
+        const { thread, buyer } = shown
+        if (sellerAct.threadShown === 'open') {
+          const open = { ...thread, moves: thread.moves.slice(0, -1) }
+          return json(wire({ ...shown, thread: open, status: 'open' }))
+        }
+        if (sellerAct.threadShown === 'strangers') {
+          const other = { ...buyer, businessId: 'sandbox-other' }
+          const theirs = { ...thread, buyer: { ...thread.buyer, businessId: 'sandbox-other' } }
+          return json(wire({ ...shown, thread: theirs, buyer: other }))
+        }
+      }
+      const answer = mailbox.answer(path, body)
+      const thread = mailbox.order()
+      if (thread) await sellerMoves?.(thread)
+      return answer.ok && thread ? json(wire(mailbox.order())) : answer
+    }
     if (path === SANDBOX_PATHS.serviceOrders) {
       if (request.orderId !== body.orderId) seen.orders.push(body)
       request = body
@@ -202,7 +244,6 @@ export async function askingFolder(
       else if (sellerAct.answersOrders && status === 'requested') await sellerQuotes()
       return json(order())
     }
-    if (path.startsWith(SANDBOX_PATHS.threadOrders)) return thread.answer(path, body)
     if (path === SANDBOX_PATHS.supplier(SELLER)) {
       const { payee, signingKey } = chain.profile as Record<string, string>
       return json({ businessId: SELLER, account: payee, payee, signingKey })
@@ -232,7 +273,10 @@ export async function askingFolder(
         expiresAt: (now + 120n).toString(),
         answer: { kind: 'waiting' },
       }
-      await selling.sellFirmQuote(firmQuoteAskStandingJson.parse(held), { firmQuotes: true })
+      await selling.sellFirmQuote(firmQuoteAskStandingJson.parse(held), {
+        ...bargains,
+        firmQuotes: true,
+      })
       return json(held, 201)
     }
     if (path === SANDBOX_PATHS.firmQuoteAnswer(QUOTE_ASK) && held) {
@@ -313,6 +357,7 @@ export async function askingFolder(
       return json(asked, 201)
     }
     if (path === SANDBOX_PATHS.approvalRequest(REQUEST) && asked) return json(asked)
+    if (path === SANDBOX_PATHS.sellerMandates && sellersMandate) return json(sellersMandate)
     if (path === SANDBOX_PATHS.agentMandates || path === SANDBOX_PATHS.sellerMandates) {
       return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
     }
@@ -322,7 +367,9 @@ export async function askingFolder(
 
   const buying = await sandboxServices({ store: buyer.store, fetch })
   const selling = await sandboxServices({ store: seller.store, fetch })
-  const { version } = await selling.publish(draft)
+  const { version } = await selling.publish(
+    opens ? { ...draft, negotiation: { open: ['unitPrice'], leadTime: null } } : draft,
+  )
   /** The seller's agent quotes the order the mailbox holds, by its own rule. */
   async function sellerQuotes() {
     const waiting = parseServiceOrder(order())
@@ -334,11 +381,25 @@ export async function askingFolder(
     buying,
     selling,
     store: buyer.store,
+    sellerStore: seller.store,
     fetch,
     version,
     sellerQuotes,
-    thread: thread.order,
     seller: sellerAct,
+    /** The thread the mailbox holds. */
+    thread: mailbox.order,
+    /** Has the seller's agent answer each of the buyer's moves by its own rule. */
+    sellerBargains(policy: BargainPolicy) {
+      bargains = policy
+      let busy = false
+      sellerMoves = async (thread) => {
+        if (busy || thread.status !== 'open') return
+        busy = true
+        await selling.sellThread(thread, undefined, policy).finally(() => {
+          busy = false
+        })
+      }
+    },
     item,
     seen,
     avow,
@@ -370,4 +431,53 @@ export async function askingFolder(
       })
     },
   }
+}
+
+/** A signed seller's mandate that lets the agent sell the transcript from $42 and move its price. */
+async function bargainingMandate(seller: Awaited<ReturnType<typeof folderWithAgent>>) {
+  const signingKey = (await loadSupplierItem(seller.store))?.profile.signingKey
+  if (!signingKey) throw new Error('no signing key')
+  const message: SellerMandate = {
+    mandateId: `0x${'5a'.repeat(32)}`,
+    businessId: SELLER,
+    account: seller.root.address.toLowerCase() as Address,
+    signingKey: signingKey.toLowerCase() as Address,
+    currency: 'USD',
+    limits: [
+      {
+        category: SERVICE_CATEGORY,
+        item: draft.item.name,
+        minUnitPrice: dollars(42),
+        maxUnitsPerOrder: 10,
+        maxUnitsPerDay: 100,
+      },
+    ],
+    maxOrderValue: dollars(500),
+    maxOutstanding: dollars(5_000),
+    maxDeliveryHorizon: 30n * 24n * HOUR,
+    minLateCancellationBps: 0,
+    minNoShowBps: 0,
+    maxFreeCancelWindow: 24n * HOUR,
+    buyers: [],
+    excludedBuyers: [],
+    excludedCountries: [],
+    requiresBusinessCheck: false,
+    negotiable: ['unitPrice'],
+    approvalRule: { kind: 'never' },
+    expiry: 1_900_000_000n,
+    nonce: 1n,
+    replaces: null,
+  }
+  const signature = await seller.root.sign({
+    hash: digestOf(sellerMandateTypedData(message, domain)),
+  })
+  const current = {
+    type: 'SellerMandate',
+    schemaVersion: sellerMandateVersion(message),
+    chainId: domain.chainId,
+    lock: LOCK.toLowerCase(),
+    message,
+    signature,
+  }
+  return wire({ current, earlier: [], revocation: null })
 }
