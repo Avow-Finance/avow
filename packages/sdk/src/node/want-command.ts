@@ -73,7 +73,7 @@ import { withCancelLine } from './set-up.js'
 import { COMMAND_MOVES } from './thread-commands.js'
 import { threadOutcomeSentence } from './thread-tools.js'
 import { NEVER_HEARD } from './unheard-want.js'
-import { candidateWords, readWantArgs, wantOutcomeLines, wantRefusal } from './want.js'
+import { candidateWords, readWantArgs, sellerLines, wantOutcomeLines, wantRefusal } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
@@ -721,6 +721,7 @@ async function runRead(
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onChoice: (choice) => {
         sayReading(choice.candidate.version.item.name)
+        for (const said of sellerLines(choice)) io.out(said)
         io.out(
           choice.kind === 'bargain'
             ? `Bargaining. ${bargainStartWords(choice, want)}`

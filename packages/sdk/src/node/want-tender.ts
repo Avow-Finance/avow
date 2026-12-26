@@ -36,8 +36,14 @@ import { readWait } from './carry-on.js'
 import { type NamedIntent, readIntentArgs } from './intent-input.js'
 import { AUCTION_BUSINESSES, AUCTION_SEALED, AUCTION_WORDS } from './mcp-auctions.js'
 import type { ToolAnswer } from './tool-answer.js'
-import { readWantInput, unreadWant, type WantInput } from './want.js'
-import { readWantWords, restateFor, type WantReadingFor, withReading } from './want-words.js'
+import { readWantInput, sellerGiven, unreadWant, type WantInput } from './want.js'
+import {
+  readWantWords,
+  restateFor,
+  sellerUnanswered,
+  type WantReadingFor,
+  withReading,
+} from './want-words.js'
 
 /**
  * What a want says when its person asked for a tender: the tender it posted and whom it invited,
@@ -199,11 +205,14 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
     quantity: args.quantity,
     deliver_by: args.deliver_by,
     max_total: args.max_total,
+    seller: sellerGiven(args.seller),
   })
 
   async function post(args: Record<string, unknown>): Promise<ToolAnswer> {
     const read = readWantInput(fields(args), deps.clock(), deps.zone?.() ?? null)
     if ('error' in read) return unreadWant(read)
+    const unanswered = sellerUnanswered(args.seller)
+    if (unanswered) return unanswered
     // The quantity is held to the person's words before anything is posted.
     const words = readWantWords(read, args.asked_in_words, true)
     if (!words.ok) return words.answer

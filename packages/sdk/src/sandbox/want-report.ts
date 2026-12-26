@@ -132,8 +132,16 @@ const RULE_FROM = {
  * Why the agent picked the seller, in one line said to its person and written from the choice it
  * made, as `choice-words.ts` writes the longer one an answer gives. Never by a model.
  */
-export function pickedSaid(choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>): string {
+export function pickedSaid(
+  choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>,
+  { seller }: Pick<Want, 'seller'> = {},
+): string {
   const { picked } = choice
+  if (seller !== undefined) {
+    return choice.kind === 'bargain'
+      ? 'You named this seller, and it was open to bargaining under your budget.'
+      : 'You named this seller.'
+  }
   const why = picked
     ? `${PICKED_FOR[picked.pick]}${RULE_FROM[picked.by]}`
     : 'It had the lowest total your limits allowed'
@@ -177,7 +185,7 @@ export function wantReport(
     picked: chosen && {
       option: candidateOption(chosen.candidate),
       how: howOf(chosen.picked),
-      said: saidOf(pickedSaid(chosen)),
+      said: saidOf(pickedSaid(chosen, want)),
     },
     passedOver,
   }

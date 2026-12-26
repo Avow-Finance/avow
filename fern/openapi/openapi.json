@@ -10844,7 +10844,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -11469,7 +11474,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -12088,7 +12098,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -12703,7 +12718,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -13564,7 +13584,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -14174,7 +14199,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -14957,7 +14987,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -15750,7 +15785,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -16436,7 +16476,12 @@
                           "want.unit_missing",
                           "want.length_unclear",
                           "want.quantity_unaccounted",
-                          "want.pick_unsaid"
+                          "want.pick_unsaid",
+                          "want.seller_missing",
+                          "want.seller_unsaid",
+                          "want.seller_unclear",
+                          "want.seller_unfound",
+                          "want.seller_no_fit"
                         ]
                       }
                     },
@@ -20283,7 +20328,12 @@
                   "want.unit_missing",
                   "want.length_unclear",
                   "want.quantity_unaccounted",
-                  "want.pick_unsaid"
+                  "want.pick_unsaid",
+                  "want.seller_missing",
+                  "want.seller_unsaid",
+                  "want.seller_unclear",
+                  "want.seller_unfound",
+                  "want.seller_no_fit"
                 ]
               }
             },
@@ -20673,7 +20723,12 @@
                   "want.unit_missing",
                   "want.length_unclear",
                   "want.quantity_unaccounted",
-                  "want.pick_unsaid"
+                  "want.pick_unsaid",
+                  "want.seller_missing",
+                  "want.seller_unsaid",
+                  "want.seller_unclear",
+                  "want.seller_unfound",
+                  "want.seller_no_fit"
                 ]
               }
             },
@@ -21132,7 +21187,12 @@
                   "want.unit_missing",
                   "want.length_unclear",
                   "want.quantity_unaccounted",
-                  "want.pick_unsaid"
+                  "want.pick_unsaid",
+                  "want.seller_missing",
+                  "want.seller_unsaid",
+                  "want.seller_unclear",
+                  "want.seller_unfound",
+                  "want.seller_no_fit"
                 ]
               }
             },
@@ -23151,7 +23211,12 @@
                   "want.unit_missing",
                   "want.length_unclear",
                   "want.quantity_unaccounted",
-                  "want.pick_unsaid"
+                  "want.pick_unsaid",
+                  "want.seller_missing",
+                  "want.seller_unsaid",
+                  "want.seller_unclear",
+                  "want.seller_unfound",
+                  "want.seller_no_fit"
                 ]
               },
               "message": {

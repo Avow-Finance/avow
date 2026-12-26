@@ -25,7 +25,7 @@ import {
   servicePrice,
   setupReasonJson,
 } from '@avow-finance/spec'
-import type { Address } from 'viem'
+import type { Address, Hex } from 'viem'
 import type { ServicePreflight } from './agent.js'
 import { type CancellationTerms, cancellationTermsOf } from './cancellation.js'
 import { type LiftingChange, liftingChange } from './lifting-change.js'
@@ -36,9 +36,21 @@ import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import { timeUnitOf } from './want-numbers.js'
-import { budgetVersion, openingPrice, opensPrice } from './want-opening.js'
+import { bargainPrices, budgetVersion, opensPrice } from './want-opening.js'
 import { pickOf, type WantPick, type WantPickedHow } from './want-pick.js'
 import { readAskedQuantity, soldByOf, WantWordsRefused } from './want-quantity.js'
+import {
+  type AlsoNamed,
+  alsoNamed,
+  type SeenSeller,
+  type SettledByRules,
+  seenSellerProblem,
+  sellerFitsNothing,
+  sellerWordsProblem,
+  settledByRules,
+  settleSeller,
+  type UnseenSellers,
+} from './want-seller.js'
 
 /**
  * A want: what a person asked their agent for in one sentence, such as "8 H100s for 24 hours by
@@ -81,6 +93,13 @@ export interface Want {
    * business offers its person the best few to pick from, unless one beats the rest on every count.
    */
   pick?: WantPick
+  /**
+   * The seller the person named, in their words, such as "Practice GPU Co", or a business ID. The
+   * want then looks at that seller's offers and no other's, once `want-seller.ts` settles which one
+   * is meant, and it's refused with `WantWordsRefused` when that can't be settled or the seller has
+   * nothing that fits.
+   */
+  seller?: string
   /**
    * Set when the person said in this want to stop picking the way they set once, so this want
    * doesn't pick by it while the folder still keeps it.
@@ -194,6 +213,10 @@ export interface WantRead {
   testSellers?: boolean
   /** How many offers fitted, those past the ones it checked included. */
   fits?: number
+  /** Set when the name the person gave could be others' too, and the agent's rules settled it. */
+  settled?: SettledByRules
+  /** Set when the person's words name a listed seller the agent's rules don't and the want wasn't told of. */
+  alsoNamed?: AlsoNamed
 }
 
 /** What a want found before anything is sent. */
@@ -319,6 +342,8 @@ export interface WantDeps {
   ceilings: () => Promise<SetupCeilings>
   /** The agent's key, as its mandate names it. */
   agentKey: () => Promise<Address>
+  /** The folder's own secret, which draws where the agent opens a bargain. */
+  bargainSecret: () => Promise<Hex>
   /**
    * The way to pick between sellers the person set once, which a want reads only while the agent
    * acts under a weekly budget. Left out, none was set.
@@ -360,6 +385,24 @@ const wantSearchInput = (want: Want): OfferSearchInput => ({
   needingApproval: true,
 })
 
+/**
+ * The highest listed total a want asks Avow's directory for, in micros, a billion dollars. A
+ * search's budget only sets which listings Avow shows. It's no price the agent offers and no
+ * limit it's held to, so a want looks past its person's budget for a listing it could bargain
+ * down, and holds every listing it's shown to that budget itself.
+ */
+export const LISTED_TOTAL_MAX = 1_000_000_000_000_000n
+
+/**
+ * The search a want sends Avow's directory: the want's own in everything but how high a listing
+ * may total. Avow ranks each group by total, so whatever fits the budget still comes first, and
+ * one search finds both.
+ */
+const directorySearchInput = (want: Want): OfferSearchInput => ({
+  ...wantSearchInput(want),
+  budget: want.maxTotal > LISTED_TOTAL_MAX ? want.maxTotal : LISTED_TOTAL_MAX,
+})
+
 /** What the person asked for, as the SDK holds an order's terms to it before it sends one. */
 export const wantRequest = (want: Want): ServiceBookingRequest => ({
   template: SERVICE,
@@ -388,38 +431,106 @@ function bargainFits(search: OfferSearch, version: ServiceOfferVersion, now: big
   return offerFits(listedSearch(search, version), version, now)
 }
 
+/** The search that lists who sells anything at all, for a want that names its seller. */
+const SELLERS_SEARCH: OfferSearchInput = { budget: LISTED_TOTAL_MAX, needingApproval: true }
+
+/** Every seller the searches and the sandbox's list show, a test seller by the sandbox's name. */
+function seenSellers(
+  searches: readonly (OfferSearchOutcome | null)[],
+  tested: SandboxTestSellers,
+  testNames: ReadonlyMap<string, string>,
+): SeenSeller[] {
+  const seen = new Map<string, SeenSeller>()
+  const offers = new Set<string>()
+  for (const s of searches) {
+    if (!s?.ok) continue
+    for (const m of [...s.result.eligible.offers, ...s.result.needingApproval.offers]) {
+      const businessId = m.version.supplier
+      const testName = testNames.get(businessId)
+      const seller = seen.get(businessId) ?? {
+        businessId,
+        name: testName ?? m.supplier.name,
+        testBusiness: testName !== undefined,
+        offers: [],
+      }
+      if (!isJobOfferVersion(m.version) && !offers.has(m.id)) seller.offers.push(m.version)
+      offers.add(m.id)
+      seen.set(businessId, seller)
+    }
+  }
+  // The sandbox's own list says what its test sellers sell now, whatever the directory still holds.
+  for (const s of tested.listed ? tested.sellers : []) {
+    const { businessId, name } = s
+    seen.set(businessId, { businessId, name, testBusiness: true, offers: [...s.offers] })
+  }
+  return [...seen.values()]
+}
+
+/** What the look for sellers may have left out, or null when nothing. */
+function unseenBy(listing: OfferSearchOutcome | null): UnseenSellers | null {
+  if (listing === null) return null
+  if (!listing.ok) return { kind: 'unread', notice: listing.notice }
+  const { eligible, needingApproval } = listing.result
+  return eligible.more || needingApproval.more ? { kind: 'cut' } : null
+}
+
+/**
+ * How an offer fits a want: within its budget, or as one to bargain for. Null when it doesn't. The
+ * one rule for Avow's listings and the test sellers' offers alike.
+ */
+function fitKind(
+  search: OfferSearch,
+  version: ServiceOfferVersion,
+  now: bigint,
+): Pick<WantCandidate, 'bargain'> | null {
+  if (offerFits(search, version, now)) return {}
+  return bargainFits(search, version, now) ? { bargain: true } : null
+}
+
 /**
  * Every standing offer that fits a want at `now`, ranked by `rankOffers`, the one ranking Avow's
  * directory uses too: the lowest total price first, then the earliest delivery, then the offer's
  * id. It reads Avow's listings, those the mandate allows and those it doesn't yet, and the test
  * sellers' offers, and holds each to the same `offerFits` Avow holds a listing to. An offer both
- * list once, as a test seller's. A test seller's offer that opens its price to bargaining and fits
+ * list once, as a test seller's. Any seller's offer that opens its price to bargaining and fits
  * in everything but a listed total over the budget is a fit to bargain for, ranked at its listed
- * total. Avow's directory answers within the budget alone, so only a test seller's offer is found
- * that way.
+ * total. Any other listing over the budget is left out.
+ *
+ * A want that names its seller reads the sellers Avow lists beside, whatever they sell, so two that
+ * go by one name are told apart even when only one of them sells what fits. It then keeps the fits
+ * of the seller meant alone, or is refused with `WantWordsRefused`. `mandate` says which of the
+ * sellers a question lists the agent's rules name.
  */
 export async function discoverForWant(
-  deps: Pick<WantDeps, 'search' | 'testSellers'>,
+  deps: Pick<WantDeps, 'search' | 'testSellers'> & Partial<Pick<WantDeps, 'mandate'>>,
   want: Want,
   now: bigint,
 ): Promise<{
   candidates: WantCandidate[]
   listed: boolean
   testSellers: boolean
+  /** How the agent's rules settled the seller's name, when others go by one like it. */
+  settled: SettledByRules | null
+  /** A listed seller the words name that the rules don't, and the want wasn't told of. */
+  alsoNamed: AlsoNamed | null
   /** The test sellers as the sandbox listed them, which a want's tender reads its tender offers from. */
   sellers: SandboxTestSellers
 }> {
-  // A want that names its unit of time is held to its words before anything is read.
+  // A want's seller, and its quantity when it names its unit of time, are held to its words before
+  // anything is read.
+  const unsaid = sellerWordsProblem(want)
+  if (unsaid) throw new WantWordsRefused(unsaid)
   const unit = timeUnitOf(want.what)
-  const named = unit !== null
-  if (want.words !== undefined && named) {
+  const timed = unit !== null
+  if (want.words !== undefined && timed) {
     const read = readAskedQuantity(want, want.words)
     if ('problem' in read) throw new WantWordsRefused(read.problem)
   }
   const search = wantSearch(want)
-  const [found, sellers] = await Promise.all([
-    deps.search(wantSearchInput(want)),
+  const [found, sellers, listing] = await Promise.all([
+    deps.search(directorySearchInput(want)),
     deps.testSellers(),
+    want.seller === undefined ? null : deps.search(SELLERS_SEARCH),
   ])
   // A test seller's name comes from the sandbox's list, which holds each to its test business label.
   const testNames = new Map(
@@ -430,7 +541,8 @@ export async function discoverForWant(
     for (const m of [...found.result.eligible.offers, ...found.result.needingApproval.offers]) {
       if (isJobOfferVersion(m.version)) continue
       // Avow searched by its own clock, so each listing is held to the want again by this one.
-      if (!offerFits(search, m.version, now)) continue
+      const bargain = fitKind(search, m.version, now)
+      if (bargain === null) continue
       const { id, version, supplier, quote, deliverBy } = m
       const testName = testNames.get(version.supplier)
       byId.set(id, {
@@ -440,19 +552,19 @@ export async function discoverForWant(
         quote,
         deliverBy,
         testBusiness: testName !== undefined,
+        ...bargain,
       })
     }
   }
   if (sellers.listed) {
     for (const seller of sellers.sellers) {
       for (const version of seller.offers) {
-        const fits = offerFits(search, version, now)
-        const bargain = !fits && bargainFits(search, version, now)
-        if (!fits && !bargain) continue
+        const bargain = fitKind(search, version, now)
+        if (bargain === null) continue
         let m: OfferMatch
         try {
           m = offerMatch(
-            bargain ? listedSearch(search, version) : search,
+            bargain.bargain ? listedSearch(search, version) : search,
             version,
             seller.name,
             now,
@@ -460,21 +572,45 @@ export async function discoverForWant(
         } catch {
           continue
         }
-        byId.set(m.id, { ...m, version, testBusiness: true, ...(bargain ? { bargain } : {}) })
+        byId.set(m.id, { ...m, version, testBusiness: true, ...bargain })
       }
     }
+  }
+  // Who the rules name matters only to a want held to its person's words or the seller they named.
+  const heldTo = want.words !== undefined || want.seller !== undefined
+  const rules = heldTo ? ((await deps.mandate?.())?.suppliers ?? null) : null
+  const seen = seenSellers([found, listing], sellers, testNames)
+  const missaid = seenSellerProblem(want, seen, rules)
+  if (missaid) throw new WantWordsRefused(missaid)
+  const named =
+    want.seller === undefined ? null : settleSeller(want.seller, seen, rules, unseenBy(listing))
+  // The search for this want can be cut before a dear offer of the seller meant, which the look for
+  // sellers may still have shown.
+  for (const version of named?.seller.offers ?? []) {
+    const bargain = fitKind(search, version, now)
+    if (named === null || bargain === null) continue
+    const at = bargain.bargain ? listedSearch(search, version) : search
+    const m = offerMatch(at, version, named.seller.name, now)
+    if (byId.has(m.id)) continue
+    byId.set(m.id, { ...m, version, testBusiness: named.seller.testBusiness, ...bargain })
   }
   // A fit sold by another unit of time than the one `what` names would count the quantity in it,
   // so 192 of "H100 hour" would book 192 days of an "H100 day", and is left out.
   const ranked = rankOffers([...byId.values()]).filter((c) => {
+    if (named !== null && c.version.supplier !== named.seller.businessId) return false
     const sold = timeUnitOf(c.version.item.name)
     return unit === null || sold === null || sold === unit
   })
+  if (named !== null && ranked.length === 0) {
+    throw sellerFitsNothing(want, named.seller, unseenBy(found)?.kind === 'cut')
+  }
   return {
     candidates:
-      want.words === undefined || named ? ranked : accountedFits(want, want.words, ranked),
+      want.words === undefined || timed ? ranked : accountedFits(want, want.words, ranked, rules),
     listed: found.ok,
     testSellers: sellers.listed,
+    settled: named !== null && named.copies > 0 ? settledByRules(named) : null,
+    alsoNamed: alsoNamed(want, seen, rules, named?.seller.businessId ?? null),
     sellers,
   }
 }
@@ -485,13 +621,19 @@ export async function discoverForWant(
  * hour and against a thing sold by the piece as a count. This is the one place every path to an
  * order, a setup or a bargain reads its fits from. When the best fit doesn't account for the
  * words, the want is refused, since that's the one it would act on, and a lower fit that doesn't
- * is left out.
+ * is left out. The best is the best of the sellers the agent's rules name, where one fits.
  */
-function accountedFits(want: Want, words: string, ranked: WantCandidate[]): WantCandidate[] {
-  return ranked.filter((candidate, i) => {
+function accountedFits(
+  want: Want,
+  words: string,
+  ranked: WantCandidate[],
+  rules: readonly string[] | null,
+): WantCandidate[] {
+  const best = ranked.find((c) => rules?.includes(c.version.supplier)) ?? ranked[0]
+  return ranked.filter((candidate) => {
     const read = readAskedQuantity(want, words, soldByOf(candidate.version.item.name))
     if (!('problem' in read)) return true
-    if (i === 0) throw new WantWordsRefused(read.problem)
+    if (candidate === best) throw new WantWordsRefused(read.problem)
     return false
   })
 }
@@ -551,8 +693,28 @@ export function wantChange(
  */
 export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantChoice> {
   const found = await discoverForWant(deps, want, deps.clock())
-  const { listed, testSellers, candidates } = found
-  return { listed, testSellers, fits: candidates.length, ...(await chooseAmong(deps, want, found)) }
+  const { listed, testSellers, candidates, settled, alsoNamed } = found
+  return {
+    listed,
+    testSellers,
+    fits: candidates.length,
+    ...(settled === null ? {} : { settled }),
+    ...(alsoNamed === null ? {} : { alsoNamed }),
+    ...(await chooseAmong(deps, want, found)),
+  }
+}
+
+/**
+ * The fits a want checks, at most `WANT_CHECKS_MAX`, best first. Those of the sellers the agent's
+ * rules name take their places before anyone else's, since anyone can list ten cheap offers, and the
+ * rest fill what's left. They're still checked in the ranking's order, so an answer says which
+ * cheaper ones the rules refused.
+ */
+function fitsToCheck(ranked: readonly WantCandidate[], rules: readonly string[]): WantCandidate[] {
+  const named = ranked.filter((c) => rules.includes(c.version.supplier))
+  const others = ranked.filter((c) => !rules.includes(c.version.supplier))
+  const taken = new Set([...named, ...others].slice(0, WANT_CHECKS_MAX))
+  return ranked.filter((c) => taken.has(c))
 }
 
 /** `chooseForWant` once the offers that fit were read. */
@@ -571,10 +733,13 @@ async function chooseAmong(
   // The fits every limit passes that the mandate hands to a person, each with its refusal while
   // another fit passes without one.
   const handed = new Map<PassedOver, Passing>()
-  for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
+  const { suppliers: rules } = await deps.mandate()
+  for (const candidate of fitsToCheck(found.candidates, rules)) {
     const builtAt = deps.clock()
     // A fit to bargain for is checked at the agent's opening, the terms it would sign first.
-    const opening = candidate.bargain ? openingPrice(candidate.version, want) : null
+    const opening = candidate.bargain
+      ? bargainPrices(candidate.version, want, await deps.bargainSecret()).opening
+      : null
     const offer =
       opening === null
         ? candidate.version
@@ -689,7 +854,9 @@ async function chooseAmong(
     }
   }
   let blocked: WantBlocked | null = null
-  for (const passed of passedOver) {
+  // A change for a seller the rules already name comes before one that would add a stranger.
+  const inRules = (p: PassedOver) => rules.includes(p.candidate.version.supplier)
+  for (const passed of [...passedOver.filter(inRules), ...passedOver.filter((p) => !inRules(p))]) {
     if (passed.change === null) continue
     const lifted = await liftFor(
       deps,

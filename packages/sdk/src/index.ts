@@ -298,7 +298,15 @@ export {
   type WantBargainDeps,
   type WantBargainOutcome,
 } from './sandbox/want-bargain.js'
-export { budgetUnitPrice, OPENING_BPS, openingPrice, opensPrice } from './sandbox/want-opening.js'
+export {
+  type BargainPrices,
+  bargainPrices,
+  bargainSecret,
+  budgetUnitPrice,
+  OPENING_BPS,
+  openingPrice,
+  opensPrice,
+} from './sandbox/want-opening.js'
 export {
   readAskedQuantity,
   type SoldBy,
@@ -307,6 +315,7 @@ export {
   WantWordsRefused,
 } from './sandbox/want-quantity.js'
 export { wantReading } from './sandbox/want-reading.js'
+export type { SellerFacts, SettledByRules } from './sandbox/want-seller.js'
 export {
   bargainSetupBuyer,
   chooseForSetup,

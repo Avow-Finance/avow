@@ -205,7 +205,7 @@ The buyer's mandate is checked at the proposal, at every counter-offer and accep
 On the agent's turn it answers the buyer's open proposal by one rule, which reads only what a person set.
 
 1. **Accept.** A proposal at or above the accept-at price, on terms the seller's mandate lets the agent agree to, is accepted.
-2. **Counter.** Below it, the agent counters halfway between the buyer's price and its own last ask, never under the accept-at price. Its last counter-offer the thread allows is the accept-at price itself.
+2. **Counter.** Below it, the agent counters halfway between the buyer's price and its own last ask, never under the accept-at price. Its last counter-offer the thread allows is the accept-at price itself. From 0.20.0 each of these is rounded up to a unit price whose total is whole cents, where the quantity and the listing allow it, so 192 units at an accept-at price of \$1.720001 are offered at \$1.720625, \$330.36 in all.
 3. **Close.** When the thread allows it no more counter-offers, it declines anything under the accept-at price with `negotiation.rounds_exhausted`.
 
 The floor is the lowest price for the item the person gave in guided setup, as the seller's mandate in force holds it, and the buyer never sees it. The mandate check holds every move the agent signs at or above the floor, in the SDK and again in Avow's API, so a proposal under it can't bind the seller.

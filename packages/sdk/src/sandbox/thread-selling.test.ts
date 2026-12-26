@@ -319,15 +319,21 @@ beforeEach(() => {
   onLock = null
 })
 
+/** The agent's own accept-at price as two units show it, rounded up to a total in whole cents. */
+const ownFor = (floor: bigint) => {
+  const own = privateAcceptAt(floor, dollars(50), MANDATE_ID, 'Transcript')
+  return ((own + 4_999n) / 5_000n) * 5_000n
+}
+
 describe('a negotiation between two SDK agents', () => {
   it('holds to the accept-at price its person set, names it to no one, and goes back to its own', async () => {
     for (const [set, countered] of [
       [dollars(46), dollars(46)],
       // At the mandate's lowest price or under it, the price set would show a buyer the lowest one,
       // so the agent picks its own, as with none set.
-      [dollars(40), privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')],
-      [dollars(1), privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')],
-      [null, privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')],
+      [dollars(40), ownFor(dollars(40))],
+      [dollars(1), ownFor(dollars(40))],
+      [null, ownFor(dollars(40))],
     ] as const) {
       const two = await twoAgents()
       const { version } = await two.selling.publish(draft)
@@ -391,7 +397,7 @@ describe('a negotiation between two SDK agents', () => {
         quantity: 2,
         terms: { unitPrice: dollars(20) },
       })
-      const own = privateAcceptAt(raised, dollars(50), MANDATE_ID, 'Transcript')
+      const own = ownFor(raised)
       expect(own).toBeGreaterThan(raised)
       const asked: bigint[] = []
       // Six proposals end the thread, three of them the seller's, so the last is the agent's lowest.
@@ -419,12 +425,13 @@ describe('a negotiation between two SDK agents', () => {
 
     // The seller's own accept-at price sits between its $40 floor and the $50 listing, at $42.32
     // for this mandate. Halfway between the buyer's $30 and its own $50 is under it, so the seller
-    // counters at the accept-at price.
+    // counters at the accept-at price, rounded up so two units total whole cents.
     const acceptAt = privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')
     expect(acceptAt).toBe(42_315_799n)
+    const asked = 42_320_000n
     expect(await sellerStep(two)).toMatchObject({
       step: 'countered',
-      change: { unitPrice: acceptAt },
+      change: { unitPrice: asked },
     })
     // The buyer's turn takes nothing from the seller's inbox.
     expect(await sellerStep(two)).toBeNull()
@@ -435,7 +442,7 @@ describe('a negotiation between two SDK agents', () => {
     await two.buying.counterOffer(opened.orderId, { unitPrice: dollars(41) })
     expect(await sellerStep(two)).toMatchObject({
       step: 'countered',
-      change: { unitPrice: acceptAt },
+      change: { unitPrice: asked },
     })
     await two.buying.acceptProposal(opened.orderId)
 
@@ -462,7 +469,7 @@ describe('a negotiation between two SDK agents', () => {
     // One commitment, funded at the bargained price, and accepted on the lock with the same quote.
     expect(commits).toHaveBeenCalledTimes(1)
     const funded = commits.mock.calls[0]?.[0]
-    expect(termsPrice(funded.terms)).toBe(2n * acceptAt)
+    expect(termsPrice(funded.terms)).toBe(2n * asked)
     expect(accepts).toHaveBeenCalledTimes(1)
     const [buyer, quote] = accepts.mock.calls[0] ?? []
     expect(buyer).toMatchObject({ businessId: BUYER })
