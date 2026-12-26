@@ -114,6 +114,8 @@ describe('an order the mandate hands to a person', () => {
       onStep: (s) => s.step === 'asked' && asks.decide('approved'),
     })
     expect(asked.ok).toBe(true)
+    // The seller's agent says it reads such a mandate, or Avow would have refused its quote.
+    expect(asks.seen.sellerReads).toBe('1,2,3,4,5')
     expect(asks.seen.asks).toHaveLength(1)
     expect(asks.seen.reserves[0]).toHaveProperty('humanApproval')
 
