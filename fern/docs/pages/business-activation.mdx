@@ -27,7 +27,7 @@ The spec lets an agent propose a buyer's mandate, a seller's or both, and the pe
 
 ### A business the person hasn't named
 
-A person who asks for 8 H100s hasn't said what their business is called, and stopping to ask costs them the first run. So an agent leaves out a name or country its person didn't give, and never fills one in. The setup page then offers the name "Test business" with the first four characters of the request id, such as "Test business 3F2A", from `defaultBusinessName`, and reads the country from the device's time zone, or from the browser's language where the time zone names no country. A name or country the person did give is used as they gave it, and letters that name no country count as left out. The approval always names both, so the person signs the name and country the page showed.
+A person who asks for 8 H100s hasn't said what their business is called, and stopping to ask costs them the first run. So an agent leaves out a name or country its person didn't give, and never fills one in. Where the setup carries a booking, its page then offers the name "Test business" with the first four characters of the request id, such as "Test business 3F2A", from `defaultBusinessName`. Where it carries none, the page leaves the name empty for the person to type. Either page reads the country from the device's time zone, or from the browser's language where the time zone names no country. A name or country the person did give is used as they gave it, and letters that name no country count as left out. The approval always names both, so the person signs the name and country the page showed.
 
 A field left out is absent from the terms and from their hash, so whoever reads the request can tell what the person gave from what the page filled in. A setup that names both hashes exactly as it did before either could be left out.
 
@@ -182,7 +182,7 @@ Once the setup is active, Avow serves a bound approval to the agent as `booking`
 
 In beta a budget books nothing that relies on another commitment, GPU time from a reseller among it. The rule follows the agent's key. `isSetupBudgetMandate` reads the first mandate in the key's chain, the one the key was put on with, and `checkMandate` takes what it says as `beganAsBudget`, so a mandate that later replaces the budget never lifts it. The SDK refuses such terms as `mandate.budget_dependencies` before it signs anything, and Avow's API refuses them too before it approves a reserve. Those two layers hold an agent to it, and the lock never reads it.
 
-A business set up this way can keep the name the page offers, `defaultBusinessName`, which is "Test business" and the first four characters of the setup's request id. Renaming a business in the console is coming too, and until it lands the name stays as set up.
+A business set up with a booking can keep the name the page offers, `defaultBusinessName`, which is "Test business" and the first four characters of the setup's request id. Renaming a business in the console is coming too, and until it lands the name stays as set up.
 
 ### Several bookings to pick from (coming)
 
