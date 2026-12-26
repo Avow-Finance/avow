@@ -1,0 +1,327 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  type OfferMatch,
+  type OfferNeedingApproval,
+  offerFits,
+  offerMatch,
+  offerSearchResult,
+  parseOfferSearch,
+  SANDBOX_PATHS,
+  SERVICE_CATEGORY,
+  type ServiceOfferVersion,
+  termsPrice,
+  threadStateAt,
+} from '@avow-finance/spec'
+import { keccak256, stringToHex } from 'viem'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sellerBargainMove } from '../sandbox/seller-bargain.js'
+import { loadAgentItem } from '../sandbox/store.js'
+import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
+import { deployment, LOCK } from '../test/sandbox-business.js'
+import { threadMailbox } from '../test/thread-mailbox.js'
+import { fileStore, SANDBOX_DIR } from './platform.js'
+
+const commits = vi.fn()
+
+// The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
+vi.mock('../lock.js', async (original) => ({
+  ...(await original<typeof import('../lock.js')>()),
+  readOpenReserves: async () => 0n,
+}))
+vi.mock('../moderato.js', async (original) => ({
+  ...(await original<typeof import('../moderato.js')>()),
+  moderatoClient: () => ({
+    readContract: async (call: { functionName: string }) =>
+      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
+  }),
+}))
+// Funding goes to Avow and the chain, so the tests stand in for the calls that do.
+vi.mock('../sandbox/mailbox-context.js', async (original) => {
+  const real = await original<typeof import('../sandbox/mailbox-context.js')>()
+  return {
+    ...real,
+    mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => ({
+      ...(await real.mailboxContext(o)),
+      held: async () => null,
+      commit: commits,
+      supplierProfile: async (businessId: string) => ({ businessId }),
+    }),
+  }
+})
+
+const { mcpAgent } = await import('./mcp.js')
+const { sandboxServices } = await import('../sandbox/services.js')
+
+const HOUR = 3600n
+const BUYER = 'sandbox-buyer'
+const PRACTICE = 'sandbox-practice'
+const HARBOUR = 'sandbox-harbour'
+const TWIN = 'sandbox-twin'
+const now = () => BigInt(Math.floor(Date.now() / 1000))
+
+const h100 = (supplier: string, price: number, opens = true): ServiceOfferVersion => ({
+  supplier,
+  item: { name: 'H100 hour', summary: 'One hour on one H100' },
+  currency: 'USD',
+  unitPrice: BigInt(Math.round(price * 1_000_000)),
+  rules: {
+    evidence: 'The access log of the machine',
+    leadTime: HOUR,
+    maxPerBooking: 500,
+    dailyCapacity: 500,
+    freeCancelWindow: 900n,
+    lateCancellationBps: 2_000,
+    noShowBps: 2_000,
+    payment: { route: 'transfer', dueAfterDelivery: 7n * 24n * HOUR },
+  },
+  ...(opens ? { negotiation: { open: ['unitPrice' as const], leadTime: null } } : {}),
+})
+
+const names: Record<string, string> = {
+  [PRACTICE]: 'Practice GPU Co',
+  [HARBOUR]: 'Harbour Compute',
+  [TWIN]: 'practice GPU Co.',
+}
+
+/** The seller's secret lowest price, and the price its agent takes at once. */
+const FLOOR = 1_634_567n
+const ACCEPT_AT = 1_801_000n
+
+/**
+ * A connected buyer's MCP server over Avow's directory and mailbox, with a seller that answers by
+ * the SDK's bargaining rule under a mandate holding `FLOOR`. Every price it moves is the rule's.
+ */
+async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] }) {
+  const dir = mkdtempSync(join(tmpdir(), 'avow-want-seller-'))
+  const buyer = await folderWithAgent(BUYER, {
+    suppliers: o.suppliers,
+    categories: [SERVICE_CATEGORY],
+  })
+  const store = fileStore(join(dir, SANDBOX_DIR))
+  await store.write('agent', (await buyer.store.read('agent')) as string)
+  const mandate = (await loadAgentItem(store))?.mandateHash as `0x${string}`
+  const seller = await folderWithAgent(PRACTICE, {
+    sells: true,
+    suppliers: [PRACTICE],
+    categories: [SERVICE_CATEGORY],
+  })
+  const mailbox = threadMailbox(BUYER)
+  const sent: string[] = []
+  /** How many reads of the accepted thread were kept waiting, which is the first alone. */
+  let held = 0
+  const search = (body: Record<string, unknown>) => {
+    const read = parseOfferSearch(body)
+    if (!read.ok) throw new Error('the search parses')
+    const at = now()
+    const eligible: OfferMatch[] = []
+    const needingApproval: OfferNeedingApproval[] = []
+    for (const v of o.listed.filter((v) => offerFits(read.value, v, at))) {
+      const m = offerMatch(read.value, v, names[v.supplier] as string, at)
+      if (o.suppliers.includes(v.supplier)) eligible.push(m)
+      else needingApproval.push({ ...m, need: 'mandate.supplier_not_allowed' })
+    }
+    const result = { search: read.value, checkedAt: at, mandate, eligible, needingApproval }
+    return json(wire(offerSearchResult(result)))
+  }
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname
+    const absent = noPurchaseRoute(path)
+    if (absent) return absent
+    if (path === '/config.json') return json(wire(deployment))
+    const missing = json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
+    if (path === SANDBOX_PATHS.offerSearch) return search(body)
+    if (path.startsWith('/v1/sandbox/suppliers/')) {
+      const businessId = path.split('/').at(-1)
+      return json({ businessId, account: LOCK, payee: LOCK, signingKey: LOCK })
+    }
+    if (path === SANDBOX_PATHS.serviceOrders || path === SANDBOX_PATHS.threadOrders) {
+      sent.push(String(body.offer?.supplier ?? body.base?.supplier))
+    }
+    if (mailbox.order()?.status === 'accepted' && held === 0) {
+      held += 1
+      await new Promise((next) => setTimeout(next, 700))
+    }
+    return path.startsWith(SANDBOX_PATHS.threadOrders) ? mailbox.answer(path, body) : missing
+  }) as typeof globalThis.fetch
+  const selling = await sandboxServices({ store: seller.store, fetch })
+  await selling.publish(h100(PRACTICE, 2.2))
+
+  /** Answers the buyer's proposal when it's the seller's turn, by the SDK's rule. */
+  const sellerTurn = async () => {
+    const order = mailbox.order()
+    if (order?.status !== 'open') return
+    const state = threadStateAt(order.thread, now())
+    if (state.status !== 'open' || state.turn !== 'supplier') return
+    const picked = sellerBargainMove({
+      base: order.thread.base,
+      moves: order.thread.moves,
+      head: state.head,
+      proposals: state.proposals,
+      rules: { proposalsMax: 6 },
+      mandate: {
+        mandateId: keccak256(stringToHex('practice')),
+        limits: [
+          {
+            category: SERVICE_CATEGORY,
+            item: 'H100 hour',
+            minUnitPrice: FLOOR,
+            maxUnitsPerOrder: 500,
+            maxUnitsPerDay: 500,
+          },
+        ],
+        negotiable: ['unitPrice'],
+      } as Parameters<typeof sellerBargainMove>[0]['mandate'],
+      policy: { acceptAt: ACCEPT_AT },
+    })
+    if (picked.move === 'accept') await selling.acceptProposal(order.orderId)
+    else if (picked.move === 'counter') await selling.counterOffer(order.orderId, picked.change)
+    else await selling.declineThread(order.orderId, { reason: picked.reason })
+  }
+  const agent = mcpAgent(dir, { fetch, pollEvery: 5, orderWait: 400 })
+  const want = async (args: Record<string, unknown> = {}) => {
+    let done = false
+    const answering = (async () => {
+      while (!done) {
+        await sellerTurn()
+        await new Promise((next) => setTimeout(next, 5))
+      }
+    })()
+    try {
+      return await agent.call('want', {
+        what: 'H100 hour',
+        quantity: 192,
+        deliver_by: new Date(Date.now() + 36 * 3_600_000).toISOString().replace(/\.\d+Z$/, 'Z'),
+        max_total: 350,
+        seller: 'Practice GPU Co',
+        asked_in_words: '8 H100s for 24 hours tomorrow under $350 from Practice GPU Co',
+        ...args,
+      })
+    } finally {
+      done = true
+      await answering
+    }
+  }
+  return { want, held: () => held, sent, mailbox }
+}
+
+beforeEach(() => {
+  commits.mockReset()
+  commits.mockResolvedValue({
+    ok: true,
+    commitment: { reservedIn: `0x${'aa'.repeat(32)}` },
+    dependencies: [],
+  })
+})
+
+describe('one sentence that names its seller', () => {
+  it('finds that seller over the budget, bargains and books it, though another lists for less', async () => {
+    const m = await market({
+      listed: [h100(PRACTICE, 2.2), h100(HARBOUR, 1, false)],
+      suppliers: [PRACTICE, HARBOUR],
+    })
+    const told = await m.want()
+    expect(told.isError, told.text).toBe(false)
+    expect(told.text).toContain('sandbox business "Practice GPU Co"')
+    expect(told.text).toContain('Agreed at $349.44, within your $350 budget.')
+    // The first read after the reserve is slow, so the want stops waiting before the run ends. The
+    // answer still says the reserve landed and gives the receipt.
+    expect(m.held()).toBe(1)
+    expect(told.text).toContain('Booked with sandbox business "Practice GPU Co"')
+    expect(told.text).toMatch(/Receipt: https:\S+#receipt=/)
+    expect(told.text).not.toContain('stands agreed')
+    expect(told.structured).toMatchObject({
+      status: 'booked',
+      price: 349.44,
+      chosen: { supplier: PRACTICE, testBusiness: false, asked: 422.4 },
+    })
+    expect(m.sent).toEqual([PRACTICE])
+    expect(commits).toHaveBeenCalledTimes(1)
+    expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(1_820_000n * 192n)
+    // The buyer reads the moves and never the seller's lowest price or the price it takes at once.
+    const heard = JSON.stringify([told, wire(m.mailbox.order())])
+    for (const secret of [FLOOR, ACCEPT_AT]) {
+      expect(heard).not.toContain(String(secret))
+      expect(heard).not.toContain(String(Number(secret) / 1_000_000))
+      expect(heard).not.toContain(String((Number(secret) * 192) / 1_000_000))
+    }
+  })
+
+  it('shows a buyer that bargains to the end the price the seller takes, and not its lowest', async () => {
+    const m = await market({ listed: [h100(PRACTICE, 2.2)], suppliers: [PRACTICE] })
+    const told = await m.want({
+      max_total: 340,
+      asked_in_words: '8 H100s for 24 hours tomorrow under $340 from Practice GPU Co',
+    })
+    expect(told.structured).toMatchObject({ status: 'bargaining', reserved: null })
+    expect(commits).not.toHaveBeenCalled()
+    const heard = JSON.stringify([told, wire(m.mailbox.order())])
+    // The last counter-offer is the price the seller's agent accepts at, 192 for $345.792.
+    expect(told.text).toContain('Its agent came down to $345.792.')
+    expect(heard).not.toContain(String(FLOOR))
+    expect(heard).not.toMatch(/313\.8|1\.63/)
+  })
+
+  it('books nothing and lists both when another business goes by the same name', async () => {
+    const m = await market({
+      listed: [h100(PRACTICE, 2.2), h100(TWIN, 1, false)],
+      suppliers: [PRACTICE],
+    })
+    const told = await m.want()
+    expect(told).toMatchObject({
+      isError: true,
+      structured: {
+        status: 'restate',
+        reason: 'want.seller_unclear',
+        sellers: [
+          { seller: PRACTICE, allowed: true },
+          { seller: TWIN, allowed: false },
+        ],
+      },
+    })
+    expect(told.text).toContain(`business ID ${PRACTICE}, in your rules`)
+    expect(told.text).toContain(`business ID ${TWIN}, not in your rules`)
+    expect(m.sent).toEqual([])
+    const chosen = await m.want({
+      seller: PRACTICE,
+      asked_in_words: `8 H100s for 24 hours tomorrow under $350 from ${PRACTICE}`,
+    })
+    expect(chosen.structured).toMatchObject({ chosen: { supplier: PRACTICE } })
+    expect(m.sent).toEqual([PRACTICE])
+  })
+
+  it("says a seller the rules don't name, with the request that asks for it, and books nobody else", async () => {
+    const m = await market({
+      listed: [h100(PRACTICE, 2.2), h100(HARBOUR, 1, false)],
+      suppliers: [HARBOUR],
+    })
+    const told = await m.want()
+    expect(told.text).toContain(
+      'Your person asked for sandbox business "Practice GPU Co", which no check has verified, and this agent\'s rules don\'t name that seller yet. Nobody else was booked in its place.',
+    )
+    expect(told.text).toContain('call request_change with these arguments')
+    expect(told.structured).toMatchObject({
+      status: 'needs_approval',
+      request: { add_suppliers: [PRACTICE] },
+    })
+    expect(m.sent).toEqual([])
+    expect(commits).not.toHaveBeenCalled()
+  })
+
+  it('books nobody when the model drops the seller its person named', async () => {
+    const m = await market({ listed: [h100(HARBOUR, 1, false)], suppliers: [HARBOUR] })
+    const told = await m.want({ seller: undefined })
+    expect(told.structured).toMatchObject({ status: 'restate', reason: 'want.seller_unsaid' })
+    expect(m.sent).toEqual([])
+  })
+
+  it('runs no tender for a want that names one seller', async () => {
+    const m = await market({ listed: [h100(PRACTICE, 2.2)], suppliers: [PRACTICE] })
+    const told = await m.want({ tender: true })
+    expect(told.isError).toBe(true)
+    expect(told.text).toContain('A tender asks several sellers to bid, and this want names one.')
+    expect(m.sent).toEqual([])
+  })
+})

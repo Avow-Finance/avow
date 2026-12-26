@@ -26,6 +26,7 @@ const ARGUMENTS = new Set<string>([
   'another',
   'asked_in_words',
   'tender',
+  'seller',
   'try',
   'proposal',
   'buyer',

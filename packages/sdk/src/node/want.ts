@@ -1,4 +1,6 @@
 import {
+  BUSINESS_NAME_RULE,
+  businessNameFits,
   describeReason,
   formatPeriod,
   formatUsd,
@@ -68,6 +70,8 @@ export interface WantInput {
   max_total?: unknown
   /** How the person said to pick between sellers, when they said so. */
   pick?: unknown
+  /** Who the person said to buy from, in their words, when they said so. */
+  seller?: unknown
 }
 
 /** Every field a want needs, in the order an answer names the missing ones. */
@@ -183,6 +187,12 @@ export function readWantInput(
       error: `pick is one of ${WANT_PICKS.join(', ')}, and only when your person said how to pick between sellers.`,
     }
   }
+  const seller = input.seller ?? undefined
+  if (seller !== undefined && !businessNameFits(seller)) {
+    return {
+      error: `seller can't be used. ${BUSINESS_NAME_RULE} Give the name your person said, or a business ID, and leave it out when they named nobody.`,
+    }
+  }
   const offset = utcOffsetOf(deliverBy)
   return {
     what: what.trim(),
@@ -192,6 +202,7 @@ export function readWantInput(
     ...(offset === null ? {} : { offsetMinutes: offset }),
     ...(when.assumed ? { computerZone: true as const } : {}),
     ...(isWantPick(pick) ? { pick } : {}),
+    ...(seller === undefined ? {} : { seller }),
   }
 }
 
@@ -202,6 +213,7 @@ const WANT_FLAGS: Record<string, [keyof WantInput, 'text' | 'number']> = {
   '--by': ['deliver_by', 'text'],
   '--max-total': ['max_total', 'number'],
   '--pick': ['pick', 'text'],
+  '--seller': ['seller', 'text'],
 }
 
 /** A want read from `avow-sandbox want`'s flags, or why it can't run. */
@@ -578,6 +590,20 @@ export function rankedWords(picked: WantRanked | null): string[] {
 }
 
 /**
+ * What a want says first when its person named the seller and the agent's rules don't: who it is,
+ * and that nobody else was booked. The step that asks for it follows, as for any change.
+ */
+function namedSellerLines(
+  { best, lift }: Extract<WantChoice, { kind: 'needs_approval' }>,
+  want: Want,
+): string[] {
+  if (want.seller === undefined || !lift.changes.some((c) => c.kind === 'name_supplier')) return []
+  return [
+    `Your person asked for ${sellerName(best.candidate)}, and this agent's rules don't name that seller yet. Nobody else was booked in its place.`,
+  ]
+}
+
+/**
  * What a want says when nothing was sent: what needs approval, what was refused, or no fit. Each
  * opens with one or two sentences for the person and the next step, true whichever limits refused,
  * then every change the booking needs, and the figures of the fit after those. `anotherAgent` is how
@@ -591,6 +617,7 @@ export function unsentLines(
   switch (choice.kind) {
     case 'needs_approval':
       return [
+        ...namedSellerLines(choice, want),
         ...liftLines(choice, want, anotherAgent),
         candidateWords(choice.best.candidate, want),
         choice.lift.changes.some((c) => c.kind === 'extend_mandate')

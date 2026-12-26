@@ -543,6 +543,12 @@ export const REASON_CODES = {
     "The want's quantity doesn't account for the person's words. It's none of their counts or totals, or it leaves out a length of time or a count they gave",
   'want.pick_unsaid':
     "The want asks the agent to pick between sellers in a way the person's words don't say",
+  'want.seller_unsaid':
+    "The want names a seller the person's words don't, or the words name one the want leaves out",
+  'want.seller_unclear':
+    'More than one seller could be the one the person named, or none has that name exactly',
+  'want.seller_unfound': 'The agent sees no seller by the name the person gave',
+  'want.seller_no_fit': 'The seller the person named lists nothing that fits what they want',
 } as const
 
 export type ReasonCode = keyof typeof REASON_CODES
