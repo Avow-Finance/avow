@@ -385,12 +385,13 @@ export function orderSentence(order: ServiceOrder, o: { quoted?: boolean } = {})
   if (order.status === 'requested') {
     return `${what}, waits for the supplier's quote until ${new Date(Number(order.expiry) * 1000).toISOString()}. Nothing is reserved.`
   }
-  if (order.status === 'expired') return `${what}, lapsed with nothing reserved.`
+  // Avow's copy of an ended order knows of no reserve until the buyer's agent reports it.
+  const none = 'quote' in order && order.quote ? 'no reserve reported' : 'nothing reserved'
+  if (order.status === 'expired') return `${what}, lapsed with ${none}.`
   if (order.status === 'declined') {
-    return `${what}, was declined by the supplier with nothing reserved. ${declineSentence(order.decline)}`
+    return `${what}, was declined by the supplier with ${none}. ${declineSentence(order.decline)}`
   }
-  if (order.status === 'withdrawn')
-    return `${what}, was withdrawn by the buyer with nothing reserved.`
+  if (order.status === 'withdrawn') return `${what}, was withdrawn by the buyer with ${none}.`
   if (order.status === 'quoted') return `${what}, is quoted and waits for the buyer to fund it.`
   if (order.status === 'reserved') {
     return `${what}, is funded and waits for the supplier to accept by ${new Date(Number(order.reserve.acceptBy) * 1000).toISOString()}.`

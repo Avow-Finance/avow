@@ -132,8 +132,8 @@ export interface ThreadBuyingDeps {
   }): Promise<ServicePreflight>
   /** Whether the agent's lock already holds a reserve for the commitment. */
   held(commitmentId: Hex): Promise<boolean>
-  /** Whether Avow already approved a commitment's reserve on a person's approval of it. */
-  approvalUsed(commitmentId: Hex): Promise<boolean>
+  /** Whether a reserve Avow approved for a commitment can still land before `acceptBy`. */
+  mayStillLand(commitmentId: Hex, acceptBy: bigint): Promise<boolean>
   /** What holds a thread to one purchase with every other way of buying the same thing. */
   intents: Pick<IntentDesk, 'begin' | 'resume' | 'accepted' | 'over'>
   /**
@@ -612,11 +612,12 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       if (state.status === 'closed') {
         // A run that stopped after its reserve landed and before it told Avow leaves the reserve on
         // the lock, where the supplier can still accept it, so it's reported once the agreement
-        // has lapsed too. One whose person approved it can still be on its way there.
+        // has lapsed too. One Avow approved can still be on its way there.
         const { commitmentId } = mine.proposal.move
         const landed =
           agreed !== null &&
-          ((await deps.held(commitmentId)) || (await deps.approvalUsed(commitmentId)))
+          ((await deps.held(commitmentId)) ||
+            (await deps.mayStillLand(commitmentId, agreed.quote.terms.remedies.acceptBy)))
         if (!landed) {
           const reason: ReasonCode | 'order.expired' =
             state.why === 'declined' ? (state.reason satisfies DeclineReason) : 'order.expired'

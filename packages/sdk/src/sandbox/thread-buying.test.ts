@@ -94,8 +94,8 @@ function mailbox(
     onLock?: boolean
     published?: ServiceOfferVersion[]
     intents?: ThreadBuyingDeps['intents']
-    /** Whether Avow approved the reserve on a person's approval already. */
-    approvalUsed?: boolean
+    /** Whether an approved reserve can still land. */
+    mayStillLand?: boolean
     /** What refuses the reserve, when something does. */
     unsettled?: Error
   } = {},
@@ -179,7 +179,7 @@ function mailbox(
       return o.buyerCheck ?? passes
     },
     held: async () => onLock,
-    approvalUsed: async () => o.approvalUsed ?? false,
+    mayStillLand: async () => o.mayStillLand ?? false,
     reserve: async ({ commitmentId, quote }) => {
       if (o.unsettled) throw o.unsettled
       let fundedIn: Hex | null = null
@@ -528,7 +528,7 @@ describe("a buyer's agent opening a thread order", () => {
 
   it("keeps a lapsed thread whose person's approval Avow already used, until the lock settles it", async () => {
     // The reserve may still land, so the thread never ends as one with nothing reserved.
-    const used = mailbox({ approvalUsed: true, unsettled: new Error('It may still land') })
+    const used = mailbox({ mayStillLand: true, unsettled: new Error('It may still land') })
     const opened = await used.buying.openThread({ offer: base, quantity: 2 })
     await used.seller.acceptProposal(opened.orderId)
     used.later(THREAD_MOVE_SECONDS * 10n)

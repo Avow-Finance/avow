@@ -14,6 +14,7 @@ import { outcomeSentence } from '../node/services.js'
 import { type AskedChain, quotedOrder as orderOn, REQUEST, SELLER } from '../test/asked-order.js'
 import { domain, LOCK } from '../test/sandbox-business.js'
 import type { AskedChange } from './requests.js'
+import { keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
 
 /**
  * An order from a seller's agent that the buyer's mandate hands to a person. The mandate check, the
@@ -183,6 +184,70 @@ describe('an order the mandate hands to a person', () => {
     expect(await w.buying.unfinished()).toHaveLength(1)
     chain.onLock = { state: 'reserved' }
     expect((await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).ok).toBe(true)
+  })
+
+  /** Has the folder ask about another booking once the first one's agreement expired. */
+  async function asksAboutAnother(w: Awaited<ReturnType<typeof stoppedAfterApproval>>) {
+    const text = await w.store.read('bookings')
+    const requestId = JSON.parse(text ?? '{}').bookings[0].requestId
+    const prepared = await waitingBooking(w.store, domain, requestId)
+    if (!prepared) throw new Error('the folder keeps no booking')
+    const later = BigInt(Math.floor(Date.now() / 1000)) + 900n
+    const { agreement } = prepared
+    const other = {
+      ...prepared,
+      agreement: {
+        ...agreement,
+        message: { ...agreement.message, commitmentId: `0x${'e1'.repeat(32)}` as const },
+      },
+    }
+    await keepWaitingBooking(
+      w.store,
+      domain,
+      { requestId: 'e1'.repeat(16), prepared: other },
+      later,
+    )
+  }
+
+  it.each(['expired', 'declined'] as const)(
+    'reads the lock for an order Avow calls %s, after another booking was asked about',
+    async (status) => {
+      const w = await stoppedAfterApproval()
+      await asksAboutAnother(w)
+      w.lapse(status)
+      // Not on the lock yet, so nobody can say nothing was reserved.
+      await expect(w.buying.buy({ resume: w.orderId, pollEvery: 1 })).rejects.toMatchObject({
+        reason: 'purchase.unsettled',
+      })
+      // On the lock and never reported, so it's carried on to the seller.
+      chain.onLock = { state: 'reserved' }
+      expect((await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).ok).toBe(true)
+    },
+  )
+
+  it('keeps the order when another run used the approval while this one waited', async () => {
+    const w = await quotedOrder()
+    w.avow.reserve = 'human_required'
+    const run = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => {
+        if (s.step !== 'asked') return
+        w.decide('approved')
+        w.useElsewhere()
+      },
+    })
+    await expect(run).rejects.toMatchObject({ reason: 'purchase.unsettled' })
+    expect(await w.buying.unfinished()).toHaveLength(1)
+  })
+
+  it("says it isn't known yet when Avow can't be reached after it took the approval", async () => {
+    const w = await stoppedAfterApproval()
+    w.avow.reserve = 'unread'
+    const said = await w.buying.buy({ resume: w.orderId, pollEvery: 1 }).catch(String)
+    expect(said).toContain("it isn't known yet whether the money is held. The order is kept.")
+    expect(said).not.toContain('nothing was reserved')
+    expect(await w.buying.unfinished()).toHaveLength(1)
   })
 
   it('says so once the chain shows the approved reserve never landed', async () => {

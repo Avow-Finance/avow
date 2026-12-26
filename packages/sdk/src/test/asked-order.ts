@@ -83,7 +83,7 @@ export async function quotedOrder(
     /** When Avow says the agent can ask again, beside a refusal. */
     askAgainAt: null as bigint | null,
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
-    reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required',
+    reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread',
   }
   let request: Record<string, unknown> = {}
   let quote: unknown = null
@@ -101,6 +101,17 @@ export async function quotedOrder(
     requestedAt: '1800000000',
     status,
     ...(status === 'requested' ? {} : { quote }),
+    ...(status === 'declined'
+      ? {
+          decline: {
+            reason: 'capacity.exhausted',
+            retryAt: null,
+            available: null,
+            current: null,
+            declinedAt: '1800000000',
+          },
+        }
+      : {}),
     ...(status === 'accepted'
       ? {
           reserve: { fundedIn: null, amount: String(dollars(50)), acceptBy: '1900000000' },
@@ -131,6 +142,9 @@ export async function quotedOrder(
       seen.reserves.push(body)
       if (avow.reserve === 'human_required') {
         return json({ ok: false, decisionId: 'dec_1', reason: 'approval.human_required' })
+      }
+      if (avow.reserve === 'unread') {
+        return json({ ok: false, decisionId: 'dec_1', reason: 'service.unavailable' })
       }
       // Avow marks the request used in the step that approves the reserve, before it lands.
       if (asked)
@@ -197,9 +211,15 @@ export async function quotedOrder(
     item,
     seen,
     avow,
-    /** Avow ends the quoted order at its own expiry. */
-    lapse() {
-      status = 'expired'
+    /** Avow ends the quoted order at its own expiry, or the seller declines it. */
+    lapse(as: 'expired' | 'declined' = 'expired') {
+      status = as
+    },
+    /** Another run on this folder has Avow take the person's approval for the reserve. */
+    useElsewhere() {
+      if (!asked) throw new Error('nothing was asked')
+      const at = Math.floor(Date.now() / 1000).toString()
+      asked = { ...asked, status: { state: 'active', at, transaction: null } }
     },
     /** The administrator's answer, as Avow then holds it on the request. */
     decide(state: 'approved' | 'declined') {

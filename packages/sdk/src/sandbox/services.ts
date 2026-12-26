@@ -287,15 +287,18 @@ export interface WantTendered {
 }
 
 /**
- * Avow couldn't be reached to say which limits hold or to approve a reserve, so nothing was
- * reserved. That decides nothing about the order, which stays in the folder to carry on.
+ * Avow couldn't be reached to say which limits hold or to approve a reserve, and the lock shows none
+ * so far. That decides nothing about the order, which stays in the folder to carry on. With
+ * `approved`, Avow had approved the reserve before, so nobody knows yet whether it lands.
  */
 export class ReserveUndecided extends Error {
   readonly reason = 'service.unavailable' as const
 
-  constructor() {
+  constructor(approved = false) {
     super(
-      "Avow couldn't be reached while the reserve was being set up, so nothing was reserved. The order is kept.",
+      approved
+        ? "Avow approved this reserve before and couldn't be reached now, so it isn't known yet whether the money is held. The order is kept. Ask again in a few minutes to hear."
+        : "Avow couldn't be reached while the reserve was being set up. The lock shows nothing reserved so far, and the order is kept.",
     )
     this.name = 'ReserveUndecided'
   }
@@ -1635,7 +1638,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       current = await place(mine).catch(async (error: unknown) => {
         // An order Avow refuses, past its expiry, with nothing on the lock, can never be funded.
         const refused = !(error instanceof AvowApiError) || error.definite
-        if (refused && mine.expiry < systemClock() && !(await context.held(mine.commitmentId))) {
+        const over = refused && mine.expiry < systemClock()
+        const { acceptBy } = serviceOfferTerms(
+          mine.offer,
+          mine.quantity,
+          mine.builtAt,
+          settlement,
+        ).remedies
+        if (over && !(await mayBeReserved(mine.commitmentId, acceptBy))) {
           await finish(mine.orderId)
         }
         throw error
@@ -1656,6 +1666,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         await finishNow(mine.orderId)
         if (ended && !lapsed) await bought.drop(ended.first, systemClock())
         if (!outcome.ok && !lapsed) await intents.over(mine.commitmentId)
+        await asks.over(mine.commitmentId)
       })
       return outcome
     }
@@ -1703,14 +1714,20 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       purchase = again.purchase ?? purchase
       p.onStep?.({ step: 'ordered_again', order: current, replaces, purchase: purchase.first })
     }
-    if (current.status === 'expired') {
-      // A run that stopped after Avow took the person's approval may have its reserve on the way,
-      // so the lock is read before anything says the order lapsed.
+    if (
+      current.status === 'expired' ||
+      current.status === 'declined' ||
+      current.status === 'withdrawn'
+    ) {
+      // A run that stopped after it asked for the reserve may have money on the lock or on its way
+      // there, so both are read before anything says the order ended with nothing reserved.
       const { quote } = current
-      if (!quote || !(await asks.used(mine.commitmentId)))
-        return end({ ok: false, reason: 'order.expired', order: current })
-      current = { ...current, status: 'quoted', quote }
+      if (quote && (await mayBeReserved(mine.commitmentId, quote.terms.remedies.acceptBy))) {
+        current = { ...current, status: 'quoted', quote }
+      }
     }
+    if (current.status === 'expired')
+      return end({ ok: false, reason: 'order.expired', order: current })
     // A decline or a withdrawal ends the order with nothing reserved, and says why.
     if (current.status === 'declined') {
       return end({ ok: false, reason: current.decline.reason, order: current })
@@ -1780,6 +1797,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null
     const { acceptBy } = quote.terms.remedies
+    // Whether an earlier run may have a reserve on its way already, read before this one tries.
+    const before =
+      (await intents.tried(commitmentId)) === true && (await approvedBefore(commitmentId)) === true
     // Kept before the reserve is asked for, so a run that stops after it can still show the receipt.
     await intents.agreed(commitmentId, {
       termsHash: quote.agreement.termsHash,
@@ -1799,6 +1819,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const earlier = o.humanApproval ? null : await asks.decided(commitmentId, o)
       if (earlier && !earlier.humanApproval) return unapproved(earlier.asked)
       const humanApproval = o.humanApproval ?? earlier?.humanApproval
+      let used = earlier?.used === true
       const signed = {
         supplier: await profile,
         terms: quote.terms,
@@ -1822,6 +1843,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             ? unapproved(answer.asked)
             : { ok: false, reason: 'approval.human_required' }
         }
+        used = answer.used === true
         // Checked again from the start, under the mandate as it stands once they approved.
         result = await context.commit({ ...signed, humanApproval: answer.humanApproval })
       }
@@ -1829,11 +1851,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         fundedIn = result.commitment.reservedIn ?? null
       } else if (!(await context.held(commitmentId))) {
         // Avow or the chain couldn't be read, which refuses nothing, so the order stays to carry on.
-        if (result.reason === 'service.unavailable') throw new ReserveUndecided()
-        // Avow already approved this reserve for an earlier run, whose transaction may still land,
-        // as an approval it has used says too, whatever refused this run's own try.
-        // It's refused only once the chain shows it never can.
-        const replay = result.reason === 'message.replayed' || earlier?.used === true
+        if (result.reason === 'service.unavailable') throw new ReserveUndecided(before || used)
+        // Avow already approved this reserve for another run, whose transaction may still land,
+        // whatever refused this run's own try. An approval another run used while this one waited
+        // says so too. It's refused only once the chain shows it never can.
+        const replay =
+          result.reason === 'message.replayed' ||
+          before ||
+          used ||
+          (await asks.used(commitmentId)) === true
         if (!replay) return { ok: false, reason: result.reason }
         if (!(await intents.neverLands(commitmentId, acceptBy))) {
           throw new PurchaseUnsettled(commitmentId)
@@ -1848,6 +1874,27 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
 
   const asks = bookingAsks({ context, store, domain, now: systemClock })
+
+  /**
+   * Whether Avow approved a commitment's reserve before now, by the person's own approval where one
+   * was asked for, and by Avow's record of the purchase otherwise. Null where neither says.
+   */
+  const approvedBefore = async (commitmentId: Hex): Promise<boolean | null> =>
+    (await asks.used(commitmentId)) ?? (await intents.approvedAtAvow(commitmentId))
+
+  /**
+   * Whether an approved reserve can still land by the time the seller has to accept. With nothing to
+   * say whether Avow approved one, only the chain past that time shows that none did.
+   */
+  const mayStillLand = async (commitmentId: Hex, acceptBy: bigint): Promise<boolean> =>
+    (await intents.tried(commitmentId)) !== false &&
+    (await approvedBefore(commitmentId)) !== false &&
+    !(await intents.neverLands(commitmentId, acceptBy))
+
+  /** Whether a commitment is on the lock or may still land there. */
+  const mayBeReserved = async (commitmentId: Hex, acceptBy: bigint): Promise<boolean> =>
+    (await intents.tried(commitmentId)) !== false &&
+    ((await context.held(commitmentId)) !== null || (await mayStillLand(commitmentId, acceptBy)))
 
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
   const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote, fundedIn: Hex | null) =>
@@ -2641,7 +2688,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     checkBuyer,
     held: async (commitmentId) => (await context.held(commitmentId)) !== null,
-    approvalUsed: asks.used,
+    mayStillLand,
     intents,
     reserve,
     reportReserved: (orderId, fundedIn, signal) =>

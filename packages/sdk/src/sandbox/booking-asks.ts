@@ -124,11 +124,20 @@ export function bookingAsks(o: {
     return { asked }
   }
 
-  /** Whether Avow already approved a commitment's reserve on a person's approval of it. */
-  async function used(commitmentId: Hex): Promise<boolean> {
+  /**
+   * Whether Avow already approved a commitment's reserve on a person's approval of it, or null when
+   * nobody was asked about it.
+   */
+  async function used(commitmentId: Hex): Promise<boolean | null> {
     const id = await requestForBooking(store, domain, commitmentId)
-    return id !== null && (await readOwnRequest(asking, id)).request.status.state === 'active'
+    return id === null ? null : (await readOwnRequest(asking, id)).request.status.state === 'active'
   }
 
-  return { ask, decided, used }
+  /** Lets the ask about a commitment go, once its order or its thread has ended. */
+  async function over(commitmentId: Hex): Promise<void> {
+    const id = await requestForBooking(store, domain, commitmentId)
+    if (id !== null) await dropWaitingBooking(store, domain, id)
+  }
+
+  return { ask, decided, used, over }
 }
