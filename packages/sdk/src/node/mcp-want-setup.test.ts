@@ -122,7 +122,7 @@ describe('a want from an agent whose person has no business', () => {
     )
     expect(asked.structured.reading).toBe(reading)
     expect(send).toBe(
-      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the line with how this agent read their want, then the next four sentences as they are, each on its own line. The page shows them the rest, so add nothing unless they ask.",
+      'Nothing is booked until your person approves. Send them the line above, then the next four sentences as they are, each on its own line, and add nothing. The page shows every other term.',
     )
     // The person reads the one deal, when it lapses, the link with its code and that it approves
     // nothing, each on a line, and the page shows them the rest.
@@ -131,29 +131,22 @@ describe('a want from an agent whose person has no business', () => {
       /^Tinderbrook Compute \(test business\), \$384, delivered by \d+:\d{2} [ap]m [^.]+, \$76\.80 held\.\nThis deal lapses at \d+:\d{2} [ap]m [^.]+, and this agent has to ask again after that\.\nApprove it at https:\/\/testnet\.avow\.finance\/#setup-\S+ once it shows pairing code [A-Z0-9-]+\.\nThe link approves nothing by itself, and a test business delivers and bills nothing\.$/,
     )
     expect(relay.length).toBeLessThan(500)
-    // The model hears what one approval grants, the budget beside it with the layers that hold it,
-    // and how the price is paid, to answer from.
+    // The model hears its next step and what never to do, and nothing long it could repeat. What one
+    // approval grants and the budget beside it are on the page and in the structured answer.
     const rest = asked.text.split('\n\n')[3] ?? ''
     expect(rest).toMatch(
-      /One approval with a new passkey sets up "Zushi Labs" and lets your agent commit only with Tinderbrook Compute \(test business\), only for services, holding at most \$76\.80 at once, until \w{3} \d+ \w{3}, 8:59 am \(UTC\+9\)/,
+      /^The rest is for you\. Call want with wait_seconds 50 and nothing else, .+ Once it lapses, call cancel_setup and want again\. It waits until /,
     )
-    expect(rest).toContain('so it makes this one booking and no other')
-    expect(rest).toMatch(
-      /allow up to \$400 a booking and \$1,200 in total with Avow's test sellers, each a test business, until .+ held to both by its SDK's check and Avow's API/,
-    )
-    expect(rest).toContain('The $384 is due 7 days after the delivery deadline')
-    expect(asked.text).toMatch(
-      /can be approved until .+ After that, call cancel_setup and want again/,
-    )
+    expect(rest).toContain('Never print it or send it to anyone, your person included.')
+    expect(asked.text.split(/\s+/).length).toBeLessThan(190)
+    expect(asked.structured.setup).toMatchObject({
+      businessName: 'Zushi Labs',
+      budget: { amount: 400, weeklyTotal: 1200 },
+    })
     expect(asked.text).not.toMatch(/\d{2}:\d{2}:\d{2}|\.000Z/)
     // The agent's words and the page's reasons say the same time the person needs it by.
     const needed = /Needed by (.+?)\. /.exec(reasons.expiry ?? '')?.[1] ?? 'missing'
     expect(reading).toContain(`, by ${needed}, at most`)
-    expect(asked.text).toContain(
-      `192 units of "Test H100 hour" from Tinderbrook Compute (test business) (${TINDERBROOK}) for its listed $384`,
-    )
-    expect(asked.text).toContain('The approval moves no money by itself')
-    expect(asked.text).toMatch(/Call want with wait_seconds 50 and no other arguments/)
     // No opener was given, so the page isn't opened and the link goes to the person.
     expect(asked.structured).toMatchObject({ opened: false })
     expect(asked.text).not.toMatch(/verified/)
@@ -168,8 +161,9 @@ describe('a want from an agent whose person has no business', () => {
     )
     // The person hears again what the link approves and when it has to be approved by.
     expect(waiting.text).toMatch(
-      /send them the next four sentences as they are\.\n\nThis setup books 192 H100 hours for \$384 in total, delivered by [^.]+\. Approve it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), since the booking lapses after that/,
+      /send the next four sentences as they are\.\n\nThis setup books 192 H100 hours for \$384 in total, delivered by [^.]+\.\nApprove it by \w{3} \d+ \w{3}, \d+:\d{2} [ap]m \(UTC\+9\), or this agent has to ask again\.\n/,
     )
+    expect(waiting.text.split(/\s+/).length).toBeLessThan(110)
     expect(fake.orders).toEqual([])
     // setup_status says the setup's deadline in the same form and offset the want did.
     const setupStatus = await agent.call('setup_status', {})
@@ -352,8 +346,8 @@ describe('a want from an agent whose person has no business', () => {
     expect(terms.budget).toBeUndefined()
     expect(setupAskJson.safeParse(fake.asks[0]).success).toBe(true)
     expect(asked.text).toContain('then the next four sentences as they are')
-    expect(asked.text).toContain('so it makes this one booking and no other')
-    expect(asked.text).not.toMatch(/The page also lets|\$1,200/)
+    expect(asked.structured.setup).toMatchObject({ budget: null })
+    expect(asked.text).not.toMatch(/\$1,200/)
     fake.end()
   })
 
@@ -412,7 +406,7 @@ describe('a want from an agent whose person has no business', () => {
     })
     // Nobody named the agent, so it asks under its client's name, the one the chat says too.
     expect(fake.asks[0]?.terms).toMatchObject({ label: 'Claude Desktop' })
-    expect(asked.text).toContain('lets "Claude Desktop" commit only with')
+    expect(asked.structured.setup).toMatchObject({ label: 'Claude Desktop' })
     expect(asked.text).not.toContain('My agent')
     // Avow's own console, at this setup's page, opened once with the link as its one argument.
     expect(launched).toEqual([
@@ -427,10 +421,10 @@ describe('a want from an agent whose person has no business', () => {
     const [code, leads, reading, send] = asked.text.split('\n\n')
     expect(code).toMatch(/^Pairing code: [A-Z0-9-]+\. Check the page shows the same code\.$/)
     expect(asked.structured.sayFirst).toBe(code)
-    expect(leads).toMatch(/^The approval page opened by itself .+ before anything else\.$/)
+    expect(leads).toMatch(/^The approval page opened by itself .+ shows Markdown\.$/)
     expect(reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours, by /)
     expect(send).toBe(
-      "Waiting for your person's approval to set up a business for this want, and nothing was booked. Send your person the pairing code line first, then the line with how this agent read their want, then the next four sentences as they are, each on its own line. The page shows them the rest, so add nothing unless they ask.",
+      'Nothing is booked until your person approves. Send them the pairing code line, the line above, then the next four sentences as they are, each on its own line, and add nothing. The page shows every other term.',
     )
     expect(asked.text).toMatch(/This deal lapses at .+, and this agent has to ask again/)
     expect(asked.text).toMatch(
@@ -523,7 +517,7 @@ describe('a want from an agent whose person has no business', () => {
       name: 'Ops',
     })
     const relay = asked.text.split('\n\n')[2] ?? ''
-    expect(asked.text).toContain('lets "Ops" commit only with')
+    expect(asked.structured.setup).toMatchObject({ label: 'Ops' })
     expect(asked.text).toContain('192 units of "Test H100 hour" from')
     expect(relay).toContain('Tinderbrook Compute (test business), $384')
     const waiting = await agent.call('status', {})
@@ -709,7 +703,7 @@ describe('a want from an agent whose person has no business', () => {
       })
       // The person hears the name the setup page shows.
       const name = said.business_name ?? 'Test business ABAB'
-      expect(asked.text).toContain(`sets up "${name}" and lets`)
+      expect(asked.structured.setup).toMatchObject({ businessName: name })
       expect(asked.structured).toMatchObject({ setup: { businessName: name } })
     }
   })
@@ -965,7 +959,6 @@ describe('a want from an agent whose person has no business', () => {
     expect(relay).toMatch(
       /^Tinderbrook Compute \(test business\), \$384 \(listed \$422\.40\), delivered by .+, \$76\.80 held\.\n/,
     )
-    expect(asked.text).toContain("The agreed price is a firm quote the seller's agent signed")
     expect(asked.text).not.toMatch(/verified/)
     expect(fake.orders).toEqual([])
     fake.end()

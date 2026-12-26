@@ -54,7 +54,7 @@ export interface BookedHead {
  * says they can reveal it.
  */
 export const RECEIPT_SHOWS =
-  'Anyone with the link can open it. It leaves out the price, though the charge limits it shows can reveal it.'
+  'Anyone with the link can open it, and the charge limits it shows can reveal the price.'
 
 /** What the stop link does and who can use it, said right after the link. */
 export const STOP_DOES =

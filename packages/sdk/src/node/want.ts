@@ -42,7 +42,7 @@ import {
 import { changeInputArgs } from './change-input.js'
 import { exactTimeIn } from './local-time.js'
 import { ANOTHER_FOLDER_AGENT } from './mcp-host.js'
-import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
+import { readSearchInput, SELLERS_NAMES } from './offer-search.js'
 import {
   orderLink,
   orderReceipt,
@@ -312,6 +312,13 @@ export function candidateWords(c: WantCandidate, want: Want): string {
   return `${priced} It delivers ${after ? `${after} after it's booked` : "as soon as it's booked"}, and your person needs it by ${momentWords(want.deliverBy, want.offsetMinutes)}.`
 }
 
+/**
+ * A fit in one line for an answer that books nothing: how many units of what, from whom, for how
+ * much and what a booking would hold.
+ */
+const figureWords = (c: WantCandidate, want: Want): string =>
+  `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)}. ${c.bargain ? 'Asks' : 'Costs'} ${formatUsd(c.quote.total)}, holds ${heldFor(c, want)}.`
+
 /** A refusal in plain words, with its amounts when the check had them. */
 function refusalWords(r: WantRefusal): string {
   return r.amounts
@@ -552,7 +559,7 @@ export function bookedLines(
     ...bookedTermsLines(r, head.acceptance, offsetMinutes),
     ...passedOverWords(choice.passedOver),
     ...rankedWords(choice.picked),
-    STRANGERS_WORDS,
+    SELLERS_NAMES,
   ]
 }
 
@@ -581,11 +588,11 @@ export function unsentLines(
     case 'needs_approval':
       return [
         ...liftLines(choice, want, anotherAgent),
-        candidateWords(choice.best.candidate, want),
+        figureWords(choice.best.candidate, want),
         choice.lift.changes.some((c) => c.kind === 'extend_mandate')
           ? bareCode(choice.best.refusal.code)
           : codeWords(choice.best.refusal.code),
-        STRANGERS_WORDS,
+        SELLERS_NAMES,
       ]
     case 'refused': {
       const { best, blocked, oneBooking } = choice
@@ -593,9 +600,9 @@ export function unsentLines(
       if (oneBooking) {
         return [
           ...oneBookingLines(candidate, want, anotherAgent),
-          candidateWords(candidate, want),
+          figureWords(candidate, want),
           bareCode(refusal.code),
-          STRANGERS_WORDS,
+          SELLERS_NAMES,
         ]
       }
       const others = choice.passedOver.length - 1
@@ -607,9 +614,9 @@ export function unsentLines(
               `No request from this agent lifts what refused it${others > 0 ? `, for this or the ${others} other fit${others === 1 ? '' : 's'} checked` : ''}.`,
               refusalWords(refusal),
             ]),
-        candidateWords(candidate, want),
+        figureWords(candidate, want),
         ...(blocked ? [codeWords(refusal.code)] : []),
-        STRANGERS_WORDS,
+        SELLERS_NAMES,
       ]
     }
     case 'no_fit':

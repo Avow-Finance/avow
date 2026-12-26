@@ -215,7 +215,7 @@ export function wantBooking(o: {
               ? `This server keeps seeing it through. Call order with order ${sent.orderId} to read where it got to.`
               : "It isn't sent again, since its deadlines are your person's, so call want again to look afresh.",
           ]
-      ).join(' '),
+      ).join('\n'),
       structured: wantFacts(choice, now, at),
       isError: false,
     }

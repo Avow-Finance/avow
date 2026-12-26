@@ -211,7 +211,7 @@ describe("a want's report", () => {
     expect(lines.join(' ')).not.toMatch(/\.000Z/)
     expect(lines[0]).toBe('Booked with Tinderbrook Compute (test business). $76.80 reserved.')
     expect(lines[1]).toMatch(
-      /^Receipt: \S+#receipt=\S+ Anyone with the link can open it\. It leaves out the price, though the charge limits it shows can reveal it\.$/,
+      /^Receipt: \S+#receipt=\S+ Anyone with the link can open it, and the charge limits it shows can reveal the price\.$/,
     )
     expect(lines[2]).toBe(
       `Stop new commitments: https://testnet.avow.finance/#agent-${AGENT_KEY.toLowerCase()} Only your person can, with the business's passkey, and it undoes no booking.`,
@@ -356,7 +356,7 @@ describe('what a want says when nothing was sent', () => {
       "Let it book with Tinderbrook Compute (test business). That names the seller on your business's lock too.",
     ])
     expect(lines[2]).toMatch(/^Nothing was asked yet\. To ask, call request_change with these/)
-    expect(lines[3]).toMatch(/costs \$384 and reserves \$76\.80/)
+    expect(lines[3]).toMatch(/Costs \$384, holds \$76\.80\.$/)
     expect(lines[4]).toMatch(/^Reason code mandate\.supplier_not_allowed, explained at https:/)
     // It says its whole next step, so none is added for the first refusal alone.
     expect(wantRefusal(needs)).toBeNull()

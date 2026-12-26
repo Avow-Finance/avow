@@ -28,8 +28,7 @@ export const WANT_WORDS_PROPERTY = {
  * line comes with what the want did, so it stops nothing by itself, and for a setup it comes
  * before the person approves.
  */
-export const READING_SAYS =
-  "The line above is how this agent read your person's want. Tell it to them as it is, before the rest, so they see what was asked for in their name."
+export const READING_SAYS = 'Tell your person the line above first, as it is.'
 
 /** What a want with no words for the person's request hears, since its quantity can't be checked. */
 export const ASK_FOR_WORDS =

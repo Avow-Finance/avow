@@ -1589,7 +1589,9 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     })
     expect(booked.isError).toBe(false)
     // The answer opens with how the agent read the want, which the model says first.
-    expect(booked.text).toMatch(/^2 transcripts, by .+, at most \$150\.\n\nThe line above is how/)
+    expect(booked.text).toMatch(
+      /^2 transcripts, by .+, at most \$150\.\n\nTell your person the line above first/,
+    )
     expect(booked.structured.reading).toMatch(/^2 transcripts, by /)
     expect(searches[0]).toMatchObject({ category: 'service', needingApproval: true })
     // The one order goes through the order path, built at the moment the want checked it.
@@ -1649,7 +1651,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       request: { kind: 'change', add_suppliers: [testPing.supplier] },
     })
     expect(asked.text).toMatch(
-      /^1 ping, by .+\n\nThe line above .+\n\nThis agent's limits don't allow this booking, so nothing was booked\./s,
+      /^1 ping, by .+\n\nTell your person the line above .+\n\nThis agent's limits don't allow this booking, so nothing was booked\./s,
     )
     expect(asked.text).toContain('call request_change with these arguments')
     expect(asked.text).toContain('Test Seller One (test business)')

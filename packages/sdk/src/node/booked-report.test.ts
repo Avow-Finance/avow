@@ -21,7 +21,7 @@ describe("the lines a booking's report opens with", () => {
   it('says where it stands, then the two links and what each is for', () => {
     expect(bookedHeadLines(head)).toEqual([
       '$192 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
-      'Receipt: https://try.testnet.avow.finance/#receipt=x Anyone with the link can open it. It leaves out the price, though the charge limits it shows can reveal it.',
+      'Receipt: https://try.testnet.avow.finance/#receipt=x Anyone with the link can open it, and the charge limits it shows can reveal the price.',
       "Stop new commitments: https://testnet.avow.finance/#agent-0x0000000000000000000000000000000000000a6e Only your person can, with the business's passkey, and it undoes no booking.",
     ])
   })
