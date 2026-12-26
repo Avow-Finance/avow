@@ -27,7 +27,7 @@ The spec lets an agent propose a buyer's mandate, a seller's or both, and the pe
 
 ### A business the person hasn't named
 
-A person who asks for 8 H100s hasn't said what their business is called, and stopping to ask costs them the first run. So an agent leaves out a name or country its person didn't give, and never fills one in. The setup page then offers the name "Test business" with the first four characters of the request id, such as "Test business 3F2A", from `defaultBusinessName`, and reads the country from the browser's region. A name or country the person did give is used as they gave it. The approval always names both, so the person signs the name and country the page showed.
+A person who asks for 8 H100s hasn't said what their business is called, and stopping to ask costs them the first run. So an agent leaves out a name or country its person didn't give, and never fills one in. The setup page then offers the name "Test business" with the first four characters of the request id, such as "Test business 3F2A", from `defaultBusinessName`, and reads the country from the device's time zone, or from the browser's language where the time zone names no country. A name or country the person did give is used as they gave it, and letters that name no country count as left out. The approval always names both, so the person signs the name and country the page showed.
 
 A field left out is absent from the terms and from their hash, so whoever reads the request can tell what the person gave from what the page filled in. A setup that names both hashes exactly as it did before either could be left out.
 
