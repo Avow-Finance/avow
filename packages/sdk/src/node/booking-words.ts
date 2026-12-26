@@ -7,6 +7,7 @@ import {
   type GpuBookingRequest,
   lengthOf,
   nextStepNow,
+  quotedText,
   REFUSED_BY,
   type ReasonCode,
   type RefusalAmounts,
@@ -75,16 +76,16 @@ export type CardOption = {
 }
 
 /**
- * What a card or an answer says of a reserve the mandate hands to a person that reached no person,
- * as with an order of a service, which can't be put to one yet. A GPU booking goes to the
- * administrator instead, and this is what's said when one arrives without their approval.
+ * What a card or an answer says of a reserve the mandate hands to a person that reached no person.
+ * A booking goes to the administrator instead, and this is what's said when one arrives without
+ * their approval.
  */
 export const HANDED_TO_PERSON =
-  "Your mandate asks your administrator before a reserve this size, and this one wasn't put to them, so nothing was booked. A smaller reserve can pass, a GPU booking can be confirmed again to ask them, or your administrator can change the mandate."
+  "Your mandate asks your administrator before a booking this size, and this one wasn't put to them, so nothing was booked. A smaller booking can pass, or book it again to ask them about this one."
 
 /** What a card says of an option the mandate hands to the administrator. */
 export const ASKS_ADMINISTRATOR =
-  'Your mandate asks your administrator before a reserve this size. Confirming sends this one booking to them, and it is booked only once they approve it with their passkey. Their approval changes none of your limits.'
+  'Your mandate asks your administrator before a booking this size. Confirming sends this one booking to them, and it is booked only once they approve it with their passkey. Their approval changes none of your limits.'
 
 /**
  * What the agent says when a booking waits on the administrator: nothing is booked, where they
@@ -238,7 +239,7 @@ export function noFitSentence(found: NoFit): string {
   const unlisted = found.unlisted.map((u) =>
     u.why === null
       ? ` ${u.supplier} listed nothing this agent could read.`
-      : ` ${u.supplier} listed nothing for that window, and said "${u.why}".`,
+      : ` ${u.supplier} listed nothing for that window, and said ${quotedText(u.why)}.`,
   )
   if (found.fitting > 0 && found.refusedBy) {
     return `${found.fitting} quote${found.fitting === 1 ? '' : 's'} carried out what your person asked for, and ${refuserOf(found.refusedBy.layer)} refuses ${found.fitting === 1 ? 'it' : 'every one'}, so nothing was ${found.what}. ${refusalWords(found.refusedBy)}${unlisted.join('')}`

@@ -555,8 +555,8 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'approval.human_required': {
     area: 'mandate',
     happened:
-      "The mandate hands this reserve to the business's administrator, so the agent can't fund it by itself.",
-    next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so tell your person, since only the business's administrator changes the mandate's approval rule. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms.",
+      "The mandate hands this booking to the business's administrator, for its price or its reserve, so the agent can't fund it by itself.",
+    next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. For an order of a service, `order`, `want` and `negotiate` ask about the one booking the seller's agent quoted and book it once they approve. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms.",
   },
   'approval.human_invalid': {
     area: 'mandate',
@@ -681,6 +681,36 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       "The want gave `pick`, and the person's words in `asked_in_words` don't plainly say to pick that way, such as the cheapest or the soonest. The person won't choose between sellers for this want, as when the agent holds authority and books alone, so nothing was booked, sent or kept. Where the setup page shows the person the bookings to choose from, the want goes on without the pick, and its answer says so.",
     next: 'Leave `pick` out unless your person said how to pick, and when they did, put their own words for it in `asked_in_words`, such as "just get the cheapest".',
   },
+  'want.seller_missing': {
+    area: 'want',
+    happened:
+      "The `want` call didn't say whether the person named a seller, so a name they gave could have been lost. Nothing was booked or sent.",
+    next: 'Call `want` again with `seller` holding the name exactly as your person said it, or "nobody named" when they named no one.',
+  },
+  'want.seller_unsaid': {
+    area: 'want',
+    happened:
+      "The want named a seller that isn't in the person's words, or gave part of a longer name they said, or their words name a seller and the want named none. Nothing was booked or sent.",
+    next: 'When your person named who to buy from, give that whole name as `seller` and keep it in `asked_in_words` as they said it. When two sellers could be meant, ask them which. When they named nobody, say the request without that name.',
+  },
+  'want.seller_unclear': {
+    area: 'want',
+    happened:
+      "More than one seller could be the one the person named, or none has that name exactly and the refusal lists the closest. A name is each business's own words, and two can share one. Nothing was booked or sent.",
+    next: 'Ask your person which of the listed sellers they mean and never choose for them. Then call `want` again with that business ID as `seller`, and say from that ID in `asked_in_words`.',
+  },
+  'want.seller_unfound': {
+    area: 'want',
+    happened:
+      'The agent sees no seller by the name the person gave with anything for sale. Nothing was booked or sent, and no other seller was booked instead.',
+    next: "Check the name with your person. Without their yes, don't buy from another seller.",
+  },
+  'want.seller_no_fit': {
+    area: 'want',
+    happened:
+      'The seller the person named lists nothing that fits the units, the delivery or the total. Nothing was booked or sent, and no other seller was booked instead.',
+    next: "Tell your person what that seller lists, as the refusal says it, and ask what to change. Without their yes, don't buy from another seller.",
+  },
   'order.supplier_mismatch': {
     area: 'booking',
     happened:
@@ -770,6 +800,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'booking',
     happened: 'Avow has no profile for this supplier.',
     next: "Check the supplier's business ID, which `test_sellers` and a search's results give. A new supplier registers with Avow before anyone books with it.",
+  },
+  'supplier.mandate_unread': {
+    area: 'booking',
+    happened:
+      "Avow can't tell yet whether this supplier can read your rules, so nothing was booked or reserved. The supplier did nothing wrong.",
+    next: "Choose a supplier that quotes through Avow, or Avow's demo GPU supplier. Asking again about this one gets the same answer while your mandate asks above a price.",
   },
   'supplier.not_named': {
     area: 'booking',

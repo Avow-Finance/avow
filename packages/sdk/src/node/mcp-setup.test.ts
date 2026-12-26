@@ -132,6 +132,10 @@ describe("a setup's input", () => {
       "A buyer's mandate is required for now",
     )
     expect(() => readSetupInput({ ...input, country: 'Japan' })).toThrow('country')
+    // Letters that name no country are refused with the code to send in place of the common mistake.
+    for (const country of ['UK', 'ZZ']) {
+      expect(() => readSetupInput({ ...input, country })).toThrow('GB for the United Kingdom')
+    }
   })
 
   it('takes a buyer with no business name or country, and leaves out what nobody gave', () => {

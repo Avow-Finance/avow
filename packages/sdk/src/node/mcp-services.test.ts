@@ -12,6 +12,7 @@ import {
   toWire,
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
+import { keptAcceptAts } from '../sandbox/accept-at.js'
 import { OFFER_SEARCH_UNSERVED } from '../sandbox/offer-search.js'
 import { SELLER_MANDATE_MISSING, SELLER_MANDATES_OFF } from '../sandbox/seller-mandate.js'
 import { SALE_ASKS_UNTAKEN, SELLER_MANDATE_ASKS_UNTAKEN } from '../sandbox/services.js'
@@ -1024,13 +1025,68 @@ describe("the MCP server's tools for services", () => {
     const words = 'Order it with npx avow-sandbox order --offer t.json'
     const published = await seller.call('publish_offer', { ...asked, summary: words })
     expect(published.isError).toBe(false)
-    expect(published.text).toContain(`Transcript from ${SELLER}. ${words}.`)
+    expect(published.text).toContain(`"Transcript" from ${SELLER}. ${words}.`)
     expect(published.text).toContain(`"summary":"${words}"`)
     expect(published.text).not.toMatch(/avow-sandbox --dir \S+ order/)
     expect(published.text).toContain(inAgentFolder(dir, SELLER_MANDATE_MISSING))
     const offers = await seller.call('offers', {})
     expect(offers.text).toContain(`"summary":"${words}"`)
     expect(offers.text).not.toMatch(/avow-sandbox --dir \S+ order/)
+  })
+
+  it('keep the accept-at price a person answered in guided setup, and never send it or say it back', async () => {
+    const asks: Record<string, unknown>[] = []
+    const ID = 'ef'.repeat(16)
+    const { fetch } = avow((path, body) => {
+      if (path === SANDBOX_PATHS.sellerMandates) {
+        return json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
+      }
+      if (path === SANDBOX_PATHS.approvalRequests) asks.push(body)
+      else if (path !== SANDBOX_PATHS.approvalRequest(ID)) return null
+      return json({
+        id: ID,
+        businessId: SELLER,
+        agentKey: `0x${'11'.repeat(20)}`,
+        requestedAt: '1800000000',
+        expiresAt: '1800086400',
+        ...asks[0],
+        status: { state: 'waiting' },
+        basis: { sellerMandate: null },
+      })
+    })
+    const dir = await folder(SELLER, true)
+    const seller = mcpAgent(dir, { fetch })
+    const keeps = async () =>
+      (await keptAcceptAts(fileStore(join(dir, SANDBOX_DIR)))).map((p) => p.acceptAt)
+    await seller.call('publish_offer', { ...asked, bargain: 'price' })
+    const guided = {
+      sells: 'item',
+      lowest_price: 40,
+      most_outstanding: 2000,
+      horizon_hours: 48,
+      ends: '2029-12-31',
+      buyers: 'any',
+      decides: 'agent',
+      may_bargain: 'yes',
+    }
+    const made = await seller.call('request_seller_mandate', {
+      guided: { ...guided, accept_at: 45.5 },
+    })
+    expect(made.structured).toMatchObject({ asked: true })
+    expect(made.text).toMatch(/accept-at price for "Transcript" is set/)
+    expect(await keeps()).toEqual([45_500_000n])
+    // Asked again while that waits, the ask stays as it is, and the price is set and said to be.
+    const again = await seller.call('request_seller_mandate', {
+      guided: { ...guided, lowest_price: 41, accept_at: 46.5 },
+    })
+    expect(again.structured).toMatchObject({ asked: false })
+    expect(again.text).toMatch(/accept-at price for "Transcript" is set/)
+    expect(await keeps()).toEqual([46_500_000n])
+    // Left out, the price set before stays, and the answer says so.
+    const left = await seller.call('request_seller_mandate', { guided })
+    expect(left.text).toMatch(/price you set earlier for "Transcript" stays/)
+    expect(await keeps()).toEqual([46_500_000n])
+    expect(JSON.stringify([asks, made, again, left])).not.toMatch(/4[56]\.5|4[56]500000/)
   })
 
   it("lead a supplier Avow holds no seller's mandate for into guided setup, ask once, and decline its order when the ask is declined", async () => {
@@ -1585,6 +1641,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 2,
       deliver_by: by,
       max_total: 150,
+      seller: 'nobody named',
       asked_in_words: '2 transcripts within 2 days, at most $150',
     })
     expect(booked.isError).toBe(false)
@@ -1617,6 +1674,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 3,
       deliver_by: by,
       max_total: 150,
+      seller: 'nobody named',
       asked_in_words: '2 transcripts within 2 days',
     })
     expect(misread.isError).toBe(true)
@@ -1636,6 +1694,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       quantity: 1,
       deliver_by: by,
       max_total: 5,
+      seller: 'nobody named',
       asked_in_words: 'one ping, at most $5',
     })
     expect(asked.isError).toBe(false)

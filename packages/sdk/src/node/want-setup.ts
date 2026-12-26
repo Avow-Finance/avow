@@ -2,6 +2,7 @@ import {
   AGENT_LABEL_RULE,
   agentLabelOf,
   agentLabelProblem,
+  COUNTRY_RULE,
   describeReason,
   formatUsd,
   lengthOf,
@@ -18,6 +19,7 @@ import {
   setupAskedWordsJson,
   setupBookingLapse,
   setupOptionFacts,
+  shownText,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
@@ -99,6 +101,7 @@ import {
   candidateWords,
   fundedHead,
   readWantInput,
+  sellerGiven,
   sellerWords,
   unreadWant,
   type WantInput,
@@ -108,6 +111,7 @@ import {
   readWantWords,
   restateAnswer,
   restateFor,
+  sellerUnanswered,
   unsaidPickWords,
   type WantReadingFor,
   withReading,
@@ -131,7 +135,7 @@ export const WANT_SETUP_PROPERTIES = {
   country: {
     type: 'string',
     description:
-      "Only when your person told you it, and has no Avow business yet: the business's country as two capital letters, such as JP or US. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser",
+      "Only when your person told you it, and has no Avow business yet: the business's country as two capital letters, such as JP, or GB for the United Kingdom. Otherwise leave it out, never ask for it first and never guess it, since the setup page reads it from their browser",
   },
   name: {
     type: 'string',
@@ -170,8 +174,7 @@ export function readWantDraft(
   const business = readDraftBusiness(args.business_name, args.country)
   if (!business.success) {
     return {
-      error:
-        'business_name has to be the business name on one line of plain text, and country two capital letters such as JP',
+      error: `business_name has to be the business name on one line of plain text, and country ${COUNTRY_RULE}`,
     }
   }
   const named = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : null
@@ -208,7 +211,8 @@ const bookingWords = (want: Want, item: string) =>
 const agentAloud = (label: string) => (label === UNNAMED_AGENT ? UNNAMED_AGENT : quotedText(label))
 
 /** The seller as a person hears it said aloud, a test seller by the name the sandbox lists. */
-const sellerAloud = (c: WantCandidate) => (c.testBusiness ? c.supplier.name : sellerWords(c))
+const sellerAloud = (c: WantCandidate) =>
+  c.testBusiness ? shownText(c.supplier.name) : sellerWords(c)
 
 /** The caps a buyer's mandate holds, in as few words as say them exactly. */
 const capsWords = (b: SetupBuyer, amount: (micros: bigint) => string = formatUsd) =>
@@ -1112,6 +1116,7 @@ export function wantSetupTool(o: {
         deliver_by: args.deliver_by,
         max_total: args.max_total,
         pick: args.pick,
+        seller: sellerGiven(args.seller),
       }
       const given = Object.values(fields).some((v) => v !== undefined)
       // Waiting only carries a kept want on, so a want that proposes or books answers at once.
@@ -1142,6 +1147,8 @@ export function wantSetupTool(o: {
       }
       // A new want is checked against the person's words before anything is sent, and every
       // answer to it leads with how the agent read it.
+      const unanswered = sellerUnanswered(args.seller)
+      if (unanswered) return unanswered
       const words = readWantWords(want, args.asked_in_words, true)
       if (!words.ok) return words.answer
       const { reading } = words

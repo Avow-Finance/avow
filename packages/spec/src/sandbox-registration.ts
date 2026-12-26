@@ -136,7 +136,8 @@ const common = {
 /**
  * The body of a business's registration request, as the API reads it. Its name may run to
  * `HELD_BUSINESS_NAME_MAX`, so a business registered before names were capped can send its setup
- * again, and Avow holds a new business to `businessNameFits`.
+ * again, and Avow holds a new business to `businessNameFits`. Its country reads as any two capital
+ * letters for the same reason, and a new business's is one of `COUNTRIES`, as `isCountry` says.
  */
 export const businessRegistrationBody = z.strictObject({
   registration: z.strictObject({

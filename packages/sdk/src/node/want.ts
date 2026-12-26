@@ -1,4 +1,6 @@
 import {
+  BUSINESS_NAME_RULE,
+  businessNameFits,
   describeReason,
   formatPeriod,
   formatUsd,
@@ -11,9 +13,11 @@ import {
   SETUP_ASKED_WHAT_RULE,
   type ServiceOrder,
   setupAskedWhatFits,
+  shownText,
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
+import { passedPrice } from '../sandbox/choice-words.js'
 import { stopLink } from '../sandbox/connect.js'
 import type { ServiceBuyOutcome, WantOutcome } from '../sandbox/services.js'
 import { fromDollars } from '../sandbox/terms.js'
@@ -31,6 +35,7 @@ import {
   wantReceipt,
 } from '../sandbox/want.js'
 import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
+import { alsoNamedSentence, settledSentence } from '../sandbox/want-seller.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -67,7 +72,18 @@ export interface WantInput {
   max_total?: unknown
   /** How the person said to pick between sellers, when they said so. */
   pick?: unknown
+  /** Who the person said to buy from, in their words, when they said so. */
+  seller?: unknown
 }
+
+/** What `seller` says when the person named nobody, which the MCP tool needs said. */
+export const NOBODY_NAMED = 'nobody named'
+
+/** The seller a tool's `seller` gives, or undefined for none given or nobody named. */
+export const sellerGiven = (seller: unknown): unknown =>
+  typeof seller === 'string' && seller.trim().toLowerCase() === NOBODY_NAMED
+    ? undefined
+    : (seller ?? undefined)
 
 /** Every field a want needs, in the order an answer names the missing ones. */
 export const WANT_FIELDS = ['what', 'quantity', 'deliver_by', 'max_total'] as const
@@ -182,6 +198,12 @@ export function readWantInput(
       error: `pick is one of ${WANT_PICKS.join(', ')}, and only when your person said how to pick between sellers.`,
     }
   }
+  const seller = input.seller ?? undefined
+  if (seller !== undefined && !businessNameFits(seller)) {
+    return {
+      error: `seller can't be used. ${BUSINESS_NAME_RULE} Give the name your person said, or a business ID, and leave it out when they named nobody.`,
+    }
+  }
   const offset = utcOffsetOf(deliverBy)
   return {
     what: what.trim(),
@@ -191,6 +213,7 @@ export function readWantInput(
     ...(offset === null ? {} : { offsetMinutes: offset }),
     ...(when.assumed ? { computerZone: true as const } : {}),
     ...(isWantPick(pick) ? { pick } : {}),
+    ...(seller === undefined ? {} : { seller }),
   }
 }
 
@@ -201,6 +224,7 @@ const WANT_FLAGS: Record<string, [keyof WantInput, 'text' | 'number']> = {
   '--by': ['deliver_by', 'text'],
   '--max-total': ['max_total', 'number'],
   '--pick': ['pick', 'text'],
+  '--seller': ['seller', 'text'],
 }
 
 /** A want read from `avow-sandbox want`'s flags, or why it can't run. */
@@ -241,14 +265,14 @@ export type SellerOf = Pick<WantCandidate, 'testBusiness' | 'version'> & {
  */
 export function sellerWords(c: SellerOf): string {
   return c.testBusiness
-    ? `${c.supplier.name} (${c.version.supplier})`
+    ? `${shownText(c.supplier.name)} (${c.version.supplier})`
     : `sandbox business ${quotedText(c.supplier.name)} (${c.version.supplier}), which no check has verified`
 }
 
 /** The seller by name alone, labelled a test business or as one no check has verified. */
 export function sellerName(c: SellerOf): string {
   return c.testBusiness
-    ? c.supplier.name
+    ? shownText(c.supplier.name)
     : `sandbox business ${quotedText(c.supplier.name)}, which no check has verified`
 }
 
@@ -515,9 +539,19 @@ function blockedLines(b: WantBlocked, seller: SellerOf, offsetMinutes?: number):
 
 /** How many better fits the mandate refused before the one booked, when any were. */
 export function passedOverWords(passed: readonly PassedOver[]): string[] {
-  if (passed.length === 0) return []
+  // One only its person can allow is named with its price, so they can say they'd rather have it.
+  const theirs = passed.filter((p) => p.refusal.code === 'approval.human_required')
+  const refused = passed.length - theirs.length
   return [
-    `Your mandate refused ${passed.length === 1 ? 'a cheaper or sooner fit' : `${passed.length} cheaper or sooner fits`} first, so this is the best that passed.`,
+    ...(refused === 0
+      ? []
+      : [
+          `Your mandate refused ${refused === 1 ? 'a cheaper or sooner fit' : `${refused} cheaper or sooner fits`} first, so this is the best that passed.`,
+        ]),
+    ...theirs.map(
+      ({ candidate: c }) =>
+        `This agent passed over ${sellerWords(c)} ${passedPrice(c)}, which only your person can approve.`,
+    ),
   ]
 }
 
@@ -543,6 +577,12 @@ export function bookedTermsLines(
     ...(acceptance === 'missed' ? [] : cancellationTermsWords(r.cancellation, at)),
   ]
 }
+
+/** What a want says of its seller before the rest: which business a shared name took, and any it left. */
+export const sellerLines = ({ settled, alsoNamed }: WantChoice): string[] => [
+  ...(settled ? [settledSentence(settled)] : []),
+  ...(alsoNamed ? [alsoNamedSentence(alsoNamed)] : []),
+]
 
 /** What a want booked, with the reserve first, then the links, then what, for how much and the way out. */
 export function bookedLines(
@@ -574,6 +614,20 @@ export function rankedWords(picked: WantRanked | null): string[] {
 }
 
 /**
+ * What a want says first when its person named the seller and the agent's rules don't: who it is,
+ * and that nobody else was booked. The step that asks for it follows, as for any change.
+ */
+function namedSellerLines(
+  { best, lift }: Extract<WantChoice, { kind: 'needs_approval' }>,
+  want: Want,
+): string[] {
+  if (want.seller === undefined || !lift.changes.some((c) => c.kind === 'name_supplier')) return []
+  return [
+    `Your person asked for ${sellerName(best.candidate)}, and this agent's rules don't name that seller yet. Nobody else was booked in its place.`,
+  ]
+}
+
+/**
  * What a want says when nothing was sent: what needs approval, what was refused, or no fit. Each
  * opens with one or two sentences for the person and the next step, true whichever limits refused,
  * then every change the booking needs, and the figures of the fit after those. `anotherAgent` is how
@@ -587,6 +641,7 @@ export function unsentLines(
   switch (choice.kind) {
     case 'needs_approval':
       return [
+        ...namedSellerLines(choice, want),
         ...liftLines(choice, want, anotherAgent),
         figureWords(choice.best.candidate, want),
         choice.lift.changes.some((c) => c.kind === 'extend_mandate')
@@ -746,7 +801,9 @@ export function wantOutcomeLines(
   want: Want,
   now: bigint,
 ): string[] {
-  if (outcome.kind !== 'booked') return unsentLines(outcome, want)
+  if (outcome.kind !== 'booked') {
+    return [...sellerLines(outcome), ...unsentLines(outcome, want)]
+  }
   const { choice } = outcome
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)

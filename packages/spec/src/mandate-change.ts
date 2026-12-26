@@ -1,7 +1,12 @@
 import { z } from 'zod'
 import { BUSINESS_ID } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
-import { isPricePeriodLimit, validateMandate } from './mandate.js'
+import {
+  isPricePeriodLimit,
+  neverAsksProblem,
+  reserveRuleBeside,
+  validateMandate,
+} from './mandate.js'
 import {
   SETUP_SUPPLIERS_MAX,
   type SetupCategory,
@@ -9,7 +14,7 @@ import {
   setupReasonJson,
 } from './setup-proposal.js'
 import { buyerCeilingProblem, type SetupCeilings, type SetupProblem } from './setup-request.js'
-import type { Mandate, PricePeriodLimit } from './types.js'
+import type { ApprovalRule, Mandate, PricePeriodLimit } from './types.js'
 
 /**
  * One request that changes a buying agent's mandate in several ways at once: suppliers added and
@@ -44,6 +49,7 @@ export const mandateChangeReasonsJson = z.strictObject({
   capPerCommitment: setupReasonJson.optional(),
   capOpenReserves: setupReasonJson.optional(),
   pricePeriodLimit: setupReasonJson.optional(),
+  approvalAbovePrice: setupReasonJson.optional(),
   expiry: setupReasonJson.optional(),
 })
 
@@ -56,6 +62,7 @@ export const MANDATE_CHANGE_FIELDS = [
   'capPerCommitment',
   'capOpenReserves',
   'pricePeriodLimit',
+  'approvalAbovePrice',
   'expiry',
 ] as const
 export type MandateChangeField = (typeof MANDATE_CHANGE_FIELDS)[number]
@@ -99,6 +106,11 @@ export const mandateChangeTermsJson = z
         (s) => s.to === null || isPricePeriodLimit(s.to),
         'a limit over a period that can stand',
       )
+      .optional(),
+    // Null is a mandate that asks about no price.
+    approvalAbovePrice: step(u256.nullable())
+      .refine((s) => s.to !== s.from, 'another price to ask above')
+      .refine((s) => s.to === null || s.to > 0n, 'a price above zero')
       .optional(),
     // The keychain holds the agent's key to the end its first mandate set, and a mandate that
     // replaces it can't move that, so a change asks only for an earlier end, which the SDK and
@@ -166,6 +178,21 @@ export function mandateChangeProblem(
   ) {
     return 'The limit over a period it replaces is not the one the mandate holds'
   }
+  if (t.approvalAbovePrice) {
+    if (t.approvalAbovePrice.from !== (current.approvalAbovePrice ?? null)) {
+      return 'The price it asks above is not the one the mandate holds'
+    }
+    if (current.approvalRule.kind === 'always') {
+      return 'The mandate already asks about every booking'
+    }
+    // Asking for a rule that could never ask would read to the person as a check that isn't one.
+    const never = neverAsksProblem({
+      approvalAbovePrice: t.approvalAbovePrice.to ?? undefined,
+      priceLimit: current.priceCapPerCommitment,
+      pricePeriodLimit: applyMandateChange(current, t).pricePeriodLimit ?? null,
+    })
+    if (never) return never
+  }
   if (t.expiry && t.expiry.from !== current.expiry) {
     return 'The end it replaces is not the one the mandate holds'
   }
@@ -194,7 +221,7 @@ export function mandateChangeProblem(
  * value that widens what `current` allows: a higher limit, or a later end counted from `now` to the
  * end of the UTC day the ceiling falls on. A value that narrows the mandate is never refused, so an
  * agent can always bring a limit the console signed above a ceiling down, and a value the change
- * leaves as it is isn't checked. An end only ever moves earlier, so today it never reaches the
+ * leaves as it is isn't checked. The price a mandate asks above has no ceiling, as in a setup. An end only ever moves earlier, so today it never reaches the
  * ceiling, and it's read the same way so the rule stays one rule. Each refusal is
  * `mandate_change.over_ceiling` and names the ceiling it passed. The agent's SDK runs it before it
  * sends an ask.
@@ -220,14 +247,41 @@ export function mandateChangeCeilingProblem(
   )
 }
 
-/** The mandate's fields with exactly a change's values in place, and nothing else moved. */
+/**
+ * The rule on the reserve once a change moves the price a mandate asks above. The two move together:
+ * a rule at the old price goes to the new one, or to none when the price goes. A rule the
+ * administrator set tighter stays, and one that would then be looser than the price comes down to
+ * it, since a mandate that asks above a price never holds more than that unasked. A rule at exactly the
+ * price can't be told from the one signed beside it, so it goes with the price even when the
+ * administrator had set it first, and a page that drops the price has to say so.
+ */
+function ruleAfter(
+  current: Pick<Mandate, 'approvalRule' | 'approvalAbovePrice'>,
+  price: bigint | null,
+): ApprovalRule {
+  const { approvalRule: rule, approvalAbovePrice: old } = current
+  const own = rule.kind === 'above' && rule.amount !== old ? rule : null
+  if (price === null) return own ?? { kind: 'never' }
+  return own && own.amount < price ? own : reserveRuleBeside(price)
+}
+
+/**
+ * The mandate's fields with exactly a change's values in place, and nothing else moved but the rule
+ * on the reserve, which follows the price the mandate asks above.
+ */
 export function applyMandateChange<M extends Mandate>(current: M, t: MandateChangeTerms): M {
-  const { pricePeriodLimit: _held, ...rest } = current
+  const { pricePeriodLimit: _held, approvalAbovePrice: _asked, ...rest } = current
+  const askAbove =
+    t.approvalAbovePrice === undefined
+      ? (current.approvalAbovePrice ?? null)
+      : t.approvalAbovePrice.to
   const period =
     t.pricePeriodLimit === undefined ? (current.pricePeriodLimit ?? null) : t.pricePeriodLimit.to
   return {
     ...rest,
     ...(period ? { pricePeriodLimit: period } : {}),
+    ...(askAbove === null ? {} : { approvalAbovePrice: askAbove }),
+    approvalRule: t.approvalAbovePrice ? ruleAfter(current, askAbove) : current.approvalRule,
     suppliers: t.suppliers
       ? [...current.suppliers.filter((s) => !t.suppliers?.remove.includes(s)), ...t.suppliers.add]
       : current.suppliers,

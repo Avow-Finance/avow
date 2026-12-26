@@ -37,6 +37,7 @@ import {
   listenFor,
   type MailboxOptions,
   mailboxContext,
+  reportFunded,
   systemClock,
 } from './mailbox-context.js'
 import { jobOfferFor, publishedOffers } from './published-offers.js'
@@ -350,12 +351,15 @@ export async function sandboxMailbox(o: MailboxOptions = {}): Promise<SandboxMai
       if (!result.ok) return { ok: false, reason: result.reason, order: current }
       fundedIn = result.commitment.reservedIn ?? null
     }
-    const reported = await context.reportReserved(
-      SANDBOX_PATHS.mailboxReserved(current.orderId),
+    const reported = await reportFunded(context, {
+      commitmentId: current.commitmentId,
+      builtAt: current.requestedAt,
       fundedIn,
-      orderReader,
-      p.signal,
-    )
+      path: SANDBOX_PATHS.mailboxReserved(current.orderId),
+      read: orderReader,
+      ...(p.signal ? { signal: p.signal } : {}),
+    })
+    if (!reported) return { ok: false, reason: 'acceptance.missed', order: current }
     p.onStep?.({ step: 'reserved', fundedIn })
     return { order: reported }
   }

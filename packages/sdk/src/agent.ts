@@ -383,6 +383,13 @@ export interface AgentCalls {
    */
   commitToQuote(q: SignedQuote): Promise<QuoteResult>
   /**
+   * Signs a supplier's version 2 quote as the buyer and asks nobody else, as `prepare` does for a
+   * booking, so the agent can ask the administrator about exactly these terms. It refuses what
+   * `commitToQuote` refuses before Avow is asked, except a reserve the mandate hands to a person,
+   * which it marks. It moves no money, and Avow approves no reserve on it by itself.
+   */
+  prepareQuote(q: SignedQuote): Promise<PrepareResult>
+  /**
    * Reads the lock for a commitment `book` or `commitToQuote` approved but couldn't settle, once
    * Avow's approval can no longer land, so the agent learns whether that same booking was funded.
    * It takes what a `BookingError` carries.
@@ -1003,6 +1010,24 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     }
   }
 
+  /** Why a quote isn't one this agent can agree to, read before its mandate check, or null. */
+  function quoteProblem(q: SignedQuote): ReasonCode | null {
+    const { terms, agreement: a } = q
+    if (isTermsV1(terms)) return 'terms.version_unknown'
+    const shape = isChainedTerms(terms) ? chainedTermsShapeProblem(terms) : termsShapeProblem(terms)
+    if (shape) return shape
+    if (termsHash(terms, q.salt).toLowerCase() !== a.termsHash.toLowerCase()) {
+      return 'terms.hash_mismatch'
+    }
+    const parties =
+      a.buyerBusinessId === mandate.businessId &&
+      a.mandateHash.toLowerCase() === mHash.toLowerCase() &&
+      a.supplierBusinessId === q.supplier.businessId
+    if (!parties) return 'agreement.parties_mismatch'
+    if (a.expiry <= now()) return 'message.expired'
+    return a.expiry > now() + offerValidity ? 'message.validity_too_long' : null
+  }
+
   const agent: AgentCalls & AgentRecordCalls = {
     account: mandate.account,
     lock: d.verifyingContract,
@@ -1060,23 +1085,8 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
 
     async commitToQuote(q: SignedQuote): Promise<QuoteResult> {
       const { terms, agreement: a } = q
-      if (isTermsV1(terms)) return { ok: false, reason: 'terms.version_unknown', layer: 'sdk' }
-      const shape = isChainedTerms(terms)
-        ? chainedTermsShapeProblem(terms)
-        : termsShapeProblem(terms)
-      if (shape) return { ok: false, reason: shape, layer: 'sdk' }
-      if (termsHash(terms, q.salt).toLowerCase() !== a.termsHash.toLowerCase()) {
-        return { ok: false, reason: 'terms.hash_mismatch', layer: 'sdk' }
-      }
-      const parties =
-        a.buyerBusinessId === mandate.businessId &&
-        a.mandateHash.toLowerCase() === mHash.toLowerCase() &&
-        a.supplierBusinessId === q.supplier.businessId
-      if (!parties) return { ok: false, reason: 'agreement.parties_mismatch', layer: 'sdk' }
-      if (a.expiry <= now()) return { ok: false, reason: 'message.expired', layer: 'sdk' }
-      if (a.expiry > now() + offerValidity) {
-        return { ok: false, reason: 'message.validity_too_long', layer: 'sdk' }
-      }
+      const problem = quoteProblem(q)
+      if (problem) return { ok: false, reason: problem, layer: 'sdk' }
       // Version 2 terms go through the mandate check before anything is signed, as in `book`.
       // Version 3 terms go through it once their bookings are checked, since it takes them only as
       // checked terms.
@@ -1099,6 +1109,29 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
         disclosed: q.disclosed ?? [],
         ...(q.humanApproval ? { humanApproval: q.humanApproval } : {}),
       })
+    },
+
+    async prepareQuote(q: SignedQuote): Promise<PrepareResult> {
+      const { supplier, terms, salt, agreement, supplierSignature } = q
+      const problem = quoteProblem(q)
+      if (problem) return { ok: false, reason: problem }
+      // Version 3 terms are checked once Avow's approval names who owns what they rely on, so none
+      // is put to a person, and version 1 is only for commitments made under it.
+      if (isChainedTerms(terms) || isTermsV1(terms)) {
+        return { ok: false, reason: 'terms.version_unknown' }
+      }
+      const { category } = agreement
+      const allowed = await mandateResult(
+        requestOf(agreement.commitmentId, supplier, category, terms),
+      )
+      if (allowed.result === 'denied') return { ok: false, reason: allowed.reason }
+      const signed = await signAsBuyer({ supplier, agreement, supplierSignature, terms, salt })
+      if (typeof signed === 'string') return { ok: false, reason: signed }
+      return {
+        ok: true,
+        prepared: { supplier, category, terms, salt, agreement: signed },
+        needsPerson: allowed.result === 'needs_human',
+      }
     },
     reconcile,
 

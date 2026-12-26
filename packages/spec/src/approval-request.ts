@@ -153,7 +153,8 @@ export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint 
 /**
  * How long after a decline an agent waits before it can ask the same again, in seconds. The same
  * means the same kind, and for a supplier, the same supplier. For one booking it's a booking with
- * the same supplier and a reserve at or above the declined one, as `bookingDeclineHolds` says.
+ * the same supplier and a reserve at or above the declined one, or a price above it, as
+ * `bookingDeclineHolds` says.
  */
 export const APPROVAL_DECLINE_COOLDOWN = DAY
 
@@ -381,6 +382,22 @@ export function parseApprovalAsk(json: unknown): Parsed<ApprovalAsk> {
   return parsed.success
     ? { ok: true, value: parsed.data }
     : { ok: false, reason: 'message.invalid' }
+}
+
+/**
+ * When an agent can ask its administrator again, from Avow's refusal of an ask made too soon after a
+ * decline or past the day's asks, in unix seconds by Avow's clock, or null for any other body.
+ */
+export function parseAskAgainAt(json: unknown): bigint | null {
+  const read = z
+    .object({
+      error: z.object({
+        reason: z.enum(['approval_request.cooling_down', 'approval_request.asks_exhausted']),
+        retryAt: u64,
+      }),
+    })
+    .safeParse(json)
+  return read.success ? read.data.error.retryAt : null
 }
 
 /** Where a request stands. */

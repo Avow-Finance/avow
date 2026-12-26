@@ -17,6 +17,26 @@ Two layers hold an agent to its price limit, the SDK and Avow's API. The lock ne
 
 A supplier's verifier runs the same function on the buyer's mandate, so it gives the same answer. It reads the limit to check the buyer, and its refusal adds no layer the buyer's administrator relies on.
 
+## Asking a person above a price
+
+A mandate can hand a booking to the administrator when its price is above an amount. An administrator who wants to decide each booking above \$400 signs a mandate whose `approvalAbovePrice` is `400000000`. A price equal to the amount doesn't ask. It sits beside the mandate's approval rule, which reads the reserve, and either one asks.
+
+The two go together. The rule on the reserve has to ask above the same amount or a lower one, and a mandate without it is refused as `mandate.invalid`. An agent picks the reserve on a GPU booking itself, so one priced at \$0.20 can hold \$1,000, which the supplier can charge when nobody turns up. With both rules, the administrator is asked when either the price or the money held is above \$400. A service's reserve is never above its price, so for a service the second rule asks nothing more. `sandboxMandate` fills it in from the price.
+
+Every limit is checked first. A booking over the most reserved, the price limit or the limit over a period is refused, no person is asked, and an approval never lifts any of them. A booking a person approved counts toward the limit over a period like any other, and Avow checks the limits again when the approval is used.
+
+The SDK and Avow's API ask, and no chain does. The same two hold the limit over a period, so if both failed, the limits left would be the ones the chain holds: the most reserved for one booking, the most held at once and the key's daily limit. An administrator picks those knowing that. A price is the one in the terms both sides signed. A booking split in two is two prices, each read alone, and the limit over a period is what holds them together.
+
+Leave room for the question to reach a person. With \$400 as `priceCapPerCommitment` too, a dearer booking is refused and nobody is asked. With \$400 as `capPerCommitment`, so is one whose supplier holds the whole price. A setup refuses a price to ask above that is as high as its price limit or its limit over a period, since it could never ask, and `neverAsksProblem` says why in a sentence a page can show.
+
+A change that drops the price also drops a "Reserve above" rule at the same amount, even one the administrator set before the price, since the mandate can't tell the two apart. A rule at a lower amount stays.
+
+A worker's booking is held to its agent's mandate, so it goes to a person above the same price. A slice has no such price of its own.
+
+A supplier's software and the agent's own have to read the mandate. A selling agent names the mandate versions it reads in the `avow-mandate-versions` header, which the SDK sends, and Avow refuses a quote for a buyer whose mandate it doesn't name, before anything is reserved. A supplier that quotes outside Avow's mailbox can't say so yet, so Avow approves a reserve with one under such a mandate only for its own demo GPU supplier. Any other is refused as `supplier.mandate_unread` when the agent asks for an approval, before a person is asked, and again when it asks for the reserve. An agent says what it reads in the setup it starts, as `readsMandateVersions`, and `agentReadsAskPrice` tells a page whether to offer the figure.
+
+Avow takes a mandate with this field only where the deployment's setup choices say `askAbovePrice`. Testnet doesn't say it yet, and refuses one as `message.schema_unknown`.
+
 ## What counts as the price
 
 `termsPrice` in `@avow-finance/spec` reads the price from the terms, whichever template they use. It's the whole price of the one commitment, in micros of the terms' currency.
@@ -81,7 +101,9 @@ A mandate with a price limit signs at version 3, whether it's an agent's first m
 
 A mandate with a limit over a period signs at version 4, first or replacement. Its fields are version 1's, then `priceCapPerCommitment` as a `uint256`, zero when the mandate has no price limit for one commitment, then `pricePeriodLimit` as a struct of `amount` (`uint256`) and `period` (`uint64`), then `replaces`, as at version 3. A price limit of zero is refused rather than signed, since zero stands for none here.
 
-A mandate with neither limit signs at version 1 or 2, byte for byte as before, and reads as one with no limit on the price. Every agent enrolled before the limit existed keeps working, and its administrator adds a limit by signing a replacement. A limit of zero is malformed and refused as `mandate.invalid`.
+A mandate that asks above a price signs at version 5, first or replacement. Its fields are version 4's with `approvalAbovePrice` as a `uint256` before `replaces`. A price limit or a limit over a period it doesn't have signs as zeros, and a zero in any of the three is refused. A reader from before version 5 refuses the mandate as `message.schema_unknown`, so a supplier has to run a verifier that reads version 5 before it can take a booking made under one.
+
+A mandate with none of the three signs at version 1 or 2, byte for byte as before, and reads as one with no limit on the price. Every agent enrolled before the limit existed keeps working, and its administrator adds a limit by signing a replacement. A limit of zero is malformed and refused as `mandate.invalid`.
 
 A first mandate with either limit still goes on with the agent's key in one transaction. The key's witness on Tempo is the mandate's version 3 or version 4 hash, and nothing about the key changes.
 

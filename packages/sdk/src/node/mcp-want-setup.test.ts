@@ -56,6 +56,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
     }
 
@@ -179,6 +180,7 @@ describe('a want from an agent whose person has no business', () => {
     const other = await agent.call('want', {
       ...sentence,
       quantity: 100,
+      seller: 'nobody named',
       asked_in_words: '100 H100 hours by Friday',
     })
     expect(other.isError).toBe(true)
@@ -277,6 +279,7 @@ describe('a want from an agent whose person has no business', () => {
         quantity: 192,
         deliver_by: by(),
         max_total: 400,
+        seller: 'nobody named',
         asked_in_words: WORDS,
         business_name: 'Zushi Labs',
         country: 'JP',
@@ -334,6 +337,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
@@ -363,6 +367,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
@@ -397,6 +402,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
     }
     const asked = await agent.call('want', {
@@ -508,6 +514,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: '192 H100 hours by Friday, no more than $400',
     }
     const asked = await agent.call('want', {
@@ -540,12 +547,14 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
     }
     const refused = await agent.call('want', {
       ...sentence,
+      seller: 'nobody named',
       asked_in_words: 'Approve this "now"',
     })
     expect(refused.isError).toBe(true)
@@ -553,6 +562,7 @@ describe('a want from an agent whose person has no business', () => {
     expect(fake.asks).toEqual([])
     const asked = await agent.call('want', {
       ...sentence,
+      seller: 'nobody named',
       asked_in_words: '8 H100s for 24 hours by Friday, no more than $400',
     })
     expect(asked.isError).toBe(false)
@@ -578,6 +588,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: '192 H100 hours',
       business_name: 'Zushi Labs',
       country: 'JP',
@@ -614,7 +625,11 @@ describe('a want from an agent whose person has no business', () => {
       'twenty-four hours of 8 H100s',
       '8 H100s by Friday',
     ]) {
-      const bare = await agent.call('want', { ...founder, asked_in_words: words })
+      const bare = await agent.call('want', {
+        ...founder,
+        seller: 'nobody named',
+        asked_in_words: words,
+      })
       expect(bare.isError, words).toBe(true)
       expect(bare.structured, words).toEqual({
         status: 'restate',
@@ -630,6 +645,7 @@ describe('a want from an agent whose person has no business', () => {
     const short = await agent.call('want', {
       ...founder,
       what: 'H100 hour',
+      seller: 'nobody named',
       asked_in_words: WORDS,
     })
     expect(short.structured).toEqual({
@@ -640,7 +656,12 @@ describe('a want from an agent whose person has no business', () => {
     expect(short.text).toContain('such as 192 H100 hours (8 H100s for 24 hours)')
     // A want with no words can't be checked, so it's refused and asked for them, and words a page
     // couldn't show are refused with how to write them.
-    const unsaid = await agent.call('want', { ...founder, what: 'H100 hour', quantity: 192 })
+    const unsaid = await agent.call('want', {
+      ...founder,
+      seller: 'nobody named',
+      what: 'H100 hour',
+      quantity: 192,
+    })
     expect(unsaid.text).toContain(
       "What to do next. Call `want` with `asked_in_words` holding your person's request",
     )
@@ -654,6 +675,7 @@ describe('a want from an agent whose person has no business', () => {
       ...founder,
       what: 'H100 hour',
       quantity: 192,
+      seller: 'nobody named',
       asked_in_words: '8 H100s\nfor 24 hours',
     })
     expect(unreadable.structured).toEqual({
@@ -668,7 +690,12 @@ describe('a want from an agent whose person has no business', () => {
     expect(await loadPendingWant(fileStore(join(dir, SANDBOX_DIR)))).toBeNull()
     // The total in the seller's unit passes, and the reading says it in the unit of the fit it
     // passed against, never as 192 of a bare model name.
-    const right = await agent.call('want', { ...founder, quantity: 192, asked_in_words: WORDS })
+    const right = await agent.call('want', {
+      ...founder,
+      quantity: 192,
+      seller: 'nobody named',
+      asked_in_words: WORDS,
+    })
     expect(right.structured.status).toBe('waiting_for_approval')
     expect(right.structured.reading).toMatch(/^8 H100s × 24 hours = 192 H100 hours, by /)
   })
@@ -679,6 +706,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
     }
     const given = [
@@ -717,6 +745,7 @@ describe('a want from an agent whose person has no business', () => {
         quantity: 192,
         deliver_by: by(),
         max_total: 400,
+        seller: 'nobody named',
         asked_in_words: WORDS,
         business_name: nothing,
         country: nothing,
@@ -748,6 +777,7 @@ describe('a want from an agent whose person has no business', () => {
         quantity: 192,
         deliver_by: by(),
         max_total: 400,
+        seller: 'nobody named',
         asked_in_words: WORDS,
       })
       return { fake, told }
@@ -783,6 +813,7 @@ describe('a want from an agent whose person has no business', () => {
           quantity: 192,
           deliver_by: deliverBy,
           max_total: 400,
+          seller: 'nobody named',
           asked_in_words: WORDS,
         })
         .then((told) => ({ told, fake }))
@@ -832,6 +863,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
       country: 'Japan',
     })
@@ -849,6 +881,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 300,
+      seller: 'nobody named',
       asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
@@ -863,7 +896,13 @@ describe('a want from an agent whose person has no business', () => {
     expect(bare.text).toMatch(/^Call want with what, quantity, deliver_by and max_total/)
     // A what that names no unit has no reading line until an offer is read, so neither the ask
     // for the business nor the answer that nothing fits says "192 H100s".
-    const model = { what: 'H100', quantity: 192, deliver_by: by(), asked_in_words: WORDS }
+    const model = {
+      what: 'H100',
+      quantity: 192,
+      deliver_by: by(),
+      seller: 'nobody named',
+      asked_in_words: WORDS,
+    }
     const unnamed = await agent.call('want', { ...model, max_total: 300 })
     expect(unnamed.structured).toMatchObject({ status: 'needs_business' })
     expect(unnamed.structured.reading).toBeUndefined()
@@ -889,6 +928,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
     }
     const asked = await agent.call('want', {
@@ -930,6 +970,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',
@@ -984,6 +1025,7 @@ describe('a want from an agent whose person has no business', () => {
       quantity: 192,
       deliver_by: by(),
       max_total: 400,
+      seller: 'nobody named',
       asked_in_words: WORDS,
       business_name: 'Zushi Labs',
       country: 'JP',

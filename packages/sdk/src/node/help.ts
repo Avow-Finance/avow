@@ -95,7 +95,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            business yet, such as one agent create just made, it proposes a setup built from the
            best test seller's fit, prints one link for your person's passkey, and books once
            the setup is active. --name is optional, and it says when Avow still needs
-           --business <name> and --country <two letters>. --pick cheapest or soonest,
+           --business <name> and --country <two letters>. --seller <name> buys from
+           the seller you name alone. --pick cheapest or soonest,
            only when your person said how to pick, says which fit to take. With --tender, for an
            agent that holds a mandate already, it runs a sealed tender among the test sellers
            whose tender offers for the item pass the mandate, open 5 minutes with --max-total
@@ -114,7 +115,9 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            service order it won't quote it declines with a reason the buyer hears. It keeps a status
            line, keeps a second listener off the folder, and when it stops says why, what still
            waits and how to resume. --answer-firm-quotes also answers firm price asks from agents
-           whose person has no business yet
+           whose person has no business yet. --accept-at <dollars> sets the lowest price a unit
+           it accepts when a buyer bargains, above your lowest and at most your listed price.
+           It's optional and kept until you set it again. With none, the agent picks its own
   sales    says what this folder's selling agent sold and at what price, beside the listing, how
            much of each offer's day is committed and what's due by when. --since <time> reads
            from then, a day back when left out. It reads the folder alone and sends nothing
@@ -162,11 +165,12 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            administrator and prints the link to decide it. Flags answer the questions where
            nobody can type: --sells, --lowest-price, --per-day, --most-per-order,
            --late-cancellation, --no-show, --most-outstanding, --horizon-hours, --ends, --buyers
-           and --decides, and --terms <file> asks with terms written whole. Where Avow holds
-           seller's mandates, an agent sells nothing until one is signed. A deployment that
-           holds none takes no such request, and says so. Under a mandate in force,
-           --may-bargain price,lead-time asks for one that replaces it with those terms open to
-           bargaining and every other limit as it stands
+           and --decides. --accept-at is optional, the price a unit the agent accepts when a
+           buyer bargains, and it stays in the agent's own folder. --terms <file> asks with
+           terms written whole. Where Avow holds seller's mandates, an agent sells nothing
+           until one is signed. A deployment that holds none takes no such request, and says
+           so. Under a mandate in force, --may-bargain price,lead-time asks for one that
+           replaces it with those terms open to bargaining and every other limit as it stands
   ask-to-change  asks the business's administrator, in one request, for every change to this
            agent's mandate that --change <file> holds, suppliers added and removed, the
            categories it commits to and its limits, each with a reason in the agent's words,

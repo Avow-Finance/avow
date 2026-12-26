@@ -43,6 +43,8 @@ export async function folderWithAgent(
     /** The mandate's limit over a period, none when left out. */
     period?: { amount: bigint; period: bigint }
     approvalRule?: ApprovalRule
+    /** The price the mandate asks a person above, none when left out. */
+    askAbove?: bigint
     /** A one-time limit on what the key moves, in place of a daily one. */
     oneTimeLimit?: bigint
     /** The most for one commitment and held at once, $500 and $1,000 when left out. */
@@ -67,6 +69,7 @@ export async function folderWithAgent(
     expiry: 1_900_000_000n,
     ...(o.oneTimeLimit === undefined ? {} : { oneTimeLimit: o.oneTimeLimit }),
     ...(o.approvalRule ? { approvalRule: o.approvalRule } : {}),
+    ...(o.askAbove === undefined ? {} : { approvalAbovePrice: o.askAbove }),
   })
   const business = { ...deployment, account: root.address, lock: LOCK, businessId }
   await saveAgentItem(store, {

@@ -147,6 +147,11 @@ describe('a run that stops part way', () => {
     const resumed = next.buy({ resume: kept.orderId, pollEvery: 1 })
     await expect(resumed).rejects.toBeInstanceOf(PurchaseUnsettled)
     expect(await next.unfinished()).toHaveLength(1)
+    // Any other refusal says no more about the reserve Avow approved before it.
+    commits.mockResolvedValue({ ok: false, reason: 'message.expired', layer: 'avow' })
+    const refused = next.buy({ resume: kept.orderId, pollEvery: 1 })
+    await expect(refused).rejects.toBeInstanceOf(PurchaseUnsettled)
+    expect(await next.unfinished()).toHaveLength(1)
     // Another folder of the business hears the same, and orders nothing.
     const elsewhere = (await s.agent(await s.folder())).buy(units)
     await expect(elsewhere).rejects.toMatchObject({ earlier: { state: 'unsettled' } })
@@ -155,6 +160,19 @@ describe('a run that stops part way', () => {
     expect((await next.buy({ resume: kept.orderId, pollEvery: 1 })).ok).toBe(true)
     expect(s.sent).toHaveLength(1)
     expect(lock.size).toBe(1)
+  })
+
+  it('waits for the chain where nothing says whether Avow approved the reserve', async () => {
+    const s = await sandbox()
+    s.avow.unserved()
+    const store = await s.folder()
+    commits.mockRejectedValueOnce(new Error('the process stopped'))
+    const first = await s.agent(store)
+    await expect(first.buy(units)).rejects.toThrow('the process stopped')
+    const [kept] = await first.unfinished()
+    commits.mockResolvedValue({ ok: false, reason: 'message.expired', layer: 'avow' })
+    const next = (await s.agent(store)).buy({ resume: kept?.orderId ?? '', pollEvery: 1 })
+    await expect(next).rejects.toBeInstanceOf(PurchaseUnsettled)
   })
 
   it('says refused once the chain shows the reserve never can land, and may then buy again', async () => {

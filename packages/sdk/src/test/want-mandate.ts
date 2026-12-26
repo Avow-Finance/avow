@@ -149,6 +149,7 @@ export function mandateDeps(o: {
     mandate: async () => o.mandate,
     ceilings: async () => o.ceilings ?? NO_SETUP_CEILINGS,
     agentKey: async () => AGENT_KEY,
+    bargainSecret: async () => `0x${'5e'.repeat(32)}`,
     keyEnds: async () => o.keyEnds ?? o.mandate.expiry,
     beganAsOneBooking: async () => isSetupBookingMandate(o.mandate),
     check: async (asked): Promise<ServicePreflight> => {
@@ -200,7 +201,8 @@ export function mandateDeps(o: {
       if (o.unreadFrom !== undefined && assumed.length >= o.unreadFrom) {
         return { passes: false, code: 'service.unavailable', layer: 'avow', price, amounts, terms }
       }
-      if (checked.result !== 'approved') {
+      const needsPerson = checked.result === 'needs_human' && asked.forPerson === true
+      if (checked.result !== 'approved' && !needsPerson) {
         return { passes: false, code: checked.reason, layer: 'sdk', price, amounts, terms }
       }
       // A higher daily limit leaves what the key moved today counted against it, as Avow counts it.
@@ -220,7 +222,14 @@ export function mandateDeps(o: {
           terms,
         }
       }
-      return { passes: true, price, amounts, terms, authorized: mandateLimitsOf(m) }
+      return {
+        passes: true,
+        price,
+        amounts,
+        terms,
+        authorized: mandateLimitsOf(m),
+        ...(needsPerson ? { needsAdministrator: true as const } : {}),
+      }
     },
   }
   return { deps: d, assumed, signed, prices }

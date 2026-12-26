@@ -220,7 +220,7 @@ export class PurchaseUnsettled extends Error {
 
   constructor(commitmentId: Hex) {
     super(
-      'Avow approved the reserve for this order and it may still land on the lock, so nothing new was sent. Ask again in three minutes to hear where it got to.',
+      'A reserve for this order may still land on the lock, so nothing new was sent. Ask again in three minutes to hear where it got to.',
     )
     this.name = 'PurchaseUnsettled'
     this.commitmentId = commitmentId
@@ -982,6 +982,22 @@ export function intentDesk(deps: IntentDeskDeps) {
     return (await onChain(commitmentId, closes)) === null && !(await deps.held(commitmentId))
   }
 
+  /**
+   * Whether this folder ever asked for a reserve under a commitment, or null when it keeps no
+   * attempt for it, as a folder an earlier SDK wrote doesn't.
+   */
+  const tried = async (commitmentId: Hex): Promise<boolean | null> => {
+    const i = await of(commitmentId)
+    return i && i.receipt !== null
+  }
+
+  /** Whether Avow's record says it approved a commitment's reserve, or null when it holds none. */
+  async function approvedAtAvow(commitmentId: Hex): Promise<boolean | null> {
+    const i = await of(commitmentId)
+    const p = i && (await readAtAvow(i.purchaseId))?.find((r) => r.commitmentId === i.commitmentId)
+    return p ? p.stage.at === 'approved' : null
+  }
+
   /** The intent id of what this folder made, by its commitment's id or its order's, or null. */
   const idOf = async (made: string): Promise<string | null> => {
     const id = made.toLowerCase()
@@ -1000,7 +1016,20 @@ export function intentDesk(deps: IntentDeskDeps) {
     return { standing: { ...rest, likeness: 'same' } }
   }
 
-  return { before, begin, resume, agreed, funded, accepted, over, neverLands, standing, idOf }
+  return {
+    before,
+    begin,
+    resume,
+    agreed,
+    funded,
+    accepted,
+    over,
+    neverLands,
+    tried,
+    approvedAtAvow,
+    standing,
+    idOf,
+  }
 }
 
 /** What to say to a caller whose `another` is no code an answer gave. */

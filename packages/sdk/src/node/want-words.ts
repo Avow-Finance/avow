@@ -5,6 +5,7 @@ import { timeUnitOf } from '../sandbox/want-numbers.js'
 import { pickWordsProblem, type WantPick } from '../sandbox/want-pick.js'
 import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
 import { computerZoneReading, wantReading } from '../sandbox/want-reading.js'
+import { sellerWordsProblem } from '../sandbox/want-seller.js'
 import { refusedAnswer } from './next-step.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -19,7 +20,7 @@ export const WANT_WORDS_PROPERTY = {
   asked_in_words: {
     type: 'string',
     description:
-      "Your person's request in one short line of your own words, with every count and length of time they said, such as 8 H100s for 24 hours by Friday, no more than $400. For a thing sold by time, say the total in the seller's unit too, such as 192 H100 hours (8 H100s for 24 hours). Give it with every new want. The quantity is held to it before anything is sent, and when your person has no Avow business yet their setup page opens with it in quotes as your words, beside the seller's terms, so say what they asked and nothing else. Plain text on one line, at most 160 characters",
+      "Your person's request in one short line of your own words, with every count and length of time they said, such as 8 H100s for 24 hours by Friday, no more than $400. For a thing sold by time, say the total in the seller's unit too, such as 192 H100 hours (8 H100s for 24 hours). Give it with every new want. The quantity is held to it before anything is sent, and when your person has no Avow business yet their setup page opens with it in quotes as your words, beside the seller's terms, so say what they asked and nothing else. When they named who to buy from, keep it as from and the name, such as from Practice GPU Co. Plain text on one line, at most 160 characters",
   },
 } as const
 
@@ -77,9 +78,25 @@ export type WantWords =
 export const restateAnswer = (text: string, reason: WantReason): ToolAnswer =>
   refusedAnswer({ text, structured: { status: 'restate', reason }, isError: true }, reason)
 
+/** What a new want hears when the model didn't say whether its person named a seller, or null. */
+export const sellerUnanswered = (seller: unknown): ToolAnswer | null =>
+  seller !== undefined && seller !== null
+    ? null
+    : restateAnswer(
+        'Say whom your person named to buy from in seller, exactly as they said it, or nobody named when they named no one, since nothing was booked or sent.',
+        'want.seller_missing',
+      )
+
 /** `restateAnswer` for a refusal thrown where the want's fits were read, and null for any other error. */
-export const restateFor = (error: unknown): ToolAnswer | null =>
-  error instanceof WantWordsRefused ? restateAnswer(error.problem.detail, error.problem.code) : null
+export function restateFor(error: unknown): ToolAnswer | null {
+  if (!(error instanceof WantWordsRefused)) return null
+  const { detail, code, sellers } = error.problem
+  const told = restateAnswer(detail, code)
+  // The sellers a person has to choose between, for a client that shows its model the facts alone.
+  return sellers
+    ? { ...told, structured: { ...told.structured, sellers: sellers.map((s) => ({ ...s })) } }
+    : told
+}
 
 /**
  * Reads `words`, the agent's one-line phrasing of the person's request, against `want`, and
@@ -110,6 +127,10 @@ export function readWantWords(want: Want, words: unknown, required: boolean): Wa
   // A way to pick is held to the person's words as a quantity is, so the agent can't choose one.
   const held = heldPick(want, parsed.data)
   const carried = { ...held.want, words: parsed.data }
+  const unsaidSeller = sellerWordsProblem(carried)
+  if (unsaidSeller) {
+    return { ok: false, answer: restateAnswer(unsaidSeller.detail, unsaidSeller.code) }
+  }
   if (timeUnitOf(want.what) !== null) {
     const read = readAskedQuantity(want, parsed.data)
     if ('problem' in read) {

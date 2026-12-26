@@ -14,6 +14,7 @@ import {
   newRequestId,
   type Parsed,
   parseApiError,
+  parseAskAgainAt,
   parseBidderCooldown,
   parseCancellationAnswer,
   parseContestStatementAnswer,
@@ -82,6 +83,11 @@ export class AvowApiError extends Error {
    * `auction.bidder_cooldown`, or null for any other answer.
    */
   readonly cooldownEndsAt: bigint | null
+  /**
+   * When this agent can ask its administrator again, in unix seconds by Avow's clock, for a refusal
+   * of an ask made too soon, or null for any other answer.
+   */
+  readonly askAgainAt: bigint | null
 
   constructor(
     message: string,
@@ -94,6 +100,7 @@ export class AvowApiError extends Error {
       sandboxLimit?: SandboxLimitRefusal | null
       waitingRequest?: string | null
       cooldownEndsAt?: bigint | null
+      askAgainAt?: bigint | null
     },
     options?: { cause?: unknown },
   ) {
@@ -107,6 +114,7 @@ export class AvowApiError extends Error {
     this.sandboxLimit = details.sandboxLimit ?? null
     this.waitingRequest = details.waitingRequest ?? null
     this.cooldownEndsAt = details.cooldownEndsAt ?? null
+    this.askAgainAt = details.askAgainAt ?? null
   }
 }
 
@@ -477,6 +485,7 @@ export function avowRequests(config: AvowRequestConfig) {
                 sandboxLimit,
                 waitingRequest: parseWaitingRequest(json),
                 cooldownEndsAt: parseBidderCooldown(json),
+                askAgainAt: parseAskAgainAt(json),
               },
             )
           }

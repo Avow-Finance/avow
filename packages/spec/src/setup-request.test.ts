@@ -9,6 +9,7 @@ import {
   approvalTermsHash,
   parseApprovalRequest,
 } from './approval-request.js'
+import { validateMandate } from './mandate.js'
 import { sandboxBusinessId } from './sandbox.js'
 import { sellerMandateTermsOf } from './seller-mandate.js'
 import {
@@ -36,7 +37,7 @@ import {
   setupKeyLimitProblem,
   setupTermsProblem,
 } from './setup-request.js'
-import { demoSellerMandate, id, NOW, newKey } from './test-helpers.js'
+import { demoMandate, demoSellerMandate, id, NOW, newKey } from './test-helpers.js'
 import { toWire } from './wire.js'
 
 const agent = newKey()
@@ -221,6 +222,16 @@ describe("a setup's ask", () => {
     expect(hashOf({})).not.toBe(hashOf(terms.business))
   })
 
+  it('takes no country off the list, and still reads a request held from before it', () => {
+    for (const country of ['ZZ', 'UK', 'EU']) {
+      const business = { legalName: 'Acme Robotics', country }
+      const asked = { ...ask, terms: toWire({ ...terms, business }) }
+      expect(setupAskJson.safeParse(asked).success, country).toBe(false)
+      const held = parseApprovalRequest(toWire({ ...request, terms: { ...terms, business } }))
+      expect(held.ok, country).toBe(true)
+    }
+  })
+
   it("keeps the name and country required beside a seller's mandate", () => {
     const sells = (business: object) =>
       setupAskJson.safeParse({
@@ -260,6 +271,39 @@ describe("a setup's mandates", () => {
   it('stand when each limit can', () => {
     expect(setupTermsProblem(terms, checks)).toBeNull()
     expect(setupTermsProblem({ buyer, seller }, checks)).toBeNull()
+  })
+
+  it("refuses a price for one booking above its limit over a period, as the mandate's own check does", () => {
+    const priced = (priceLimit: bigint, amount: bigint) => ({
+      ...buyer,
+      priceLimit,
+      pricePeriodLimit: { amount, period: 7n * DAY },
+    })
+    /** The mandate that carries these limits out, as the agent enrolls with it. */
+    const enrolled = (b: ReturnType<typeof priced>) =>
+      validateMandate({
+        ...demoMandate(account.address, agent.address),
+        capPerCommitment: b.capPerCommitment,
+        capOpenReserves: b.capOpenReserves,
+        priceCapPerCommitment: b.priceLimit,
+        pricePeriodLimit: b.pricePeriodLimit,
+      })
+    const problem = (b: ReturnType<typeof priced>) =>
+      setupTermsProblem({ buyer: b, seller: null }, checks)
+    // $500 a booking and $400 in any 7 days: a mandate no agent could enroll with.
+    const over = priced(500_000_000n, 400_000_000n)
+    expect(enrolled(over)).toBe('mandate.invalid')
+    expect(problem(over)).toEqual({
+      code: 'setup.terms_invalid',
+      detail: 'The most for one booking is no more than the limit over 7 days',
+    })
+    // The same figure for both stands, and so does a price limit with no limit over a period.
+    const even = priced(400_000_000n, 400_000_000n)
+    expect(enrolled(even)).toBeNull()
+    expect(problem(even)).toBeNull()
+    expect(
+      setupTermsProblem({ buyer: { ...buyer, priceLimit: 500_000_000n }, seller: null }, checks),
+    ).toBeNull()
   })
 
   it('refuse a limit of zero, more for one than at once, or an end already past', () => {
@@ -383,6 +427,20 @@ describe('what the person approves', () => {
     expect(setupApprovedProblem(terms, renamed, checks)).toBeNull()
     const broken = { ...approved, buyer: { ...buyer, capPerCommitment: 0n } }
     expect(setupApprovedProblem(terms, broken, checks)?.code).toBe('setup.terms_invalid')
+  })
+
+  it('takes no country off the list, and still reads an approval kept from before it', () => {
+    for (const country of ['ZZ', 'UK', 'EU']) {
+      const named = { ...approved, business: { ...approved.business, country } }
+      expect(setupApprovedProblem(terms, named, checks), country).toEqual({
+        code: 'setup.terms_invalid',
+        detail:
+          "The business's country has to be two capital letters that name a country, such as JP, or GB for the United Kingdom",
+      })
+      expect(setupApprovedJson.safeParse(toWire(named)).success, country).toBe(true)
+    }
+    const british = { ...approved, business: { ...approved.business, country: 'GB' } }
+    expect(setupApprovedProblem(terms, british, checks)).toBeNull()
   })
 
   it('names the business and its country, whatever the agent left out', () => {

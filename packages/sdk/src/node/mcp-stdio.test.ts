@@ -24,6 +24,7 @@ const wanted = () => ({
   quantity: 192,
   deliver_by: `${new Date(Date.now() + 48 * 3600_000).toISOString().slice(0, 19)}+00:00`,
   max_total: 400,
+  seller: 'nobody named',
   asked_in_words: '8 H100s for 24 hours, no more than $400',
   business_name: 'Zushi Labs',
   country: 'JP',

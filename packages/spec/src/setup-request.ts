@@ -9,10 +9,12 @@ import {
   HELD_BUSINESS_NAME_MAX,
 } from './business-name.js'
 import { canonicalJson } from './canonical.js'
+import { COUNTRY_RULE, isCountry } from './countries.js'
 import { type AvowDomain, domain } from './eip712.js'
 import { COUNTRY_CODE } from './fields.js'
 import { hexBytes, u64, u256 } from './json-fields.js'
-import { isPricePeriodLimit } from './mandate.js'
+import { isPricePeriodLimit, neverAsksProblem } from './mandate.js'
+import { agentReadsAskPrice, readsMandateVersionsJson } from './mandate-reading.js'
 import type { ReasonCode } from './reasons.js'
 import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
 import { type SetupAsked, setupAskedJson, setupAskedProblem } from './setup-asked.js'
@@ -66,7 +68,11 @@ import type { Parsed } from './wire.js'
 
 export { SETUP_LIFETIME }
 
-/** The business a person approves: its name and its country, as ISO 3166-1 alpha-2. */
+/**
+ * The business a person approves: its name and its country, as ISO 3166-1 alpha-2. It reads an
+ * approval Avow kept too, so any two capital letters read, and `setupApprovedProblem` holds a new
+ * approval's country to `COUNTRIES`.
+ */
 export const setupBusinessJson = z.strictObject({
   legalName: z.string().refine(businessNameFits, BUSINESS_NAME_RULE),
   country: z.string().regex(COUNTRY_CODE),
@@ -79,13 +85,18 @@ export type SetupBusiness = z.infer<typeof setupBusinessJson>
  * names the business with `defaultBusinessName` and reads its country from the browser, and the
  * approval always names both. An absent field leaves the terms hashing as canonical JSON does, so a
  * draft with both hashes as before either could be left out. A deployment says whether it takes a
- * draft without them, as `SetupChoices.businessOptional`.
+ * draft without them, as `SetupChoices.businessOptional`. A country it gives is one of `COUNTRIES`.
  */
-export const setupDraftBusinessJson = setupBusinessJson.partial()
+export const setupDraftBusinessJson = setupBusinessJson
+  .extend({ country: setupBusinessJson.shape.country.refine(isCountry, COUNTRY_RULE) })
+  .partial()
 export type SetupDraftBusiness = z.infer<typeof setupDraftBusinessJson>
 
-/** A business draft read back from a request Avow holds, under the cap names had before. */
-const heldSetupBusinessJson = setupDraftBusinessJson.extend({
+/**
+ * A business draft read back from a request Avow holds, under the cap names had before, and with a
+ * country from before the list.
+ */
+const heldSetupBusinessJson = setupBusinessJson.partial().extend({
   legalName: z.string().trim().min(1).max(HELD_BUSINESS_NAME_MAX).optional(),
 })
 
@@ -106,6 +117,12 @@ const proposalFields = {
   /** The network the setup is for, as its chain id. Avow takes a setup only for its own chain. */
   chainId: z.number().int().positive(),
   ...proposalShape,
+  /**
+   * The mandate versions the agent reads, which it says only where the deployment's setup choices
+   * say `askAbovePrice`, so an absent field leaves the terms hashing as before. It's for the page and
+   * Avow, as `agentReadsAskPrice` says, and is no limit a person approves.
+   */
+  readsMandateVersions: readsMandateVersionsJson.optional(),
   /**
    * The one booking the setup approves beside its buyer's mandate, or absent for a setup that
    * approves ongoing authority alone. An absent field leaves the terms hashing as before.
@@ -225,7 +242,8 @@ export const setupApprovedHash = (approved: SetupApproved): Hex =>
  *
  * A limit over a period has no ceiling of its own. Leaving it out is always allowed, and one that's
  * there only narrows what the mandate allows, so a ceiling on it would refuse a tighter mandate and
- * pass a looser one. The key's daily limit is what holds what an agent moves over time.
+ * pass a looser one. The key's daily limit is what holds what an agent moves over time. The price
+ * a mandate asks above has none for the same reason, since a mandate without one asks less.
  */
 export interface SetupCeilings {
   /** The most a buyer's mandate may allow for one commitment, in base units. */
@@ -481,7 +499,9 @@ export interface SetupTermsToCheck {
 /**
  * Why the mandates a setup proposes or approves can't stand at `now`, or null when they can. A
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
- * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
+ * ends after `now`, and holds any limit over a period to one that can stand and that one booking at
+ * its price limit fits, since no agent can enroll with a mandate that doesn't. A price it asks above
+ * is above zero and could ask, as `neverAsksProblem` reads it. A seller's mandate
  * binds a signing key other than the agent's own key. A booking, when there is one, stands beside
  * them as `setupBookingProblem` reads it, and a firm quote it carries is for exactly that booking
  * and the agent's key, as `firmQuoteProblem` reads it, refused with its own `firm_quote.*` or
@@ -515,6 +535,11 @@ export function setupTermsProblem(
     if (b.expiry <= c.now) return no("The buyer's mandate ends after now")
     if (b.pricePeriodLimit !== null && !isPricePeriodLimit(b.pricePeriodLimit)) {
       return no('The limit over a period is an amount above zero over a window that can stand')
+    }
+    if (b.approvalAbovePrice !== undefined) {
+      if (b.approvalAbovePrice <= 0n) return no('The price it asks above is above zero')
+      const never = neverAsksProblem(b)
+      if (never) return no(never)
     }
   }
   const s = t.seller
@@ -585,6 +610,17 @@ export function setupTermsProblem(
     const problem = alternativeProblem(alt, t, c)
     if (problem) return problem
   }
+  // `validateMandate` refuses a mandate with these limits, so the agent could never enroll with it.
+  // It's read after a budget's own check, which says the same of one in the budget's words.
+  if (
+    b?.priceLimit !== undefined &&
+    b.pricePeriodLimit !== null &&
+    b.priceLimit > b.pricePeriodLimit.amount
+  ) {
+    return no(
+      `The most for one booking is no more than the limit over ${days(b.pricePeriodLimit.period)}`,
+    )
+  }
   return setupCeilingProblem(t, c)
 }
 
@@ -615,22 +651,47 @@ function alternativeProblem(
 }
 
 /**
+ * Why a setup can't name this country for its new business, or null when it can. A country nobody
+ * gave is no problem here, since the person's page fills it in.
+ */
+export const setupCountryProblem = (business: SetupDraftBusiness): SetupProblem | null =>
+  business.country === undefined || isCountry(business.country)
+    ? null
+    : {
+        code: 'setup.terms_invalid',
+        detail: `The business's country has to be ${COUNTRY_RULE}`,
+      }
+
+/**
  * Why what the person approved can't carry out what the agent proposed, or null when it can. The
  * person may change any limit, and may approve one mandate and leave the other, so each is
  * approved on its own terms. They can't approve a mandate nobody proposed, and a seller's mandate
  * keeps the signing key the agent proved it holds, and a booking is approved exactly as proposed,
- * since its terms hash is what the supplier signs. What they approved is then held to
+ * since its terms hash is what the supplier signs. The business's country is one of `COUNTRIES`.
+ * What they approved is then held to
  * `setupTermsProblem`, ceilings and all, beside the person's ask the agent proposed, which the
  * person can't change.
  */
 export function setupApprovedProblem(
-  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives'>,
+  proposed: Pick<
+    SetupTerms,
+    'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives' | 'readsMandateVersions'
+  >,
   approved: SetupApproved,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.approval_mismatch', detail })
+  // The person's page can fill in or change the country, so it's held to the list here, before their
+  // passkey's approval of it is taken.
+  const country = setupCountryProblem(approved.business)
+  if (country) return country
   if (approved.buyer !== null && proposed.buyer === null) {
     return no("The agent didn't propose a buyer's mandate")
+  }
+  if (approved.buyer?.approvalAbovePrice !== undefined && !agentReadsAskPrice(proposed)) {
+    return no(
+      "The agent's software can't read a mandate that asks above a price, so it has to update first",
+    )
   }
   if (approved.seller !== null && proposed.seller === null) {
     return no("The agent didn't propose a seller's mandate")

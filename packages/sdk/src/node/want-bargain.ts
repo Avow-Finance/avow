@@ -1,4 +1,4 @@
-import { formatUsd, quotedText, type ThreadOrder } from '@avow-finance/spec'
+import { formatUsd, quotedText, shownText, type ThreadOrder } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { threadAgreement } from '../sandbox/thread-agreement.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
@@ -13,6 +13,7 @@ import {
   bookedFacts,
   bookedTermsLines,
   fundedHead,
+  passedOverWords,
   rankedFacts,
   rankedWords,
   sellerWords,
@@ -31,7 +32,9 @@ const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
 
 /** The seller as the moves name it. */
 const sellerAloud = (choice: Bargain) =>
-  choice.candidate.testBusiness ? choice.candidate.supplier.name : sellerWords(choice.candidate)
+  choice.candidate.testBusiness
+    ? shownText(choice.candidate.supplier.name)
+    : sellerWords(choice.candidate)
 
 /** What the agent says before it bargains, with the seller's ask and where it opens. */
 export function bargainStartWords(choice: Bargain, want: Want): string {
@@ -93,6 +96,7 @@ export function bargainedLines(
     return [
       ...moves,
       threadOutcomeSentence(outcome),
+      ...passedOverWords(choice.passedOver),
       ...rankedWords(choice.picked),
       STRANGERS_WORDS,
     ]
@@ -102,6 +106,7 @@ export function bargainedLines(
     ...moves,
     HISTORY_STAYS,
     ...bookedTermsLines(r, head.acceptance, want.offsetMinutes),
+    ...passedOverWords(choice.passedOver),
     ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]

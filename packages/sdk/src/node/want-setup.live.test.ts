@@ -48,6 +48,7 @@ describe.skipIf(!live)('a want with no business on testnet', () => {
         quantity: 4,
         deliver_by: by,
         max_total: 20,
+        seller: 'nobody named',
         asked_in_words: '4 test GPU hours, at most $20',
         business_name: 'Want Setup Live Test',
         country: 'JP',

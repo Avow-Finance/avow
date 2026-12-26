@@ -35,7 +35,8 @@ import { type Address, type Hex, isAddress, isAddressEqual } from 'viem'
  * `want` holds the want an agent with no business started a setup for, with the offer it chose,
  * so the agent books it once the setup is active, after a restart too. `want-change` holds the change
  * the last want its limits refused would need, with that want's id, so the request that asks for it is
- * named under the want. `auctions` holds each
+ * named under the want. `bargaining` holds the random bytes a buying agent draws its offers in a
+ * bargain with, so a seller can't work its person's budget out of them. `auctions` holds each
  * notice the agent posted and each bid it signed, with Avow's receipt once it came back, so a send
  * that ends with no answer is sent again unchanged and the agent can check the outcome against its
  * own bid. `award-orders` holds the order the agent opened under each award it won, so from one
@@ -71,9 +72,11 @@ export type SandboxStoreItem =
   | 'want-tender'
   | 'want-pick'
   | 'want-change'
+  | 'bargaining'
   | 'auctions'
   | 'tool-sets'
   | 'firm-quotes'
+  | 'accept-at'
   | 'firm-quote-opt-in'
   | 'award-orders'
   | 'asked-requests'

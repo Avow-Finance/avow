@@ -4,6 +4,7 @@ import { isChainedTerms } from './dependencies.js'
 import type { HumanApproval } from './eip712.js'
 import { BUSINESS_ID } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
+import { termsPrice } from './price.js'
 import {
   chainedTermsShapeProblem,
   enforceableTerms,
@@ -224,11 +225,13 @@ export function keptBookingApproval(
 
 /**
  * Whether a booking declined in the last `APPROVAL_DECLINE_COOLDOWN` holds back a new ask about
- * this one: a booking with the same supplier whose reserve is at or above the declined one. A
- * smaller reserve, or another supplier, can still be asked about, so a decline stops the agent
+ * this one: a booking with the same supplier whose reserve is at or above the declined one, or whose
+ * price is above it. A smaller booking, or another supplier, can still be asked about, so a decline stops the agent
  * asking the same again without stopping a booking the person might take.
  */
 export const bookingDeclineHolds = (
-  declined: Pick<BookingTerms, 'supplier' | 'reserve'>,
-  asked: Pick<BookingTerms, 'supplier' | 'reserve'>,
-): boolean => declined.supplier === asked.supplier && asked.reserve >= declined.reserve
+  declined: Pick<BookingTerms, 'supplier' | 'reserve' | 'terms'>,
+  asked: Pick<BookingTerms, 'supplier' | 'reserve' | 'terms'>,
+): boolean =>
+  declined.supplier === asked.supplier &&
+  (asked.reserve >= declined.reserve || termsPrice(asked.terms) > termsPrice(declined.terms))

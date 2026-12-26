@@ -689,6 +689,48 @@ describe('committing to a quote the supplier signed', () => {
     expect((await roomy.commitToQuote(await quoteFor(fits))).ok).toBe(true)
   })
 
+  it('signs a quote a person decides without asking Avow, and marks it as theirs', async () => {
+    const s = await setup({ mandate: { approvalRule: { kind: 'always' } } })
+    const quote = await quoteFor(s, { terms: gpuReservationTerms(gpuBooking()) })
+    const ready = await s.agent.prepareQuote(quote)
+    if (!ready.ok) throw new Error(ready.reason)
+    expect(ready.needsPerson).toBe(true)
+    expect(ready.prepared.terms).toEqual(quote.terms)
+    const digest = digestOf(termsAgreementTypedData(quote.agreement, D))
+    const buyer = await recoverAddress({
+      hash: digest,
+      signature: ready.prepared.agreement.buyerSignature,
+    })
+    expect(buyer.toLowerCase()).toBe(s.key.accessKeyAddress.toLowerCase())
+    // The quote alone books nothing under that mandate.
+    expect(await s.agent.commitToQuote(quote)).toEqual({
+      ok: false,
+      reason: 'approval.human_required',
+      layer: 'sdk',
+    })
+    expect(s.calls).toEqual([])
+  })
+
+  it('prepares no quote past a limit, from another signer or that relies on another booking', async () => {
+    const capped = await setup({
+      mandate: { approvalRule: { kind: 'always' }, capPerCommitment: 1n },
+    })
+    const plain = { terms: gpuReservationTerms(gpuBooking()) }
+    expect(await capped.agent.prepareQuote(await quoteFor(capped, plain))).toEqual({
+      ok: false,
+      reason: 'mandate.over_commitment_cap',
+    })
+    const s = await setup({ mandate: { approvalRule: { kind: 'always' } } })
+    const quote = await quoteFor(s, plain)
+    const forged = { ...quote, supplierSignature: `0x${'11'.repeat(65)}` as const }
+    expect(await s.agent.prepareQuote(forged)).toEqual({
+      ok: false,
+      reason: 'message.signature_invalid',
+    })
+    expect(await s.agent.prepareQuote(await quoteFor(s))).toMatchObject({ ok: false })
+    expect([...capped.calls, ...s.calls]).toEqual([])
+  })
+
   it("refuses a reseller's GPU booking under a setup's weekly budget before it signs or asks Avow", async () => {
     const budget = budgetMandate
     const b = await setup({ mandate: budget })

@@ -2,6 +2,7 @@ import {
   dollars,
   type Mandate,
   NO_SETUP_CEILINGS,
+  type OfferVersion,
   offerFits,
   offerMatch,
   offerSearchResult,
@@ -15,20 +16,23 @@ import { listedArchiveJob, listedTranscript } from '../test/offer-search.js'
 import { deployment } from '../test/sandbox-business.js'
 import { SELLER, testPing } from '../test/test-sellers.js'
 import type { ServicePreflight } from './agent.js'
-import type { OfferSearchOutcome } from './offer-search.js'
+import { type OfferSearchOutcome, offerSearchOf } from './offer-search.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import {
   chooseForWant,
   discoverForWant,
+  LISTED_TOTAL_MAX,
   WANT_CHECKS_MAX,
   type Want,
   type WantDeps,
   wantChange,
   wantSearch,
 } from './want.js'
+import { bargainPrices } from './want-opening.js'
 import { WantWordsRefused } from './want-quantity.js'
 
 const HOUR = 3600n
+const SECRET = `0x${'5e'.repeat(32)}` as const
 const NOW = 1_800_000_000n
 const settlement = {
   arbiter: deployment.arbiter,
@@ -121,7 +125,11 @@ const LIMITS = {
 }
 
 function deps(o: {
-  listed?: ServiceOfferVersion[] | null
+  listed?: OfferVersion[] | null
+  /** The name each listed seller registered, by its business ID. */
+  names?: Record<string, string>
+  /** Whether Avow says it lists more than its answer holds. */
+  more?: boolean
   tested?: SandboxTestSellers
   refuse?: (offer: ServiceOfferVersion) => Partial<ServicePreflight> | null
   clock?: () => bigint
@@ -135,19 +143,19 @@ function deps(o: {
       if (o.listed === null) {
         return { ok: false, reason: 'offer.listing_unavailable', notice: 'none' }
       }
-      const search = wantSearch(want)
-      return {
-        ok: true,
-        result: offerSearchResult({
-          search,
-          checkedAt: NOW,
-          mandate: `0x${'cd'.repeat(32)}`,
-          eligible: (o.listed ?? [])
-            .filter((v) => offerFits(search, v, NOW))
-            .map((v) => offerMatch(search, v, 'Listed Compute', NOW)),
-          needingApproval: [],
-        }),
-      } satisfies OfferSearchOutcome
+      // Avow answers the search it was sent, so what a want finds rests on what it asked for.
+      const search = offerSearchOf(input)
+      const result = offerSearchResult({
+        search,
+        checkedAt: NOW,
+        mandate: `0x${'cd'.repeat(32)}`,
+        eligible: (o.listed ?? [])
+          .filter((v) => offerFits(search, v, NOW))
+          .map((v) => offerMatch(search, v, o.names?.[v.supplier] ?? 'Listed Compute', NOW)),
+        needingApproval: [],
+      })
+      if (o.more) result.eligible.more = true
+      return { ok: true, result } satisfies OfferSearchOutcome
     },
     testSellers: async () => o.tested ?? { listed: false },
     mandate: async () => MANDATE,
@@ -170,6 +178,7 @@ function deps(o: {
       } as ServicePreflight
     },
     agentKey: async () => AGENT_KEY,
+    bargainSecret: async () => SECRET,
   }
   return { deps: d, checked, searched }
 }
@@ -204,13 +213,13 @@ describe('what a want finds', () => {
     expect(candidates[0]?.quote.total).toBe(dollars(16))
   })
 
-  it('searches services in the directory, with the offers the mandate refuses too', async () => {
+  it('searches services in the directory past the budget, with the offers the mandate refuses too', async () => {
     const { deps: d, searched } = deps({ listed: [] })
     await discoverForWant(d, want, NOW)
     expect(searched).toEqual([
       {
         query: 'gpu hour',
-        budget: dollars(20),
+        budget: LISTED_TOTAL_MAX,
         category: 'service',
         quantity: 4,
         deliverBy: want.deliverBy,
@@ -578,6 +587,9 @@ describe('what would have to change', () => {
 })
 
 describe('a want whose best fit lists over the budget and opens its price', () => {
+  /** Where the agent opens on $5 a unit, the budget's, by the secret `deps` gives. */
+  const opening = bargainPrices(gpuHour(SELLER, 6), want, SECRET).opening
+
   /** A GPU hour listed at $6, four for $24 over the $20 budget, with its price open to bargaining. */
   const open = (supplier: string): ServiceOfferVersion => ({
     ...gpuHour(supplier, 6),
@@ -592,9 +604,48 @@ describe('a want whose best fit lists over the budget and opens its price', () =
     const found = await discoverForWant(d.deps, want, NOW)
     expect(found.candidates.map((c) => [c.quote.total, c.bargain])).toEqual([[dollars(24), true]])
     const choice = await chooseForWant(d.deps, want)
-    // 80% of $6 is $4.80, four for $19.20, within the $20 budget.
-    expect(choice).toMatchObject({ kind: 'bargain', opening: 4_800_000n })
-    expect(d.checked.map((v) => v.unitPrice)).toEqual([4_800_000n])
+    // At most 80% of the $5 a unit the $20 budget holds, however high the listing.
+    expect(opening).toBeLessThanOrEqual(4_000_000n)
+    expect(choice).toMatchObject({ kind: 'bargain', opening })
+    expect(d.checked.map((v) => v.unitPrice)).toEqual([opening])
+  })
+
+  it("finds a listed seller's offer to bargain for as it finds a test seller's, and calls it no test business", async () => {
+    const d = deps({ listed: [open(sellerId(1))] })
+    const found = await discoverForWant(d.deps, want, NOW)
+    expect(found.candidates).toMatchObject([
+      { quote: { total: dollars(24) }, bargain: true, testBusiness: false },
+    ])
+    expect(await chooseForWant(d.deps, want)).toMatchObject({
+      kind: 'bargain',
+      opening,
+      candidate: { supplier: { name: 'Listed Compute' }, testBusiness: false },
+    })
+    expect(d.checked.map((v) => v.unitPrice)).toEqual([opening])
+    // One search finds the fits within the budget and the ones to bargain for.
+    expect(d.searched).toHaveLength(2)
+  })
+
+  it('holds every listing Avow shows past the budget to the want itself', async () => {
+    const over = gpuHour(sellerId(1), 6)
+    const quantityOnly: ServiceOfferVersion = {
+      ...gpuHour(sellerId(2), 6),
+      negotiation: { open: ['quantity'], leadTime: null },
+    }
+    const late: ServiceOfferVersion = { ...open(sellerId(3)), rules: gpuHour(SELLER, 6, 48n).rules }
+    const d = deps({ listed: [over, quantityOnly, late] })
+    expect(await chooseForWant(d.deps, want)).toMatchObject({ kind: 'no_fit', fits: 0 })
+    expect(d.checked).toEqual([])
+  })
+
+  it('checks at most the same number of listed fits to bargain for, and bargains with one', async () => {
+    const all = Array.from({ length: WANT_CHECKS_MAX + 3 }, (_, i) => open(sellerId(i + 1)))
+    const refused = deps({ listed: all, refuse: () => ({}) })
+    expect((await chooseForWant(refused.deps, want)).kind).toBe('needs_approval')
+    expect(refused.checked.filter((v) => v.unitPrice === opening)).toHaveLength(WANT_CHECKS_MAX)
+    const passing = deps({ listed: all })
+    expect((await chooseForWant(passing.deps, want)).kind).toBe('bargain')
+    expect(passing.checked).toHaveLength(1)
   })
 
   it('books a fixed-price fit within the budget first, and passes over an over-budget offer that opens nothing', async () => {
@@ -777,5 +828,265 @@ describe('a want under a weekly budget with a way to pick set once', () => {
     )
     expect(not.kind === 'book' && not.candidate.version).toBe(cheapSlow)
     expect(not.kind === 'book' && not.picked).toBeNull()
+  })
+})
+
+describe('a want whose person named the seller', () => {
+  const [practice, cheaper, twin] = [sellerId(1), sellerId(2), sellerId(3)]
+  const names = {
+    [practice]: 'Practice GPU Co',
+    [cheaper]: 'Harbour Compute',
+    [twin]: 'Practice GPU Co',
+  }
+  const asked: Want = {
+    ...want,
+    seller: 'Practice GPU Co',
+    words: '4 GPU hours from Practice GPU Co',
+  }
+  const open: ServiceOfferVersion = {
+    ...gpuHour(practice, 6),
+    negotiation: { open: ['unitPrice'], leadTime: null },
+  }
+  const refused = async (run: Promise<unknown>) => {
+    const error = await run.then(
+      () => null,
+      (e: unknown) => e,
+    )
+    if (!(error instanceof WantWordsRefused)) throw new Error('it refuses the want')
+    return error.problem
+  }
+
+  it('bargains with that seller over the budget, though another fits for less', async () => {
+    const d = deps({ listed: [gpuHour(cheaper, 3), open], names })
+    expect(await chooseForWant(d.deps, asked)).toMatchObject({
+      kind: 'bargain',
+      candidate: { version: { supplier: practice } },
+      passedOver: [],
+    })
+    expect(d.checked.map((v) => v.supplier)).toEqual([practice])
+  })
+
+  it('names the seller as the change when the rules do not allow it, and checks nobody else', async () => {
+    const d = deps({
+      listed: [gpuHour(cheaper, 3), gpuHour(practice, 4)],
+      names,
+      refuse: (v) => (v.supplier === practice ? {} : null),
+    })
+    expect(await chooseForWant(d.deps, asked)).toMatchObject({
+      kind: 'needs_approval',
+      best: { candidate: { version: { supplier: practice } } },
+      lift: { changes: [{ kind: 'name_supplier', supplier: practice }] },
+    })
+    expect(d.checked.map((v) => v.supplier)).toEqual([practice])
+  })
+
+  it('takes the one the rules name when two share the name, and says so', async () => {
+    const d = deps({ listed: [gpuHour(practice, 4), gpuHour(twin, 3)], names })
+    const allowing = { ...d.deps, mandate: async () => ({ ...MANDATE, suppliers: [practice] }) }
+    expect(await chooseForWant(allowing, asked)).toMatchObject({
+      kind: 'book',
+      candidate: { version: { supplier: practice } },
+      settled: { businessId: practice, name: 'Practice GPU Co', copies: 1 },
+    })
+    expect(d.checked.map((v) => v.supplier)).toEqual([practice])
+  })
+
+  it('asks when two sellers share the name and the rules name both, saying so', async () => {
+    const d = deps({ listed: [gpuHour(practice, 4), gpuHour(twin, 3)], names })
+    const allowing = {
+      ...d.deps,
+      mandate: async () => ({ ...MANDATE, suppliers: [practice, twin] }),
+    }
+    const problem = await refused(chooseForWant(allowing, asked))
+    expect(problem).toMatchObject({
+      code: 'want.seller_unclear',
+      sellers: [
+        { seller: twin, name: 'Practice GPU Co', allowed: true },
+        { seller: practice, name: 'Practice GPU Co', allowed: true },
+      ],
+    })
+    expect(problem.detail).toContain('never choose for them')
+    expect(problem.detail).toContain(practice)
+    expect(problem.detail).toContain(twin)
+    expect(d.checked).toEqual([])
+    // The ID the person chose settles it.
+    const chosen = { ...asked, seller: practice, words: `4 GPU hours from ${practice}` }
+    expect(await chooseForWant(allowing, chosen)).toMatchObject({
+      kind: 'book',
+      candidate: { version: { supplier: practice } },
+    })
+  })
+
+  it('asks when the seller meant sells something else and one that shares its name has the fit', async () => {
+    const d = deps({ listed: [listedTranscript(practice), gpuHour(twin, 3)], names })
+    expect((await refused(chooseForWant(d.deps, asked))).code).toBe('want.seller_unclear')
+    const job = deps({ listed: [listedArchiveJob(practice), gpuHour(twin, 3)], names })
+    expect((await refused(chooseForWant(job.deps, asked))).code).toBe('want.seller_unclear')
+    expect([...d.checked, ...job.checked]).toEqual([])
+  })
+
+  it('books nobody when that seller has nothing that fits, and says what it lists', async () => {
+    const d = deps({ listed: [gpuHour(cheaper, 3), gpuHour(practice, 6)], names })
+    const problem = await refused(chooseForWant(d.deps, asked))
+    expect(problem.code).toBe('want.seller_no_fit')
+    expect(problem.detail).toContain('nobody else was booked in its place')
+    expect(problem.detail).toContain('at $6 a unit, $24 for 4, its price not open to bargaining')
+    expect(d.checked).toEqual([])
+  })
+
+  it('books nobody when it sees no such seller', async () => {
+    const d = deps({ listed: [gpuHour(cheaper, 3)], names })
+    expect((await refused(chooseForWant(d.deps, asked))).code).toBe('want.seller_unfound')
+    const none = deps({ listed: null, tested: sellers() })
+    expect((await refused(chooseForWant(none.deps, asked))).code).toBe('want.seller_unfound')
+    expect(d.checked).toEqual([])
+  })
+
+  it('takes a name alone from a cut list only for a seller the rules name', async () => {
+    const d = deps({ listed: [gpuHour(practice, 4)], names, more: true })
+    const problem = await refused(chooseForWant(d.deps, asked))
+    expect(problem.code).toBe('want.seller_unclear')
+    expect(problem.detail).toContain('Avow lists more offers than one answer holds')
+    const allowing = { ...d.deps, mandate: async () => ({ ...MANDATE, suppliers: [practice] }) }
+    expect((await chooseForWant(allowing, asked)).kind).toBe('book')
+  })
+
+  it('reads nothing for a seller the words never said, or one they said and it lacks', async () => {
+    const d = deps({ listed: [gpuHour(cheaper, 3)], names })
+    for (const wrong of [
+      { ...asked, seller: 'Harbour Compute' },
+      { ...want, words: asked.words as string },
+    ]) {
+      expect((await refused(chooseForWant(d.deps, wrong))).code).toBe('want.seller_unsaid')
+    }
+    expect(d.searched).toEqual([])
+  })
+})
+
+describe('cheap listings meant to crowd a seller out', () => {
+  const [ticked, stranger] = [sellerId(1), sellerId(9)]
+  const names = { [ticked]: 'Practice GPU Co', [stranger]: 'Junk Compute' }
+  /** The ticked seller's $6 hour, four for $24, over the $20 budget and open to bargaining. */
+  const open: ServiceOfferVersion = {
+    ...gpuHour(ticked, 6),
+    negotiation: { open: ['unitPrice'], leadTime: null },
+  }
+  /** One stranger's many items, each cheaper than the ticked seller's. */
+  const junk = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...gpuHour(stranger, 1),
+      item: { name: `Test GPU hour ${i}`, summary: 'Cheap' },
+    }))
+  const rules = async () => ({ ...MANDATE, suppliers: [ticked] })
+  const refuse = (v: ServiceOfferVersion) => (v.supplier === ticked ? null : {})
+  const asked: Want = {
+    ...want,
+    seller: 'Practice GPU Co',
+    words: '4 GPU hours from Practice GPU Co',
+  }
+
+  it('never keep an unnamed want from the seller the rules name', async () => {
+    for (const count of [9, 10, 40]) {
+      const d = deps({ listed: [...junk(count), open], names, refuse })
+      const choice = await chooseForWant({ ...d.deps, mandate: rules }, want)
+      expect(choice, String(count)).toMatchObject({
+        kind: 'bargain',
+        candidate: { version: { supplier: ticked } },
+      })
+      expect(d.checked).toHaveLength(WANT_CHECKS_MAX)
+    }
+  })
+
+  it("never offer to add the stranger while a change lets the rules' own seller through", async () => {
+    const d = deps({
+      listed: [...junk(10), open],
+      names,
+      refuse: (v) => (v.supplier === ticked ? { code: 'mandate.over_commitment_cap' } : {}),
+    })
+    expect(await chooseForWant({ ...d.deps, mandate: rules }, want)).toMatchObject({
+      kind: 'needs_approval',
+      best: { candidate: { version: { supplier: ticked } } },
+      lift: { changes: [{ kind: 'raise_limit' }] },
+    })
+  })
+
+  it("never refuse a want for a stranger's cheap item its words don't account for", async () => {
+    const pass = {
+      ...gpuHour(stranger, 1),
+      item: { name: 'Test GPU pass', summary: 'Cheap' },
+    }
+    const d = deps({ listed: [pass, gpuHour(ticked, 4)], names, refuse })
+    const worded = { ...want, what: 'gpu', words: '2 GPUs for 2 hours' }
+    const choice = await chooseForWant({ ...d.deps, mandate: rules }, worded)
+    expect(choice).toMatchObject({ kind: 'book', candidate: { version: { supplier: ticked } } })
+  })
+
+  /** Avow before it put the rules' sellers first: the cheapest 50 of a search and no more. */
+  const cheapestOnly = (listed: ServiceOfferVersion[], forSellers: ServiceOfferVersion[]) => {
+    const d = deps({ names, refuse })
+    const answer =
+      (of: ServiceOfferVersion[]): WantDeps['search'] =>
+      async (input) => {
+        const search = offerSearchOf(input)
+        const matches = of
+          .filter((v) => offerFits(search, v, NOW))
+          .map((v) => offerMatch(search, v, names[v.supplier] as string, NOW))
+        const result = offerSearchResult({
+          search,
+          checkedAt: NOW,
+          mandate: `0x${'cd'.repeat(32)}`,
+          eligible: [],
+          needingApproval: matches.map((m) => ({ ...m, need: 'mandate.over_price_limit' })),
+        })
+        return { ok: true, result }
+      }
+    const search: WantDeps['search'] = (input) =>
+      (input.query ? answer(listed) : answer(forSellers))(input)
+    return { ...d.deps, mandate: rules, search }
+  }
+
+  it('leave a named seller to be found in the look for sellers, against an older Avow', async () => {
+    const d = cheapestOnly([...junk(60), open], [open])
+    expect(await chooseForWant(d, asked)).toMatchObject({
+      kind: 'bargain',
+      candidate: { version: { supplier: ticked } },
+    })
+  })
+
+  it("are never said to be the seller's own doing when they cut both answers short", async () => {
+    const late = { ...gpuHour(ticked, 4, 48n), item: { name: 'Night GPU hour', summary: 'Late' } }
+    const hidden = cheapestOnly([...junk(60), open], [late])
+    const error = await chooseForWant(hidden, asked).catch((e: unknown) => e)
+    if (!(error instanceof WantWordsRefused)) throw new Error('it refuses')
+    expect(error.problem.code).toBe('want.seller_no_fit')
+    expect(error.problem.detail).toContain('This agent saw nothing from')
+    expect(error.problem.detail).toContain('one may be among those it left out')
+    expect(error.problem.detail).not.toContain('lists nothing that fits')
+  })
+})
+
+describe('a want told of no seller whose words name one outside the rules', () => {
+  it('goes on, and carries who else the words name', async () => {
+    const [ticked, asked] = [sellerId(1), sellerId(2)]
+    const names = { [ticked]: 'Harbour Compute', [asked]: 'Practice GPU Co' }
+    const d = deps({ listed: [gpuHour(ticked, 3), gpuHour(asked, 4)], names })
+    const rules = { ...d.deps, mandate: async () => ({ ...MANDATE, suppliers: [ticked] }) }
+    const words = 'ask Practice GPU Co for 4 GPU hours'
+    expect(await chooseForWant(rules, { ...want, words })).toMatchObject({
+      kind: 'book',
+      candidate: { version: { supplier: ticked } },
+      alsoNamed: { businessId: asked, name: 'Practice GPU Co' },
+    })
+    // One called Most, listed cheap, neither stops the want nor is spoken of.
+    const most = deps({
+      listed: [gpuHour(ticked, 3), gpuHour(asked, 1)],
+      names: { ...names, [asked]: 'Most' },
+    })
+    const choice = await chooseForWant(
+      { ...most.deps, mandate: rules.mandate },
+      { ...want, words: '4 GPU hours for at most $20' },
+    )
+    expect(choice.kind).toBe('book')
+    expect(choice.alsoNamed).toBeUndefined()
   })
 })

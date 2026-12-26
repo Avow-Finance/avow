@@ -22,6 +22,8 @@ import {
   chooseForSetup,
   loadPendingWant,
   plannedQuote,
+  proposeForWant,
+  sameWant,
   savePendingWant,
   type WantSetupDeps,
   wantAsked,
@@ -101,7 +103,12 @@ function deps(
     ceilings: async () => ceilings,
     settlement: async () => SETTLEMENT,
     payeeOf: async () => PAYEE,
-    choices: async () => ({ budget: true, options: true, businessOptional: false }),
+    choices: async () => ({
+      budget: true,
+      options: true,
+      businessOptional: false,
+      askAbovePrice: false,
+    }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}`,
   }
 }
@@ -310,6 +317,25 @@ describe('a want with no business', () => {
     expect(short).toMatchObject({ kind: 'over_ceiling' })
   })
 
+  it('refuses a country that names none before it makes a key or reads anything', async () => {
+    const store = memoryStore()
+    const reads: string[] = []
+    const refused = proposeForWant(
+      want,
+      { business: { country: 'UK' }, label: 'Research agent' },
+      {
+        store,
+        fetch: (async (input: unknown) => {
+          reads.push(String(input))
+          throw new Error('Nothing should be read')
+        }) as typeof fetch,
+      },
+    )
+    await expect(refused).rejects.toThrow('GB for the United Kingdom')
+    expect(reads).toEqual([])
+    expect(await store.read('setup')).toBeNull()
+  })
+
   it('finds no fit when nothing fits or the sandbox lists no test sellers', async () => {
     expect(await chooseForSetup(deps([]), want, draft)).toEqual({
       kind: 'no_fit',
@@ -388,6 +414,18 @@ describe('the want a setup was started for', () => {
     const worded = { ...want, words: '8 H100s for 24 hours by Friday' }
     await savePendingWant(store, { want: worded, offer, supplier: TINDERBROOK })
     expect((await loadPendingWant(store))?.want.words).toBe('8 H100s for 24 hours by Friday')
+  })
+
+  it('keeps the seller the person named, and is another want with another seller or none', async () => {
+    const store = memoryStore()
+    const offer = `0x${'ab'.repeat(32)}` as const
+    const named = { ...want, seller: 'Tinderbrook Compute' }
+    await savePendingWant(store, { want: named, offer, supplier: TINDERBROOK })
+    const kept = (await loadPendingWant(store))?.want as Want
+    expect(kept).toEqual(named)
+    expect(sameWant(kept, named)).toBe(true)
+    expect(sameWant(kept, want)).toBe(false)
+    expect(sameWant(kept, { ...want, seller: 'Ashgrove Cloud' })).toBe(false)
   })
 
   it('keeps the booking a setup approves, and refuses one that reads back altered', async () => {
@@ -532,7 +570,12 @@ describe('the budget a want offers beside its booking', () => {
 
   it('offers none where Avow takes no budget, or says nothing of one, so the page offers Allow once', async () => {
     for (const choices of [
-      async () => ({ budget: false, options: false, businessOptional: false }),
+      async () => ({
+        budget: false,
+        options: false,
+        businessOptional: false,
+        askAbovePrice: false,
+      }),
       undefined,
     ]) {
       const { choices: _, ...rest } = deps([tinderbrook([h100(TINDERBROOK, 2)])])

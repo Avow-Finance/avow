@@ -41,6 +41,7 @@ import {
   keptChoice,
   loadPendingWant,
   savePendingWant,
+  WANT_DIRECTORY_NEEDS_AUTHORITY,
   type WantSetupChoice,
   type WantSetupDeps,
 } from './want-setup.js'
@@ -282,7 +283,12 @@ function deps(sellers: readonly Seller[], asker: FirmQuoteAsker | null): WantSet
     settlement: async () => SETTLEMENT,
     payeeOf: async () => PAYEE,
     signingKeyOf: async () => signing.address,
-    choices: async () => ({ budget: true, options: true, businessOptional: false }),
+    choices: async () => ({
+      budget: true,
+      options: true,
+      businessOptional: false,
+      askAbovePrice: false,
+    }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}` as Hex,
     ...(asker ? { firmQuote: async () => asker } : {}),
   }
@@ -320,6 +326,28 @@ describe("the demo's want, with no business yet", () => {
     // Nothing is withdrawn before the person picks, since both are offered.
     expect(a.withdrawn).toEqual([])
     expect(choice.withdrawn).toEqual([])
+  })
+
+  it('asks the seller the person named and no other, though another costs less', async () => {
+    const a = avow(DEMO)
+    const named = { ...want, seller: 'Ashgrove Cloud', words: `${want.words}, from Ashgrove Cloud` }
+    const choice = proposed(await chooseForSetup(deps(DEMO, a.asker), named, draft))
+    expect(a.asked.map((x) => x.offer.supplier)).toEqual([ASHGROVE])
+    expect(choice.options.map((o) => o.candidate.version.supplier)).toEqual([ASHGROVE])
+  })
+
+  it('asks nobody when the person named a seller a want with no business cannot see', async () => {
+    const a = avow(DEMO)
+    const named = {
+      ...want,
+      seller: 'Practice GPU Co',
+      words: `${want.words}, from Practice GPU Co`,
+    }
+    await expect(chooseForSetup(deps(DEMO, a.asker), named, draft)).rejects.toMatchObject({
+      reason: 'want.seller_unfound',
+      message: expect.stringContaining(WANT_DIRECTORY_NEEDS_AUTHORITY),
+    })
+    expect(a.asked).toEqual([])
   })
 
   it('shows each option with its total, whether bargained, delivery, free cancel, what is held and until when', async () => {
@@ -508,7 +536,12 @@ describe("the demo's want, with no business yet", () => {
     const a = avow(DEMO)
     const older = {
       ...deps(DEMO, a.asker),
-      choices: async () => ({ budget: true, options: false, businessOptional: false }),
+      choices: async () => ({
+        budget: true,
+        options: false,
+        businessOptional: false,
+        askAbovePrice: false,
+      }),
     }
     const choice = proposed(await chooseForSetup(older, want, draft))
     expect(choice.proposal.alternatives).toBeUndefined()

@@ -1,17 +1,30 @@
 import {
   buyerStoppedSentence,
   type JobBuyer,
+  MANDATE_VERSIONS_HEADER,
+  MANDATE_VERSIONS_SAID,
   type MandateChain,
   type SandboxDeployment,
   type SupplierProfile,
   TESTNET_DEMO_PROFILE,
   tempoKeychainCheck,
 } from '@avow-finance/spec'
-import { type ChainReader, type LockedBacking, readBacking } from '@avow-finance/verifier'
+import {
+  type ChainReader,
+  type LockedBacking,
+  readBacking,
+  tempoLockEventSource,
+} from '@avow-finance/verifier'
 import { type Address, type Hex, parseAbi } from 'viem'
 import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts'
 import { Account } from 'viem/tempo'
-import { type AgentKey, createAgent, type QuoteResult, type SignedQuote } from '../agent.js'
+import {
+  type AgentKey,
+  createAgent,
+  type PrepareResult,
+  type QuoteResult,
+  type SignedQuote,
+} from '../agent.js'
 import {
   AvowApiError,
   agentRequestKey,
@@ -39,6 +52,7 @@ import { loadSupplierItem, type SupplierItem } from './supplier-key.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
 import { pauseUnlessTold } from './told.js'
 import { trustedChainReader, trustedLockReaders } from './trusted-readers.js'
+import { unacceptedReleaseOn } from './unaccepted-release.js'
 
 /**
  * What every kind of order through the sandbox mailbox needs from the agent in a folder: its keys,
@@ -73,6 +87,11 @@ export interface MailboxContext {
   supplierProfile(businessId: string): Promise<SupplierProfile>
   /** What the business's own lock holds for a commitment it made, or null when it holds nothing. */
   held(commitmentId: Hex): Promise<LockedBacking | null>
+  /**
+   * Whether the lock gave back a commitment's reserve since its seller never accepted it, by the
+   * lock's own final events from `builtAt` on.
+   */
+  unacceptedRelease(commitmentId: Hex, builtAt: bigint): Promise<boolean>
   /** The time of the chain's finalized block, which no later block changes what came before. */
   finalizedTime(): Promise<bigint>
   /**
@@ -82,6 +101,11 @@ export interface MailboxContext {
    * caller that has more to read passes the `acting` read it started for this very quote.
    */
   commit(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<QuoteResult>
+  /**
+   * Signs a supplier's quote as the buyer under the agent's current mandate and funds nothing, so
+   * the administrator can be asked about exactly that booking.
+   */
+  prepareQuote(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<PrepareResult>
   /** Reads the mandates the agent acts under now, from Avow and the chain. Nothing keeps them. */
   acting(): Promise<MandateChain>
   /**
@@ -112,6 +136,41 @@ export interface MailboxContext {
 
 /** What a folder with no agent runs first. */
 export const CONNECT_FIRST = 'Run avow-sandbox connect first.'
+
+/**
+ * Tells the mailbox a reserve landed and answers with the order as it then stands, or null when the
+ * seller never accepted the reserve and can't any more, so the order ends as a missed acceptance.
+ * Avow says so while the lock still holds the reserve past the deadline. Once the lock gave it back,
+ * Avow finds no reserve to take a report of, so the lock's own events say it. A reserve that was
+ * accepted before it was released or charged is never read as missed.
+ */
+export async function reportFunded<Order>(
+  context: Pick<MailboxContext, 'held' | 'reportReserved' | 'unacceptedRelease'>,
+  r: {
+    commitmentId: Hex
+    /** When the order's terms were built, before which the lock logged nothing of it. */
+    builtAt: bigint
+    /** The transaction this run funded it with, or null for a reserve an earlier run made. */
+    fundedIn: Hex | null
+    path: string
+    read: Parameters<typeof context.reportReserved<Order>>[2]
+    signal?: AbortSignal
+  },
+): Promise<Order | null> {
+  if (r.fundedIn === null) {
+    const backing = await context.held(r.commitmentId)
+    const gone = backing?.state === 'released'
+    if (gone && (await context.unacceptedRelease(r.commitmentId, r.builtAt))) return null
+  }
+  return context.reportReserved(r.path, r.fundedIn, r.read, r.signal).catch((error: unknown) => {
+    const late =
+      error instanceof AvowApiError &&
+      error.definite &&
+      error.reason === 'authorization.accept_by_passed'
+    if (late) return null
+    throw error
+  })
+}
 
 export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxContext> {
   const send = o.fetch ?? processFetch
@@ -166,6 +225,27 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     quote: SignedQuote,
     mandates: Promise<MandateChain> = acting(),
   ): Promise<QuoteResult> {
+    const agent = await agentUnder(mandates)
+    return 'reason' in agent
+      ? { ok: false, reason: agent.reason, layer: 'avow' }
+      : agent.commitToQuote(quote)
+  }
+
+  async function prepareQuote(
+    quote: SignedQuote,
+    mandates: Promise<MandateChain> = acting(),
+  ): Promise<PrepareResult> {
+    const agent = await agentUnder(mandates)
+    return 'reason' in agent ? { ok: false, reason: agent.reason } : agent.prepareQuote(quote)
+  }
+
+  /** The agent under the mandate it acts under now, or why that mandate couldn't be read. */
+  async function agentUnder(
+    mandates: Promise<MandateChain>,
+  ): Promise<
+    | Pick<ReturnType<typeof createAgent>, 'commitToQuote' | 'prepareQuote'>
+    | { reason: 'agent.revoked' | 'service.unavailable' }
+  > {
     // The quote has to name the mandate the agent commits under, and Avow fills it with the
     // agent's current one, so the folder's mandate from enrollment would refuse every quote after
     // a replacement. A read that fails commits nothing, since the limits may have been lowered.
@@ -176,8 +256,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       mandate = chain.current.proof
       mandateHash = chain.current.hash
     } catch (error) {
-      const reason = saysRevoked(error) ? 'agent.revoked' : 'service.unavailable'
-      return { ok: false, reason, layer: 'avow' }
+      return { reason: saysRevoked(error) ? 'agent.revoked' : 'service.unavailable' }
     }
     const avow = httpAvowApi({
       baseUrl: deployment.apiUrl,
@@ -221,7 +300,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         )
         return counted.committed
       },
-    }).commitToQuote(quote)
+    })
   }
 
   async function reportReserved<Order>(
@@ -251,6 +330,8 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         key: signingRequestKey(signing),
         retryFor: 120n,
         fetch: send,
+        // Avow holds back a quote for a mandate the seller couldn't read once it's funded.
+        headers: { [MANDATE_VERSIONS_HEADER]: MANDATE_VERSIONS_SAID },
       })
     : null
   const needSupplier = () => {
@@ -342,7 +423,14 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
     supplierProfile,
     held: (commitmentId) => readBacking(client, business.lock, commitmentId, 'buyer'),
     finalizedTime: async () => (await client.getBlock({ blockTag: 'finalized' })).timestamp,
+    unacceptedRelease: (commitmentId, builtAt) =>
+      unacceptedReleaseOn(tempoLockEventSource(client, deployment.chainId), {
+        lock: business.lock,
+        commitmentId,
+        builtAt,
+      }),
     commit,
+    prepareQuote,
     acting,
     reportReserved,
     needSupplier,

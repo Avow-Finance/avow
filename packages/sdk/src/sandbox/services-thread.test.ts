@@ -13,6 +13,7 @@ import { loadCommitments } from './store.js'
 
 const commits = vi.fn()
 const checks = vi.fn()
+const prepares = vi.fn()
 let onLock: { state: string } | null = null
 
 vi.mock('../moderato.js', async (original) => ({
@@ -28,6 +29,7 @@ vi.mock('./mailbox-context.js', async (original) => {
       ...(await real.mailboxContext(o)),
       held: async () => onLock,
       commit: commits,
+      prepareQuote: prepares,
       supplierProfile: async (businessId: string) => ({ businessId }),
     }),
   }
@@ -98,6 +100,7 @@ const passes = { passes: true, price: 0n, amounts: {}, terms: {} }
 beforeEach(() => {
   commits.mockReset()
   checks.mockReset()
+  prepares.mockReset()
   checks.mockResolvedValue(passes)
   onLock = null
 })
@@ -201,6 +204,28 @@ describe('a thread order between two agents', () => {
       kind: 'decline',
       reason: 'order.withdrawn',
     })
+    expect(await two.buying.threads()).toEqual([])
+  })
+
+  it('puts agreed terms the mandate hands to a person to one, and only those', async () => {
+    const two = await twoAgents()
+    const { version } = await two.selling.publish(draft)
+    const opened = await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 2,
+    })
+    // A move whose terms a person would decide is still the agent's to make.
+    expect(checks.mock.calls[0]?.[0]).toMatchObject({ forPerson: true })
+    await two.selling.acceptProposal(opened.orderId)
+    commits.mockResolvedValue({ ok: false, reason: 'approval.human_required', layer: 'sdk' })
+    // The ask is refused before it's sent, so the thread ends with that reason and no reserve.
+    prepares.mockResolvedValue({ ok: false, reason: 'agent.revoked' })
+    const outcome = await two.buying.negotiate({ resume: opened.orderId, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, turn: null, reason: 'agent.revoked' })
+    expect(prepares.mock.calls[0]?.[0].agreement.commitmentId).toBe(
+      opened.thread.moves[0]?.move.commitmentId,
+    )
+    expect(two.reported).toEqual([])
     expect(await two.buying.threads()).toEqual([])
   })
 

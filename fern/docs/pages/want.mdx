@@ -1,10 +1,10 @@
 ---
 title: Wants
 slug: docs/reference/want
-subtitle: 'How an agent turns one sentence from its person into a commitment, bargaining within the budget when a test seller lists over it, booking inside its mandate without asking and reporting the reserve.'
+subtitle: 'How an agent turns one sentence from its person into a commitment, bargaining within the budget when a seller lists over it, booking inside its mandate without asking and reporting the reserve.'
 ---
 
-A person tells their agent what they want in one sentence, such as "I want 8 H100s for 24 hours by Friday, no more than \$400". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. When the best fit is a test seller's listing over the budget that opens its price to bargaining, the agent bargains within the budget first and reserves nothing until both agents agree. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
+A person tells their agent what they want in one sentence, such as "I want 8 H100s for 24 hours by Friday, no more than \$400". The agent reads it into four fields, finds the standing offers that carry it out, checks the best against its mandate and books the first that passes. It asks its person nothing when the booking is inside the mandate, since the administrator already approved those limits. When the best fit is a listing over the budget that opens its price to bargaining, the agent bargains within the budget first and reserves nothing until both agents agree. It reports what it booked with the reserve first, and comes back to its person only when an approval is needed. An agent whose person has no Avow business yet gets there in the same flow, with one link its person approves with a passkey.
 
 `want` is in `@avow-finance/sdk` and `avow-sandbox` from 0.16.0. It runs on Tempo's Moderato testnet with test dollars, like everything else here.
 
@@ -16,6 +16,8 @@ A person tells their agent what they want in one sentence, such as "I want 8 H10
 | `quantity` | How many of that unit. A count for a length of time is the count times the length, so 8 H100s for 24 hours is 192 |
 | `deliver_by` | The latest delivery the person accepts, as an exact time with its offset, written `YYYY-MM-DDT17:00:00+09:00` for 5 pm in Tokyo, or, when they named no time zone, the day alone or a time with no offset, as [No time zone given](#no-time-zone-given) says |
 | `max_total` | The most the person pays for the whole booking, in dollars. It caps the price, and the reserve is no part of it |
+
+A fifth, `seller`, says who the person named to buy from, as [Naming the seller](#naming-the-seller) describes.
 
 Each field is the person's, and none has a default. The MCP tool tells the model to read the sentence into the fields itself and to ask the person only for a field the sentence leaves out. A want with a field missing books nothing and names what to ask for.
 
@@ -31,7 +33,7 @@ Sellers sell compute by the hour, so the easiest misreading is a count taken for
 
 ### The check
 
-The MCP tool takes a fifth field with every new want, `asked_in_words`, the person's request in one line of the agent's words with every count and length of time they said. The SDK reads the numbers in those words where it reads the want's fits, the one place `want` from the MCP server, `avow-sandbox want`, `want` on `sandboxServices` and `findForWant` all go through. It refuses with status `restate`, a reason and exactly how to say the words again.
+The MCP tool takes one more field with every new want, `asked_in_words`, the person's request in one line of the agent's words with every count and length of time they said. The SDK reads the numbers in those words where it reads the want's fits, the one place `want` from the MCP server, `avow-sandbox want`, `want` on `sandboxServices` and `findForWant` all go through. It refuses with status `restate`, a reason and exactly how to say the words again.
 
 | Reason | When |
 | --- | --- |
@@ -41,8 +43,13 @@ The MCP tool takes a fifth field with every new want, `asked_in_words`, the pers
 | `want.length_unclear` | The words name a length in months or years, or "overnight", against another unit, so no fixed rule turns one into the other |
 | `want.quantity_unaccounted` | The quantity doesn't account for the words, by the rules below |
 | `want.pick_unsaid` | The want gave `pick`, the words don't plainly say to pick that way, and the person won't choose between sellers |
+| `want.seller_missing` | The MCP tool got a new want that doesn't say whether the person named a seller |
+| `want.seller_unsaid` | The want names a seller the words don't, or part of a longer name they say, or the words name one and the want names none |
+| `want.seller_unclear` | More than one seller could be the one named, or none has that name exactly |
+| `want.seller_unfound` | The agent sees no seller by that name with anything for sale |
+| `want.seller_no_fit` | The seller named lists nothing that fits the want |
 
-Each refusal ends with the next step for its reason and carries it as `nextStep` beside the reason, as every refusal from the MCP server and `avow-sandbox` does. [Refusal codes](/docs/reference/refusal-codes#reading-a-persons-want) lists the six with what to do about each.
+Each refusal ends with the next step for its reason and carries it as `nextStep` beside the reason, as every refusal from the MCP server and `avow-sandbox` does. [Refusal codes](/docs/reference/refusal-codes#reading-a-persons-want) lists the eleven with what to do about each.
 
 What a thing is sold by decides how strict the check is. It's sold by time when `what` names a unit of time, such as `H100 hour`, `H100 per hour` or `hourly H100`, or when the offer the want would book does and `what` names none. An offer's unit is the one right after the thing, at the end of its name or before a comma, a bracket, a dash or a word such as pass, rental or slot. So "H100 hour (billed per minute)" and "H100 hour – weekly reserved" are sold by the hour and "H100 day pass, billed hourly" by the day. Where none stands there, a rate in the name decides, as in "hourly H100" or "H100 per hour". When `what` names a unit, an offer sold by another unit of time is left out, so 192 of `H100 hour` never books 192 days of an "H100 day".
 
@@ -105,11 +112,12 @@ The model calls `want` with the fields it read.
   "quantity": 192,
   "deliver_by": "<Friday's date>T17:00:00+09:00",
   "max_total": 400,
+  "seller": "nobody named",
   "asked_in_words": "8 H100s for 24 hours by Friday, no more than $400"
 }
 ```
 
-That's the sentence "I want 8 H100s for 24 hours by Friday, no more than \$400", since 8 GPUs for 24 hours each is 192 H100 hours. On testnet the best fit is 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over the \$400 budget, and the offer opens its price to bargaining, so the agent bargains for it, as long as its mandate names Tinderbrook's business. It opens at \$1.76 a unit, \$337.92. Tinderbrook's agent runs the SDK's selling rule and counters at \$2 a unit, \$384, and the agent accepts, since \$384 is within the budget. Only then does it book. The H100 hour charges 20% of the price for a late cancellation and 20% for a no-show, so booking at \$384 reserves \$76.80 in the business's lock. The reserve is no part of the price. It comes back a day after the delivery deadline unless the seller charges. The price is billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. A test seller delivers nothing and bills nothing, and no test business is verified.
+That's the sentence "I want 8 H100s for 24 hours by Friday, no more than \$400", since 8 GPUs for 24 hours each is 192 H100 hours. On testnet the best fit is 192 units of "Test H100 hour" from Tinderbrook Compute (test business), listed at \$2.20 a unit, \$422.40 in all. That's over the \$400 budget, and the offer opens its price to bargaining, so the agent bargains for it, as long as its mandate names Tinderbrook's business. It opens a little under 80% of the most a unit can cost within the budget, such as \$1.62 a unit, \$311.04. Tinderbrook's agent runs the SDK's selling rule and counters at \$2 a unit, \$384, and the agent accepts, since \$384 is within the budget. Only then does it book. The H100 hour charges 20% of the price for a late cancellation and 20% for a no-show, so booking at \$384 reserves \$76.80 in the business's lock. The reserve is no part of the price. It comes back a day after the delivery deadline unless the seller charges. The price is billed by the seller's invoice, due 7 days after the delivery deadline, and it never passes through the lock. A test seller delivers nothing and bills nothing, and no test business is verified.
 
 ## When the person has no business yet
 
@@ -126,6 +134,7 @@ The agent reads it as 192 units of `H100 hour`, delivered by the end of Friday i
   "quantity": 192,
   "deliver_by": "<Friday's date>",
   "max_total": 400,
+  "seller": "nobody named",
   "asked_in_words": "8 H100s for 24 hours by Friday, no more than $400"
 }
 ```
@@ -166,7 +175,7 @@ The person approves those limits first, and only then does `want` bargain, reser
 
 ### A firm quote before the passkey
 
-For a fit to bargain for, the agent asks the seller once for a firm quote before it proposes the setup. It makes the key the setup will enroll and keeps it in `.avow` first, then signs the ask with that key under the factory, since no lock is its yet. The ask names the listed offer version, the units, the moment it builds the terms at, a commitment id and salt it fixes, and its opening price, the same \$1.76 a unit, \$337.92, it opens a thread at. The seller's agent answers once with a `FirmQuote` signed by its registered signing key over the exact terms hash those terms build at the price its bargaining rule picks, or with a decline.
+For a fit to bargain for, the agent asks the seller once for a firm quote before it proposes the setup. It makes the key the setup will enroll and keeps it in `.avow` first, then signs the ask with that key under the factory, since no lock is its yet. The ask names the listed offer version, the units, the moment it builds the terms at, a commitment id and salt it fixes, and the price it asks at, 80% of the listing and never above the budget, \$1.76 a unit, \$337.92. The seller's agent answers once with a `FirmQuote` signed by its registered signing key over the exact terms hash those terms build at the price its bargaining rule picks, or with a decline.
 
 The agent checks the quote before it trusts any figure in it. The signature has to be the seller's registered key under this chain and factory, the quote has to name this agent's key and the commitment id, salt, units and moment it fixed, its price has to be within the budget and no higher than the budget's unit price, and the setup's own check, `setupTermsProblem`, runs `firmQuoteProblem` over the booking it builds. When all of that passes, the setup approves that one booking, exactly as a booking at a listing is approved, and the booking carries the quote. So the seller's quote and the person's approval sign the same terms hash. Against Tinderbrook's agent the quote is \$2 a unit, and the person hears it beside the listed price in the deal's one line. An agreed price is said only from a quote whose signature and terms checked.
 
@@ -247,6 +256,20 @@ Add `words` to the want, the person's request in one line, and both calls hold t
 
 `findForWant` takes the same want and sends nothing, so an agent can see what `want` would book or bargain for, or why it would stop. A bargain comes back as `bargained`, with the thread's signed moves, which `bargainSteps` reads oldest first.
 
+## Naming the seller
+
+From 0.20.0, a person can say who to buy from, as in "get me 8 H100s for 24 hours tomorrow under \$350 from Practice GPU Co". The agent passes their words for the seller as `seller` on the MCP tool, `--seller` on the command or `seller` on `want` from code. The want then looks at that seller's offers alone, bargains with it when it lists over the budget and opens its price, and never books another seller in its place.
+
+A seller's name is that business's own words, and two businesses can hold the same one. So a seller is taken only when it has the name exactly, but for case, spacing, commas, full stops and apostrophes. The agent looks at every seller Avow lists for it, whatever they sell, and at the test sellers. A name that looks the same, is a letter or two away or adds a word counts as one that could be meant.
+
+When others could be meant too, the agent's mandate settles it, since its administrator approved each seller by business ID. The want takes the seller with the exact name when it's the only one of them the mandate names, and the answer opens by saying which business that is, by name and part of its ID, with `settled` beside its facts. A seller whose name only comes close is never taken for it, even one the mandate names. When the mandate names none of them, or more than one, the want books nothing and answers `want.seller_unclear` with each seller, its business ID and whether the agent's mandate names it. The agent asks its person, and the business ID they choose, given as `seller` and said in the request's words, settles it. Part of a name is never enough. When the mandate names no sellers at all, a name alone always asks, since nothing says which business the person knows by it. An answer from Avow holds at most 50 offers in each group, so when it lists more, a name settles only on a seller the mandate names, and a refusal says the answer was cut.
+
+The MCP tool needs an answer in `seller` with every new want: the name exactly as the person said it, or `nobody named`. A call without one is refused as `want.seller_missing` before anything is asked or booked, so the model has to say whether its person named someone. The command and code leave it optional.
+
+The person's words then back that answer up. A seller they don't say is refused as `want.seller_unsaid`, and so is part of a longer listed name they do say, such as "GPU Co" for "Practice GPU Co". A want that names no seller is refused when the words say "from" and a name, or hold the name of a seller the mandate names. The check knows "from tomorrow" and "from English to Japanese" name nobody, and it refuses some requests that name none either, such as "from Tokyo", which go through without it. Anyone can take a name people often say, so a listed seller the mandate doesn't name never stops a want. When the words hold its name, the answer adds one line, such as "Your words also name "Practice GPU Co", which your rules don't."
+
+When the mandate doesn't name the seller, the want answers `needs_approval`, says first that the agent's rules don't name that seller yet, and gives the request that asks for it. An agent with no business yet sees the test sellers alone. A want that names a seller runs no tender.
+
 ## Which offer it books
 
 A want reads two sources. One is Avow's directory of listed offers, searched under the agent's mandate with the offers the mandate refuses included. The other is the test sellers the sandbox lists. It keeps the services that fit the words, take the quantity in one booking, deliver by `deliver_by` if booked now and cost at most `max_total`, by the same `offerFits` rule Avow holds a listing to. An offer both sources give counts once, as a test seller's. A want books services alone, so a job in the directory is left out.
@@ -255,27 +278,31 @@ The fits are ranked by `rankOffers` in `@avow-finance/spec`, the ranking Avow's 
 
 {/* docs-check: says "at most <<sdk.WANT_CHECKS_MAX as word>> of them" */}
 
-From the best fit down, at most ten of them, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's. A fit to bargain for goes through a thread order instead, as the next section says.
+From the best fit down, at most ten of them, those of the sellers its mandate names taking their places first from 0.20.0, the agent runs the mandate check `check` runs on an order, under the mandate it holds now and against what its lock holds. It holds the terms each check builds to the want again, since a deadline can slip between the search and the check. The first that passes is booked through the same order path as `order`, built at the moment it was checked, so the seller's quote has to carry exactly the terms that were checked against the want. That order is never sent again, since its deadlines are the person's. A fit to bargain for goes through a thread order instead, as the next section says.
 
 ## How it bargains
 
-A test seller's offer that opens its unit price to bargaining, and fits the want in everything but a listed total over `max_total`, is a fit to bargain for, ranked at its listed total. Avow's directory answers within the budget alone, so only a test seller's offer is found this way. The mandate check runs on the agent's opening, the terms it would sign first, and when that passes, `want` opens a thread order with the seller in place of an order. It bargains by three rules, and they read only the want and the thread.
+An offer that opens its unit price to bargaining, and fits the want in everything but a listed total over `max_total`, is a fit to bargain for, ranked at its listed total. From 0.20.0 that holds for any seller Avow lists, and before it for the test sellers alone. The agent searches Avow's directory for listings that total up to a billion dollars and holds each one to the budget itself, so Avow shows it a listing it could bargain down. It bargains with one seller at a time, the best fit the mandate check passes. The mandate check runs on the agent's opening, the terms it would sign first, and when that passes, `want` opens a thread order with the seller in place of an order. It bargains by three rules, and they read only the want and the thread.
 
-{/* docs-check: says "It opens at <<sdk.WANT_OPENING_BPS as percent>> of the listed unit price" */}
+{/* docs-check: says "It opens at 75% to <<sdk.WANT_OPENING_BPS as percent>> of the most a unit can cost" */}
 
-1. It opens at 80% of the listed unit price, `OPENING_BPS`, and never above the budget's unit price.
+1. It opens at 75% to 80% of the most a unit can cost within the budget, whatever the listing. `bargainPrices` draws the point from 32 random bytes the folder keeps, the budget and the units, so the same want opens at the same price with every seller and every time.
 2. It accepts the seller's counter-offer once its terms fit the want, which means the quantity, the delivery and a total within the budget, at a unit price no higher than the budget's.
-3. Otherwise it counters halfway between its own last offer and the seller's, never above the budget's unit price, and its last counter-offer is the budget's unit price itself. When the thread allows no more, it withdraws, and nothing is reserved.
+3. Otherwise it counters, working up in even steps to a last counter-offer at 94% to 99% of the budget's unit price, drawn the same way, or halfway to the seller's price where that's less. When the thread allows no more, it withdraws, and nothing is reserved.
 
-Every price is in micros, the spec's unit, and the agent rounds each one down to a step set by the listing. An item listed at a dollar or more moves in whole cents. Below a dollar the step is the largest power of ten no more than a hundredth of the listed price, so a two-cent call moves in hundredths of a cent and the agent can open at 1.2 cents against it. Rounding down keeps every total the person reads within the budget. The rule picks a move and never widens one. Each move passes the thread's rules and the agent's mandate before it's signed, and the agreed terms pass the mandate again before the agent funds them. Then it waits for the seller to accept on the lock, and an agreed thread is no commitment until that acceptance lands, as [Negotiation](/docs/reference/negotiation) says.
+The agent never names the budget's unit price, and it loses no sale to a seller that runs the SDK by that. The seller has the last word in a thread, its last counter-offer is the lowest price it accepts at, and the agent takes it when it's within the budget. A seller that doesn't run the SDK and never names that price can lose the agent a deal in the last 1% to 6% under the budget. Before 0.20.0 the agent opened at 80% of the listing and named the budget's unit price last.
+
+Every price is in micros, the spec's unit, and the agent rounds each one down to a step set by the listing. An item listed at a dollar or more moves in whole cents. Below a dollar the step is the largest power of ten no more than a hundredth of the listed price, so a two-cent call moves in hundredths of a cent and the agent can offer 1.2 cents against it. Rounding down keeps every total the person reads within the budget. The rule picks a move and never widens one. Each move passes the thread's rules and the agent's mandate before it's signed, and the agreed terms pass the mandate again before the agent funds them. Then it waits for the seller to accept on the lock, and an agreed thread is no commitment until that acceptance lands, as [Negotiation](/docs/reference/negotiation) says.
+
+Bargaining shows each side something. The seller reads the agent's offers, and since this rule is public they say the budget to within about 5%. A round budget is easy to guess from that, since \$350 is often the only round figure left. Accepting a counter-offer says the budget is at least that much. The buyer learns the price the seller's agent accepts at when it bargains to the end, and never the seller's lowest price, as [Negotiation](/docs/reference/negotiation) says.
 
 The answer starts with the seller's ask and the opening, before any price is agreed.
 
-> Tinderbrook Compute (test business) asks \$422.40 for 192 units of "Test H100 hour", over your \$400 budget, and opens its price to bargaining. Your agent bargains within the budget, opening at \$337.92, and reserves nothing until both sides agree and the agreed terms pass your mandate again.
+> Tinderbrook Compute (test business) asks \$422.40 for 192 units of "Test H100 hour", over your \$400 budget, and opens its price to bargaining. Your agent bargains within the budget, opening at \$311.04, and reserves nothing until both sides agree and the agreed terms pass your mandate again.
 
 Then it gives each move, read from the thread's signed moves.
 
-> Tinderbrook Compute (test business) asked \$422.40, over your \$400 budget. Your agent offered \$337.92. Its agent came down to \$384. Agreed at \$384, within your \$400 budget.
+> Tinderbrook Compute (test business) asked \$422.40, over your \$400 budget. Your agent offered \$311.04. Its agent came down to \$384. Agreed at \$384, within your \$400 budget.
 
 From 0.16.4, once the agreed terms are funded, the report opens with the same lines as a fixed-price booking's, as below, where it stands, the receipt and the link to stop new commitments. The moves come after them and say the price is the one both agents agreed. They're for the person alone, and the receipt carries the agreed subject with no thread, no price and no terms' salt. The MCP tool waits up to 45 seconds. A bargain still running then answers with where the thread stands and its order id, and `negotiate` with that order carries it on, funding agreed terms under the mandate and waiting for the seller to accept on the lock. It makes no move of the agent's own.
 
