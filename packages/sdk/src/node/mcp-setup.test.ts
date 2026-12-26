@@ -1,7 +1,12 @@
 import {
   DEMO_GPU_SUPPLIER,
   encodeApiBody,
+  NO_SETUP_CEILINGS,
   SANDBOX_PATHS,
+  SUGGESTED_FIELDS,
+  SUGGESTED_REASON,
+  suggestedBuyer,
+  suggestedFields,
   TRIAL_BUYER_REASONS,
   trialProposal,
   verifyApiRequest,
@@ -534,4 +539,121 @@ describe('the set-up command', () => {
     )
     expect(cancelledLine(false)).toMatch(/Run set-up --proposal again to ask afresh\.$/)
   })
+})
+
+describe("a setup that starts from Avow's figures", () => {
+  const suggested = {
+    askAbovePrice: 400_000_000n,
+    pricePeriodLimit: { amount: 1_200_000_000n, period: 604_800n },
+    days: 30n,
+  }
+  const now = BigInt(NOW)
+  const context = { suggested, sellers: [SELLER], now, ceilings: NO_SETUP_CEILINGS }
+  const { buyer: whole, ...unsaid } = input
+
+  it("fills in every limit the person didn't give, under Avow's words", () => {
+    const p = readSetupInput(unsaid, undefined, context)
+    expect(p.buyer).toEqual(suggestedBuyer({}, context))
+    expect(
+      suggestedFields({ buyer: p.buyer as never, reasons: p.reasons.buyer as never }, context),
+    ).toEqual([...SUGGESTED_FIELDS])
+  })
+
+  it("keeps every limit the person gave under the agent's own reason", () => {
+    const buyer = { askAbove: 50, reasons: { askAbove: 'You said to ask above $50' } }
+    const p = readSetupInput({ ...unsaid, buyer }, undefined, context)
+    expect(p.buyer).toMatchObject({
+      suppliers: [SELLER],
+      approvalAbovePrice: 50_000_000n,
+      pricePeriodLimit: suggested.pricePeriodLimit,
+    })
+    expect(p.reasons.buyer?.approvalAbovePrice).toBe('You said to ask above $50')
+    expect(p.reasons.buyer?.pricePeriodLimit).toBe(SUGGESTED_REASON)
+    const all = readSetupInput({ ...unsaid, buyer: whole }, undefined, context)
+    expect(all.buyer).toMatchObject({ suppliers: ['sandbox-gpu'], capPerCommitment: 40_500_000n })
+    expect(all.reasons.buyer?.capPerCommitment).toBe('One run costs about $40')
+  })
+
+  it("asks for a reason for each limit given, and takes none in Avow's words", () => {
+    const given = (reasons?: object) => ({ ...unsaid, buyer: { askAbove: 50, reasons } })
+    expect(() => readSetupInput(given(), undefined, context)).toThrow('buyer.reasons.askAbove')
+    expect(() => readSetupInput(given({ askAbove: SUGGESTED_REASON }), undefined, context)).toThrow(
+      'a line of your own',
+    )
+    const own = { ...whole.reasons, atOnce: SUGGESTED_REASON }
+    expect(() => readSetupInput({ ...unsaid, buyer: { ...whole, reasons: own } })).toThrow(
+      'buyer.reasons.atOnce',
+    )
+  })
+
+  it("asks for the period when the person's own price leaves Avow's no room", () => {
+    const buyer = { askAbove: 2000, reasons: { askAbove: 'You said so' } }
+    expect(() => readSetupInput({ ...unsaid, buyer }, undefined, context)).toThrow(
+      'ask your person for theirs and give it as buyer.inPeriod',
+    )
+  })
+
+  it('names what is missing where the deployment suggests nothing, as before', () => {
+    expect(() => readSetupInput(unsaid)).toThrow("A buyer's mandate is required for now")
+    expect(() => readSetupInput({ ...unsaid, buyer: { ...whole, ends: undefined } })).toThrow(
+      'ends',
+    )
+  })
+
+  /** Avow with test sellers, serving these setup choices, or failing to when null. */
+  const avowWith = (choices: object | null) => {
+    const avow = waitingAvow()
+    const fetch = (async (i: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(i)).pathname
+      if (path === SANDBOX_PATHS.setupChoices) {
+        return choices
+          ? json(JSON.parse(new TextDecoder().decode(encodeApiBody(choices))))
+          : json({}, 503)
+      }
+      if (path === '/test-sellers.json') return json(testSellersList([testPing()]))
+      return avow.fetch(i, init)
+    }) as typeof globalThis.fetch
+    return { ...avow, fetch }
+  }
+  const on = { budget: true, options: true, businessOptional: true, askAbovePrice: true, suggested }
+
+  it('starts from a name alone, naming only the test sellers, and says whose figures they are', async () => {
+    const avow = avowWith(on)
+    const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+    const told = await tools.call('set_up_avow', { name: 'Shopping agent' })
+    const [ask] = avow.asks as { terms: { buyer: Record<string, unknown> } }[]
+    expect(ask?.terms.buyer).toMatchObject({
+      suppliers: [SELLER],
+      approvalAbovePrice: '400000000',
+      pricePeriodLimit: { amount: '1200000000', period: '604800' },
+    })
+    expect(told.text).toContain("starts from Avow's suggestion")
+    expect(told.text).toContain('ask before a booking above $400')
+    expect(told.text).toContain('at most $1,200 in any 7 days')
+  })
+
+  it('asks for the limits where the figures are off, and sends nothing', async () => {
+    for (const off of [
+      { ...on, askAbovePrice: false },
+      { ...on, suggested: undefined },
+    ]) {
+      const avow = avowWith(off)
+      const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+      await expect(tools.call('set_up_avow', { name: 'Shopping agent' })).rejects.toThrow(
+        "A buyer's mandate is required for now",
+      )
+      expect(avow.asks).toEqual([])
+    }
+  })
+
+  it("stops when it can't read the figures, unless the call gives every limit", async () => {
+    const avow = avowWith(null)
+    const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+    await expect(tools.call('set_up_avow', { name: 'Shopping agent' })).rejects.toThrow(
+      "couldn't read which setups Avow takes",
+    )
+    const told = await tools.call('set_up_avow', input)
+    expect(told.text).toContain('Proposed setting up')
+    expect(told.text).not.toContain("Avow's suggestion")
+  }, 15_000)
 })
