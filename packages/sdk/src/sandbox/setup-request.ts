@@ -800,17 +800,18 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   if (await loadAgentItem(store)) {
     throw new Error('This folder already has an agent. Set up a new agent from a fresh folder.')
   }
+  // A country that names none is refused before anything is read, made or sent.
+  const country = o.proposal ? setupCountryProblem(o.proposal.business) : null
+  if (country) throw new SetupProposalRefused(country)
   const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
   const held = await loadSetupItem(store)
   if (!held && !o.proposal) {
     throw new Error('This folder has no setup to resume. Start one with what the business needs.')
   }
-  // A proposal that names no real country, misses what the deployment needs or is over its ceilings
-  // stops before any key is made or anything is sent.
+  // A proposal missing what the deployment needs, or over its ceilings, stops before any key is
+  // made or anything is sent.
   let proposal = o.proposal
   if (proposal) {
-    const country = setupCountryProblem(proposal.business)
-    if (country) throw new SetupProposalRefused(country)
     // Read once for the name and country and the budget alike, and only when either turns on it.
     const reads =
       setupBusinessMissing(proposal.business).length > 0 || proposal.budget !== undefined
