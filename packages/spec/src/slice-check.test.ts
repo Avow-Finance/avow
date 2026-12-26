@@ -275,4 +275,20 @@ describe('checkSlicedMandate', () => {
     const unapproved = { ...(await input([top, below])), approvedWithin: [0n] }
     expect(() => checkSlicedMandate(unapproved)).toThrow(RangeError)
   })
+
+  it("asks a person about a worker's booking priced above the mandate's amount", async () => {
+    // The demo request is priced at $12, and the slice itself asks only above a $550 reserve.
+    const under = { ...mandate, approvalRule: { kind: 'never' as const } }
+    const asking = async (approvalAbovePrice: bigint) => {
+      const m: Mandate = { ...under, approvalAbovePrice }
+      const s = demoSlice(m, mandateHash(m, DOMAIN), worker.address)
+      return checkSlicedMandate(await input([s], undefined, m))
+    }
+    expect(await asking(dollars(12))).toMatchObject({ result: 'approved' })
+    expect(await asking(dollars(12) - 1n)).toEqual({
+      result: 'needs_human',
+      reason: 'approval.human_required',
+      level: 0,
+    })
+  })
 })

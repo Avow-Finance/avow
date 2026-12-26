@@ -436,7 +436,8 @@ export function setupApprovalRuleKind(
  * Whether a buyer's mandate carries out the buyer's limits a person approved in a setup: a first
  * mandate, replacing none, with exactly the approved suppliers, the most per commitment and held
  * at once, the limit over a period or none, and the end date, exactly the approved categories
- * when the person approved any, exactly the approved price limit when they approved one, and the
+ * when the person approved any, exactly the approved price limit when they approved one, exactly
+ * the price it asks above, or none when they approved none, and the
  * approval rule `setupApprovalRuleKind` takes from their choice for a booking. Its other fields are
  * the page's, and its card shows each, since the approval names the mandate's own hash beside these
  * limits.
@@ -463,6 +464,7 @@ export function mandateCarriesSetupBuyer(
     periodFits &&
     (b.categories === undefined || sameSet(m.categories, b.categories)) &&
     (b.priceLimit === undefined || m.priceCapPerCommitment === b.priceLimit) &&
+    m.approvalAbovePrice === b.approvalAbovePrice &&
     (rule === null || m.approvalRule.kind === rule)
   )
 }

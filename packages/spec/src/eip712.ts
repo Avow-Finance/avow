@@ -62,6 +62,7 @@ import type {
 import {
   DOMAIN_NAME,
   isSupportedMessageVersion,
+  MANDATE_ASK_PRICE_VERSION,
   MANDATE_PERIOD_VERSION,
   MANDATE_PRICE_VERSION,
   MANDATE_REPLACEMENT_VERSION,
@@ -511,19 +512,42 @@ export const MANDATE_PERIOD_TYPES = {
 } as const
 
 /**
- * The domain version a mandate signs at. A limit over a period decides it first, then a price
- * limit, and `replaces` decides it for a mandate with neither.
+ * A mandate's types when it asks a person about a booking priced above an amount: a first
+ * mandate's fields, the price limit for one commitment or zero for none, the limit over a period
+ * or zeros for none, the price it asks above, then the hash of the mandate it replaces, the zero
+ * hash for a first mandate.
+ */
+export const MANDATE_ASK_PRICE_TYPES = {
+  PaymentLimit: MANDATE_TYPES.PaymentLimit,
+  PricePeriodLimit: MANDATE_PERIOD_TYPES.PricePeriodLimit,
+  Mandate: [
+    ...MANDATE_TYPES.Mandate,
+    { name: 'priceCapPerCommitment', type: 'uint256' },
+    { name: 'pricePeriodLimit', type: 'PricePeriodLimit' },
+    { name: 'approvalAbovePrice', type: 'uint256' },
+    { name: 'replaces', type: 'bytes32' },
+  ],
+} as const
+
+/**
+ * The domain version a mandate signs at. The price it asks above decides it first, then a limit
+ * over a period, then a price limit, and `replaces` decides it for a mandate with none of them.
  */
 export const mandateVersion = (
-  m: Pick<Mandate, 'replaces' | 'priceCapPerCommitment' | 'pricePeriodLimit'>,
+  m: Pick<
+    Mandate,
+    'replaces' | 'priceCapPerCommitment' | 'pricePeriodLimit' | 'approvalAbovePrice'
+  >,
 ): string =>
-  m.pricePeriodLimit !== undefined
-    ? MANDATE_PERIOD_VERSION
-    : m.priceCapPerCommitment !== undefined
-      ? MANDATE_PRICE_VERSION
-      : m.replaces === undefined
-        ? MESSAGE_VERSIONS.Mandate
-        : MANDATE_REPLACEMENT_VERSION
+  m.approvalAbovePrice !== undefined
+    ? MANDATE_ASK_PRICE_VERSION
+    : m.pricePeriodLimit !== undefined
+      ? MANDATE_PERIOD_VERSION
+      : m.priceCapPerCommitment !== undefined
+        ? MANDATE_PRICE_VERSION
+        : m.replaces === undefined
+          ? MESSAGE_VERSIONS.Mandate
+          : MANDATE_REPLACEMENT_VERSION
 
 export const TERMS_AGREEMENT_TYPES = {
   TermsAgreement: [
@@ -750,13 +774,43 @@ export const TIMESTAMP_TYPES = {
  * `replaces` as its last field. A mandate with a price limit signs at version 3 under
  * `MANDATE_PRICE_TYPES`, where a first mandate names the zero hash as the one it replaces. A
  * mandate with a limit over a period signs at version 4 under `MANDATE_PERIOD_TYPES`, with a price
- * limit of zero standing for none. A replacement that names the zero hash is refused, since it
- * would sign as a first mandate.
+ * limit of zero standing for none. A mandate that asks above a price signs at version 5 under
+ * `MANDATE_ASK_PRICE_TYPES`, where a zero price limit and a period limit of zeros stand for none. A
+ * zero in any of the three fields, or an unusable window, is refused, since it would sign as a
+ * mandate without it. A replacement that names the zero hash is refused, since it would sign as a
+ * first mandate.
  */
 export function mandateTypedData(m: Mandate, d: AvowDomain) {
   const fields = mandateFields(m)
   if (m.replaces?.toLowerCase() === ZERO_HASH) {
     throw new RangeError('A replacement mandate names the mandate it replaces by its hash')
+  }
+  if (m.approvalAbovePrice !== undefined) {
+    // Zero stands for none in each of these, so a zero built in code would sign as none.
+    if (m.approvalAbovePrice <= 0n) {
+      throw new RangeError('The price a mandate asks above is above zero, or left out')
+    }
+    if (m.priceCapPerCommitment === 0n) {
+      throw new RangeError('A price limit for one commitment is above zero, or left out')
+    }
+    const period = m.pricePeriodLimit
+    if (period !== undefined && (period.amount === 0n || period.period === 0n)) {
+      throw new RangeError(
+        'A limit over a period is an amount and a window above zero, or left out',
+      )
+    }
+    return {
+      domain: domain(d, MANDATE_ASK_PRICE_VERSION),
+      types: MANDATE_ASK_PRICE_TYPES,
+      primaryType: 'Mandate' as const,
+      message: {
+        ...fields,
+        priceCapPerCommitment: m.priceCapPerCommitment ?? 0n,
+        pricePeriodLimit: { amount: period?.amount ?? 0n, period: period?.period ?? 0n },
+        approvalAbovePrice: m.approvalAbovePrice,
+        replaces: m.replaces ?? ZERO_HASH,
+      },
+    }
   }
   if (m.pricePeriodLimit !== undefined) {
     // Zero stands for no price limit here, so a limit of zero would sign as none.
@@ -1132,11 +1186,18 @@ export const isPeriodTypedData = (
 ): td is Extract<MandateTypedData, { types: typeof MANDATE_PERIOD_TYPES }> =>
   td.types === MANDATE_PERIOD_TYPES
 
+/** Whether a mandate's typed data is a version 5 mandate's, which carries a price it asks above. */
+export const isAskPriceTypedData = (
+  td: MandateTypedData,
+): td is Extract<MandateTypedData, { types: typeof MANDATE_ASK_PRICE_TYPES }> =>
+  td.types === MANDATE_ASK_PRICE_TYPES
+
 /**
  * The digest of a mandate's typed data under whichever table it signs with. Every branch makes
  * the same call, since viem types its argument by one table, so each has to see a single table.
  */
 function hashMandateTypedData(td: MandateTypedData): Hex {
+  if (isAskPriceTypedData(td)) return hashTypedData(td)
   if (isPeriodTypedData(td)) return hashTypedData(td)
   if (isPriceTypedData(td)) return hashTypedData(td)
   return isReplacementTypedData(td) ? hashTypedData(td) : hashTypedData(td)
@@ -1230,19 +1291,30 @@ interface InterfacesMatchTables {
   >
   Mandate: SameFields<
     keyof ReplacementMandate | 'approvalAbove',
+    FieldNames<typeof MANDATE_ASK_PRICE_TYPES.Mandate>
+  >
+  PeriodMandate: SameFields<
+    Exclude<keyof ReplacementMandate, 'approvalAbovePrice'> | 'approvalAbove',
     FieldNames<typeof MANDATE_PERIOD_TYPES.Mandate>
   >
   PricedMandate: SameFields<
-    Exclude<keyof ReplacementMandate, 'pricePeriodLimit'> | 'approvalAbove',
+    Exclude<keyof ReplacementMandate, 'pricePeriodLimit' | 'approvalAbovePrice'> | 'approvalAbove',
     FieldNames<typeof MANDATE_PRICE_TYPES.Mandate>
   >
   ReplacementMandate: SameFields<
-    | Exclude<keyof ReplacementMandate, 'priceCapPerCommitment' | 'pricePeriodLimit'>
+    | Exclude<
+        keyof ReplacementMandate,
+        'priceCapPerCommitment' | 'pricePeriodLimit' | 'approvalAbovePrice'
+      >
     | 'approvalAbove',
     FieldNames<typeof MANDATE_REPLACEMENT_TYPES.Mandate>
   >
   FirstMandate: SameFields<
-    Exclude<keyof MandateFields, 'priceCapPerCommitment' | 'pricePeriodLimit'> | 'approvalAbove',
+    | Exclude<
+        keyof MandateFields,
+        'priceCapPerCommitment' | 'pricePeriodLimit' | 'approvalAbovePrice'
+      >
+    | 'approvalAbove',
     FieldNames<typeof MANDATE_TYPES.Mandate>
   >
   PricePeriodLimit: SameFields<
@@ -1317,6 +1389,7 @@ const _interfacesMatchTables: InterfacesMatchTables = {
   SetupSigningKey: true,
   ApprovalDecision: true,
   Mandate: true,
+  PeriodMandate: true,
   PricedMandate: true,
   ReplacementMandate: true,
   PricePeriodLimit: true,

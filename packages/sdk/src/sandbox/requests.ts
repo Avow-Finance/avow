@@ -153,6 +153,8 @@ export interface MandateChangeInput {
   capOpenReserves?: bigint
   /** Null asks that the mandate hold no limit over a period. */
   pricePeriodLimit?: PricePeriodLimit | null
+  /** The price it asks a person above. Null asks that the mandate ask about no price. */
+  approvalAbovePrice?: bigint | null
   expiry?: bigint
   reasons: MandateChangeReasons
 }
@@ -223,6 +225,10 @@ export function mandateChangeAsk(
     ...wrap('capPerCommitment', changed(current.capPerCommitment, c.capPerCommitment, Object.is)),
     ...wrap('capOpenReserves', changed(current.capOpenReserves, c.capOpenReserves, Object.is)),
     ...wrap('pricePeriodLimit', changed(period, c.pricePeriodLimit, samePeriodLimit)),
+    ...wrap(
+      'approvalAbovePrice',
+      changed<bigint | null>(current.approvalAbovePrice ?? null, c.approvalAbovePrice, Object.is),
+    ),
     ...wrap('expiry', changed(current.expiry, c.expiry, Object.is)),
   }
   const reasons = Object.fromEntries(
@@ -251,11 +257,15 @@ const CHANGE_LABELS: Record<MandateChangeField, string> = {
   capPerCommitment: 'Most per commitment',
   capOpenReserves: 'Most reserved at once',
   pricePeriodLimit: 'Most over a period',
+  approvalAbovePrice: 'Asks you above a price',
   expiry: 'Ends',
 }
 
 const periodWords = (p: PricePeriodLimit | null) =>
   p === null ? 'No limit' : `${formatUsd(p.amount)} over ${formatPeriod(p.period)}`
+
+const askWords = (price: bigint | null) =>
+  price === null ? 'Never' : `Above ${formatUsd(price)} a booking, held by the SDK and Avow`
 
 const day = (at: bigint) => new Date(Number(at) * 1000).toISOString().slice(0, 10)
 
@@ -300,6 +310,12 @@ export function mandateChangeRows(t: MandateChangeTerms): ChangeRow[] {
         label,
         before: periodWords(t.pricePeriodLimit.from),
         after: periodWords(t.pricePeriodLimit.to),
+      })
+    } else if (f === 'approvalAbovePrice' && t.approvalAbovePrice) {
+      rows.push({
+        label,
+        before: askWords(t.approvalAbovePrice.from),
+        after: askWords(t.approvalAbovePrice.to),
       })
     } else if (f === 'expiry' && t.expiry) {
       rows.push({ label, before: day(t.expiry.from), after: day(t.expiry.to) })

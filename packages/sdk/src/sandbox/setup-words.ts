@@ -59,6 +59,15 @@ export function setupWords({ id, terms: t }: Pick<SetupRequest, 'id' | 'terms'>)
         ...why(r.pricePeriodLimit),
       )
     }
+    if (b.approvalAbovePrice !== undefined) {
+      rows.push(
+        {
+          label: 'Asks you about a booking priced above',
+          value: `${formatUsd(b.approvalAbovePrice)}, held by the SDK and Avow`,
+        },
+        ...why(r.approvalAbovePrice),
+      )
+    }
     rows.push({ label: "Buyer's mandate ends", value: endWords(b.expiry) }, ...why(r.expiry))
   }
   const s = t.seller

@@ -143,14 +143,24 @@ export interface MandateFields {
   categories: readonly string[]
   paymentLimits: readonly PaymentLimit[]
   approvalRule: ApprovalRule
+  /**
+   * The price above which the administrator approves the one booking, in micros, as `termsPrice`
+   * reads it from the terms. It sits beside `approvalRule`, whose amount is the reserve, and
+   * either one asks. A price equal to it doesn't ask. Every limit is checked first, so an approval
+   * lifts none of them. The lock never reads a price, so the SDK and Avow's API are the two layers
+   * that hold an agent to this. A mandate that leaves it out signs exactly as it did before the
+   * field existed, and one whose rule already asks about every booking has no use for it and is
+   * malformed with it.
+   */
+  approvalAbovePrice?: bigint
   expiry: bigint
   nonce: bigint
 }
 
 /**
  * The mandate an agent's key was put on with, which replaces none. It signs at version 1, at
- * `MANDATE_PRICE_VERSION` when it carries a price limit, or at `MANDATE_PERIOD_VERSION` when it
- * carries a limit over a period.
+ * `MANDATE_PRICE_VERSION` when it carries a price limit, at `MANDATE_PERIOD_VERSION` when it
+ * carries a limit over a period, or at `MANDATE_ASK_PRICE_VERSION` when it asks above a price.
  */
 export type FirstMandate = MandateFields & { replaces?: never }
 
@@ -158,7 +168,8 @@ export type FirstMandate = MandateFields & { replaces?: never }
  * A mandate that replaces another, for the same business, lock and agent key, when the
  * administrator changed the agent's limits in place. `replaces` is the hash of the mandate it
  * replaces. It signs at `MANDATE_REPLACEMENT_VERSION`, at `MANDATE_PRICE_VERSION` when it carries
- * a price limit, or at `MANDATE_PERIOD_VERSION` when it carries a limit over a period. Only the
+ * a price limit, at `MANDATE_PERIOD_VERSION` when it carries a limit over a period, or at
+ * `MANDATE_ASK_PRICE_VERSION` when it asks above a price. Only the
  * business account's own signature authorizes it, since the key on the chain still carries the
  * first mandate's hash.
  */

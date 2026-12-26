@@ -12,7 +12,7 @@ import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain } from './eip712.js'
 import { COUNTRY_CODE } from './fields.js'
 import { hexBytes, u64, u256 } from './json-fields.js'
-import { isPricePeriodLimit } from './mandate.js'
+import { isPricePeriodLimit, neverAsksProblem } from './mandate.js'
 import type { ReasonCode } from './reasons.js'
 import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
 import { type SetupAsked, setupAskedJson, setupAskedProblem } from './setup-asked.js'
@@ -225,7 +225,8 @@ export const setupApprovedHash = (approved: SetupApproved): Hex =>
  *
  * A limit over a period has no ceiling of its own. Leaving it out is always allowed, and one that's
  * there only narrows what the mandate allows, so a ceiling on it would refuse a tighter mandate and
- * pass a looser one. The key's daily limit is what holds what an agent moves over time.
+ * pass a looser one. The key's daily limit is what holds what an agent moves over time. The price
+ * a mandate asks above has none for the same reason, since a mandate without one asks less.
  */
 export interface SetupCeilings {
   /** The most a buyer's mandate may allow for one commitment, in base units. */
@@ -481,7 +482,8 @@ export interface SetupTermsToCheck {
 /**
  * Why the mandates a setup proposes or approves can't stand at `now`, or null when they can. A
  * buyer's mandate allows something above zero for one commitment, no more for one than at once,
- * ends after `now`, and holds any limit over a period to one that can stand. A seller's mandate
+ * ends after `now`, and holds any limit over a period to one that can stand. A price it asks above
+ * is above zero and could ask, as `neverAsksProblem` reads it. A seller's mandate
  * binds a signing key other than the agent's own key. A booking, when there is one, stands beside
  * them as `setupBookingProblem` reads it, and a firm quote it carries is for exactly that booking
  * and the agent's key, as `firmQuoteProblem` reads it, refused with its own `firm_quote.*` or
@@ -515,6 +517,11 @@ export function setupTermsProblem(
     if (b.expiry <= c.now) return no("The buyer's mandate ends after now")
     if (b.pricePeriodLimit !== null && !isPricePeriodLimit(b.pricePeriodLimit)) {
       return no('The limit over a period is an amount above zero over a window that can stand')
+    }
+    if (b.approvalAbovePrice !== undefined) {
+      if (b.approvalAbovePrice <= 0n) return no('The price it asks above is above zero')
+      const never = neverAsksProblem(b)
+      if (never) return no(never)
     }
   }
   const s = t.seller

@@ -132,7 +132,7 @@ import {
 } from './requests.js'
 import { beforeMandateEnds, heldComesBackBy, keyDayEnds, periodFreesAt } from './resumption.js'
 import { receiptUrl, SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
-import { readSetupCeilings } from './setup-request.js'
+import { askPriceUnavailable, readSetupCeilings, readSetupChoices } from './setup-request.js'
 import {
   addCommitment,
   loadAgentItem,
@@ -1467,6 +1467,11 @@ function booker(m: {
           ? await sandboxTestSellers({ screenUrl: m.screenUrl, fetch: m.send })
           : null
       const named = namedChange(change, sellers)
+      // A price to ask above is taken only where Avow's pages show one, so it stops here elsewhere.
+      if (named.approvalAbovePrice !== undefined) {
+        const unavailable = askPriceUnavailable(await readSetupChoices(deployment, send))
+        if (unavailable) throw new MandateChangeRefused(unavailable)
+      }
       // A change that widens a limit past the setup ceilings Avow publishes stops here.
       const ceilings = await readSetupCeilings(deployment, send)
       // Read afresh, since Avow takes an ask only from the mandate the agent holds now.

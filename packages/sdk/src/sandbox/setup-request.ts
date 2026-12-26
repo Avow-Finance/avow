@@ -4,6 +4,7 @@ import {
   describeReason,
   NO_SETUP_CEILINGS,
   NO_SETUP_CHOICES,
+  neverAsksProblem,
   pairingCode,
   parseApprovalRequest,
   parseSetupCeilings,
@@ -641,6 +642,31 @@ export function setupBusinessNeeded(
   return choices.businessOptional ? null : new SetupBusinessNeeded(missing, 'deployment')
 }
 
+/** Why a deployment takes no price to ask above, or null when it does or its choices are unread. */
+export const askPriceUnavailable = (choices: SetupChoices | null): SetupProblem | null =>
+  choices?.askAbovePrice === false
+    ? {
+        code: 'approval_request.kind_unavailable',
+        detail: 'This Avow deployment takes no price to ask above yet, as its setup choices say',
+      }
+    : null
+
+/**
+ * Why a price a proposal asks above can't be sent, or null when it can: the deployment
+ * says it doesn't take one, or beside the limits named it could never ask. Choices that couldn't be
+ * read say neither, so Avow decides then.
+ */
+export function askPriceProblem(
+  b: Pick<SetupBuyer, 'approvalAbovePrice' | 'priceLimit' | 'pricePeriodLimit'> | null,
+  choices: SetupChoices | null,
+): SetupProblem | null {
+  if (b?.approvalAbovePrice === undefined) return null
+  const unavailable = askPriceUnavailable(choices)
+  if (unavailable) return unavailable
+  const never = neverAsksProblem(b)
+  return never === null ? null : { code: 'setup.terms_invalid', detail: never }
+}
+
 /** A proposal the SDK refused before sending, since Avow would refuse it for the same reason. */
 export class SetupProposalRefused extends Error {
   readonly reason: SetupProblem['code']
@@ -806,9 +832,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   // made or anything is sent.
   let proposal = o.proposal
   if (proposal) {
-    // Read once for the name and country and the budget alike, and only when either turns on it.
+    // Read once for the name and country, the budget and the price to ask above, and only when one
+    // of them turns on it.
     const reads =
-      setupBusinessMissing(proposal.business).length > 0 || proposal.budget !== undefined
+      setupBusinessMissing(proposal.business).length > 0 ||
+      proposal.budget !== undefined ||
+      proposal.buyer?.approvalAbovePrice !== undefined
     const choices =
       o.choices ?? (reads ? await tryReadSetupChoices(deployment, send) : NO_SETUP_CHOICES)
     const needed = setupBusinessNeeded(proposal, choices)
@@ -819,6 +848,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
     const problem =
+      askPriceProblem(buyer, choices) ??
       setupCeilingProblem(terms, { now, ceilings }) ??
       (proposal.alternatives ?? [])
         .map((a) => setupCeilingProblem({ buyer: a.buyer, seller: null }, { now, ceilings }))

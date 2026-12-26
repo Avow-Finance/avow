@@ -262,11 +262,11 @@ const priceLimitSentence = (dollars: number | null) =>
  * the passkey, and nothing is booked until then. An order of a service can't be put to a person
  * yet, so one the rule hands to the administrator is refused.
  */
-const askSentence = (rule: ApprovalRule): string[] =>
-  rule.kind === 'never'
+const askSentence = (rule: ApprovalRule, abovePrice: bigint | undefined): string[] =>
+  rule.kind === 'never' && abovePrice === undefined
     ? []
     : [
-        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above. For such a GPU booking your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order of a service it hands to them can't be put to them yet, so it's refused.`,
+        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule, abovePrice)}".${abovePrice === undefined ? '' : ` ${PRICE_LIMIT_LAYERS[0]?.toUpperCase()}${PRICE_LIMIT_LAYERS.slice(1)} hold it to that price, and no chain does.`} That never lifts a limit above. For such a GPU booking your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order of a service it hands to them can't be put to them yet, so it's refused.`,
       ]
 
 /**
@@ -644,7 +644,7 @@ export function mcpAgentOn(host: McpHost) {
 
   /** What the agent can commit now, under the newest mandate it holds. */
   async function authorityAnswer(agent: SandboxAgent): Promise<ToolAnswer> {
-    const rule = agent.mandate.message.approvalRule
+    const { approvalRule: rule, approvalAbovePrice: abovePrice } = agent.mandate.message
     const left = await agent.left()
     // One read, so a figure is never told as the other's count.
     const counted = await agent.counted()
@@ -685,7 +685,7 @@ export function mcpAgentOn(host: McpHost) {
           ? 'Its mandate names no supplier.'
           : `Its mandate lets it commit only with ${listed(suppliers.map((s) => s.said))}.`,
         ...named.words(),
-        ...askSentence(rule),
+        ...askSentence(rule, abovePrice),
       ].join(' '),
       structured: {
         canCommitNow: now,
@@ -699,7 +699,11 @@ export function mcpAgentOn(host: McpHost) {
         askBefore: {
           kind: rule.kind,
           reserveAbove: rule.kind === 'above' ? Number(rule.amount) / 1_000_000 : null,
-          words: buyerApprovalWords(rule),
+          // Left out when the mandate asks above no price, so the answer reads as it did before.
+          ...(abovePrice === undefined
+            ? {}
+            : { priceAbove: priceLimit(Number(abovePrice) / 1_000_000) }),
+          words: buyerApprovalWords(rule, abovePrice),
         },
         business: agent.business,
         mandateHash: agent.mandateHash,
