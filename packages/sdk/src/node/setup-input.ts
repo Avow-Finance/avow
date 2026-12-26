@@ -138,10 +138,39 @@ interface ReasonedBuyer {
   reasons: SetupBuyerReasons
 }
 
+/** The limits of a buyer's mandate a call can give, each with a reason of its own. */
+const BUYER_LIMITS = [
+  'suppliers',
+  'categories',
+  'perCommitment',
+  'atOnce',
+  'askAbove',
+  'inPeriod',
+  'ends',
+] as const
+
+/** Whether a call says anything in a field. A model fills one it has nothing for with these. */
+const says = (value: unknown) => value !== undefined && value !== null && value !== ''
+
+/**
+ * Refuses a field this tool doesn't know, by name. Read past, a limit the person gave under another
+ * name would be dropped, and Avow's figure, which may be looser, would stand in its place.
+ */
+function knownOnly(raw: Record<string, unknown>, known: readonly string[], where = '') {
+  const other = Object.keys(raw).find((k) => says(raw[k]) && !known.includes(k))
+  if (other === undefined) return
+  throw new RangeError(
+    `${where}${other} isn't a field set_up_avow knows, so nothing was proposed. ${where ? `Under ${where.slice(0, -1)} it takes` : 'It takes'} ${known.join(', ')}`,
+  )
+}
+
 /** The limit over a period a call gives, or undefined when it gives none. */
 function periodOf(raw: Record<string, unknown>): SetupBuyer['pricePeriodLimit'] | undefined {
-  if (raw.inPeriod === undefined) return undefined
   const days = raw.periodDays
+  if (raw.inPeriod === undefined || raw.inPeriod === null) {
+    if (!says(days)) return undefined
+    throw new RangeError('buyer.periodDays needs buyer.inPeriod, the dollars over those days')
+  }
   if (typeof days !== 'number' || !Number.isInteger(days) || days <= 0) {
     throw new RangeError('buyer.periodDays has to be a whole number of days')
   }
@@ -162,9 +191,11 @@ function suppliersOf(value: unknown): string[] {
  * limit has to be there. With one, each limit left out is Avow's figure under Avow's words.
  */
 function buyerOf(raw: Record<string, unknown>, suggestion?: SuggestionContext): ReasonedBuyer {
+  knownOnly(raw, [...BUYER_LIMITS, 'periodDays', 'reasons'], 'buyer.')
   const left = (v: unknown) => suggestion !== undefined && (v === undefined || v === null)
   const said = raw.reasons === undefined && suggestion ? {} : raw.reasons
   const reasons = record(said, 'buyer.reasons')
+  knownOnly(reasons, BUYER_LIMITS, 'buyer.reasons.')
   const why = (field: string) => text(reasons[field], `buyer.reasons.${field}`)
   const given: { -readonly [K in keyof GivenLimits]: GivenLimits[K] } = {}
   const own: Partial<SetupBuyerReasons> = {}
@@ -242,6 +273,7 @@ export function readSetupInput(
   trial?: ReasonedBuyer,
   suggestion?: SuggestionContext,
 ): SetupProposal {
+  knownOnly(args, Object.keys(SETUP_INPUT_SHAPE.properties))
   const business = readDraftBusiness(args.businessName, args.country)
   if (!business.success) {
     throw new RangeError(

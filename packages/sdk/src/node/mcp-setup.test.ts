@@ -589,6 +589,33 @@ describe("a setup that starts from Avow's figures", () => {
     )
   })
 
+  it('refuses a figure under a name it does not know, so none the person gave is dropped', () => {
+    const reasons = { askAbove: 'You said to ask above $50' }
+    for (const [args, named] of [
+      [{ ...unsaid, buyer: { askAbovePrice: 50 } }, 'buyer.askAbovePrice'],
+      [{ ...unsaid, askAbove: 50 }, 'askAbove'],
+      [{ ...unsaid, buyer: { priceLimit: 50 } }, 'buyer.priceLimit'],
+      [{ ...unsaid, buyer: { reasons: { weekly: 'You said $50' } } }, 'buyer.reasons.weekly'],
+      // With every limit given and nothing suggested, one more under another name is refused too.
+      [{ ...input, buyer: { ...whole, askAbovePrice: 50 } }, 'buyer.askAbovePrice'],
+    ] as const) {
+      for (const c of [context, undefined]) {
+        if (!('buyer' in args) && !c) continue
+        expect(() => readSetupInput(args, undefined, c)).toThrow(
+          `${named} isn't a field set_up_avow knows`,
+        )
+      }
+    }
+    expect(() =>
+      readSetupInput({ ...unsaid, buyer: { periodDays: 30 } }, undefined, context),
+    ).toThrow('buyer.periodDays needs buyer.inPeriod')
+    // A field filled with nothing says nothing, whatever its name.
+    const blank = { askAbove: 50, inPeriod: null, periodDays: null, priceLimit: null, reasons }
+    const p = readSetupInput({ ...unsaid, buyer: blank }, undefined, context)
+    expect(p.buyer.approvalAbovePrice).toBe(50_000_000n)
+    expect(p.buyer.pricePeriodLimit).toEqual(suggested.pricePeriodLimit)
+  })
+
   it("asks for the period when the person's own price leaves Avow's no room", () => {
     const buyer = { askAbove: 2000, reasons: { askAbove: 'You said so' } }
     expect(() => readSetupInput({ ...unsaid, buyer }, undefined, context)).toThrow(
@@ -698,21 +725,47 @@ describe("a setup that starts from Avow's figures", () => {
     expect((avow.asks as Sent[]).at(-1)?.terms.label).toBe('Claude Desktop')
     // What followed the cancelled one says nothing over the new one once it hears.
     await new Promise((done) => setTimeout(done, 6_000))
+    expect(server.setup.running()).toBe(true)
     expect((await server.call('setup_status', {})).structured).toMatchObject({ at: 'waiting' })
   }, 20_000)
+
+  it('answers two calls with nothing at once with the one setup they started', async () => {
+    const { avow, tools } = folder()
+    const server = tools()
+    const told = await Promise.all([1, 2].map(() => server.call('set_up_avow', {})))
+    for (const { structured } of told) expect(structured).toMatchObject({ at: 'waiting' })
+    expect(avow.asks).toHaveLength(1)
+  })
+
+  it("leaves a want's setup that ended to its own answer, and starts nothing in its place", async () => {
+    const { avow, tools } = folder()
+    const proposal = readSetupInput({ ...input, name: 'Research agent' })
+    await tools().setup.start(proposal, { forWant: true })
+    avow.end({ state: 'cancelled', at: String(NOW) })
+    await tools()
+      .call('set_up_avow', {})
+      .catch(() => null)
+    expect((avow.asks as Sent[]).every((a) => a.terms.label === 'Research agent')).toBe(true)
+  })
 
   it("never starts beside a setup it can't read", async () => {
     const { avow, tools } = folder()
     await tools().call('set_up_avow', input)
-    const down = (async (i: string | URL | Request, init?: RequestInit) =>
-      new URL(String(i)).pathname.startsWith(`${SANDBOX_PATHS.setupRequests}/`)
-        ? json({}, 503)
-        : avow.fetch(i, init)) as typeof globalThis.fetch
+    let choicesRead = 0
+    const down = (async (i: string | URL | Request, init?: RequestInit) => {
+      const { pathname } = new URL(String(i))
+      if (pathname === SANDBOX_PATHS.setupChoices) choicesRead += 1
+      return pathname.startsWith(`${SANDBOX_PATHS.setupRequests}/`)
+        ? json({ error: { reason: 'request.invalid' } }, 404)
+        : avow.fetch(i, init)
+    }) as typeof globalThis.fetch
     // It keeps trying to read the one it knows of, so this waits long enough for a new ask to show.
     const resuming = tools({ fetch: down })
       .call('set_up_avow', {})
       .catch(() => null)
     await Promise.race([resuming, new Promise((done) => setTimeout(done, 1_500))])
+    // It drafts nothing either, so Avow's figures are never read.
+    expect(choicesRead).toBe(0)
     expect((avow.asks as Sent[]).every((a) => a.terms.label === 'Research agent')).toBe(true)
   })
 

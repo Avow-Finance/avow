@@ -632,19 +632,21 @@ export function setupTools(o: {
       const trial = args.try === true && args.buyer === undefined ? await trialOf() : undefined
       const suggestion = starts && args.try !== true ? await suggestionFor(args.buyer) : null
       const named = args.name ? args : { ...args, name: (o.unnamed ?? (() => UNNAMED_AGENT))() }
-      const proposal = starts ? readSetupInput(named, trial, suggestion?.context) : null
-      if (proposal && trial === undefined) {
+      const drafted = starts ? readSetupInput(named, trial, suggestion?.context) : null
+      if (drafted && trial === undefined) {
         // A list that can't be read checks nothing here, and Avow and the mandate check still hold.
         const listed = await sandboxTestSellers({
           ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),
           fetch: send,
         }).catch(() => null)
         const problem = listed?.listed
-          ? testSellerCategoryProblem(proposal.buyer, listed.sellers)
+          ? testSellerCategoryProblem(drafted.buyer, listed.sellers)
           : null
         if (problem) throw new RangeError(problem)
       }
       const before = await savedSetup(o.store)
+      // Another call with nothing may have started one while this one read, and this answers with it.
+      const proposal = says || !setup.running() ? drafted : null
       const s = await setup.start(
         proposal,
         suggestion ? { choices: suggestion.choices } : undefined,
