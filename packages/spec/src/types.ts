@@ -146,11 +146,11 @@ export interface MandateFields {
   /**
    * The price above which the administrator approves the one booking, in micros, as `termsPrice`
    * reads it from the terms. It sits beside `approvalRule`, whose amount is the reserve, and
-   * either one asks. A price equal to it doesn't ask. Every limit is checked first, so an approval
+   * either one asks. The rule on the reserve asks above no more than this, since an agent can book a
+   * small price with a large reserve, which the seller can charge. A price equal to it doesn't ask. Every limit is checked first, so an approval
    * lifts none of them. The lock never reads a price, so the SDK and Avow's API are the two layers
    * that hold an agent to this. A mandate that leaves it out signs exactly as it did before the
-   * field existed, and one whose rule already asks about every booking has no use for it and is
-   * malformed with it.
+   * field existed.
    */
   approvalAbovePrice?: bigint
   expiry: bigint

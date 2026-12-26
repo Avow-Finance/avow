@@ -21,13 +21,17 @@ A supplier's verifier runs the same function on the buyer's mandate, so it gives
 
 A mandate can hand a booking to the administrator when its price is above an amount. An administrator who wants to decide each booking above \$400 signs a mandate whose `approvalAbovePrice` is `400000000`. A price equal to the amount doesn't ask. It sits beside the mandate's approval rule, which reads the reserve, and either one asks.
 
+The two go together. The rule on the reserve has to ask above the same amount or a lower one, and a mandate without it is refused as `mandate.invalid`. An agent picks the reserve on a GPU booking itself, so one priced at \$0.20 can hold \$1,000, which the supplier can charge when nobody turns up. With both rules, the administrator is asked when either the price or the money held is above \$400. A service's reserve is never above its price, so for a service the second rule asks nothing more. `sandboxMandate` fills it in from the price.
+
 Every limit is checked first. A booking over the most reserved, the price limit or the limit over a period is refused, no person is asked, and an approval never lifts any of them. A booking a person approved counts toward the limit over a period like any other, and Avow checks the limits again when the approval is used.
 
-The SDK and Avow's API ask, and no chain does. The lock and the agent's key would take any reserve inside the mandate's own caps, so an administrator picks those caps knowing that they, and the limit over a period, are what holds the agent if both checks fail. A price is the one in the terms both sides signed. A booking split in two is two prices, each read alone, and the limit over a period is what holds them together.
+The SDK and Avow's API ask, and no chain does. The same two hold the limit over a period, so if both failed, the limits left would be the ones the chain holds: the most reserved for one booking, the most held at once and the key's daily limit. An administrator picks those knowing that. A price is the one in the terms both sides signed. A booking split in two is two prices, each read alone, and the limit over a period is what holds them together.
 
 Leave room for the question to reach a person. With \$400 as `priceCapPerCommitment` too, a dearer booking is refused and nobody is asked. With \$400 as `capPerCommitment`, so is one whose supplier holds the whole price. A setup refuses a price to ask above that is as high as its price limit or its limit over a period, since it could never ask, and `neverAsksProblem` says why in a sentence a page can show.
 
 A worker's booking is held to its agent's mandate, so it goes to a person above the same price. A slice has no such price of its own.
+
+A supplier's software and the agent's own have to read the mandate. A selling agent names the mandate versions it reads in the `avow-mandate-versions` header, which the SDK sends, and Avow refuses a quote for a buyer whose mandate it doesn't name, before anything is reserved. A supplier that quotes outside Avow's mailbox can't say so yet, so Avow approves a reserve with one under such a mandate only for its own demo GPU supplier. An agent says what it reads in the setup it starts, as `readsMandateVersions`, and `agentReadsAskPrice` tells a page whether to offer the figure.
 
 Avow takes a mandate with this field only where the deployment's setup choices say `askAbovePrice`. Testnet doesn't say it yet, and refuses one as `message.schema_unknown`.
 

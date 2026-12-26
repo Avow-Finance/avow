@@ -294,7 +294,6 @@ export function isSetupBudgetMandate(
     | 'capOpenReserves'
     | 'priceCapPerCommitment'
     | 'pricePeriodLimit'
-    | 'approvalAbovePrice'
   > & { replaces?: unknown },
 ): boolean {
   const categories = [...m.categories].sort()
@@ -302,7 +301,6 @@ export function isSetupBudgetMandate(
   return (
     m.replaces === undefined &&
     m.approvalRule.kind === 'never' &&
-    m.approvalAbovePrice === undefined &&
     categories.length === budget.length &&
     categories.every((c, i) => c === budget[i]) &&
     m.priceCapPerCommitment !== undefined &&

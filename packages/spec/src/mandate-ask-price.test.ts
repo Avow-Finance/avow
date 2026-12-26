@@ -24,15 +24,15 @@ import {
   mandateChangeTermsJson,
 } from './mandate-change.js'
 import { parseMandateProof } from './mandate-proof.js'
+import {
+  agentReadsAskPrice,
+  MANDATE_VERSIONS_SAID,
+  mandateVersionsSaid,
+} from './mandate-reading.js'
 import { TESTNET_DEMO_PROFILE } from './profiles.js'
 import { type ServiceOfferVersion, serviceOfferTerms } from './service.js'
 import { mandateCarriesSetupBuyer } from './setup-approval.js'
-import {
-  isSetupBudgetMandate,
-  parseSetupChoices,
-  SETUP_BUDGET_CATEGORIES,
-  SETUP_BUDGET_WEEK,
-} from './setup-budget.js'
+import { parseSetupChoices } from './setup-budget.js'
 import type { SetupBuyer } from './setup-proposal.js'
 import {
   NO_SETUP_CEILINGS,
@@ -48,6 +48,7 @@ import {
   CHAIN_ID,
   DOMAIN,
   demoMandate,
+  demoRequest,
   demoSlice,
   id,
   LOCK,
@@ -76,12 +77,12 @@ const rules: Mandate = {
   capPerCommitment: dollars(1200),
   capOpenReserves: dollars(3000),
   categories: ['service'],
-  approvalRule: { kind: 'never' },
+  approvalRule: { kind: 'above', amount: dollars(400) },
   pricePeriodLimit: { amount: dollars(1200), period: WEEK },
   approvalAbovePrice: dollars(400),
 }
 const { approvalAbovePrice: _ask, ...unasked } = rules
-const quiet: Mandate = unasked
+const quiet: Mandate = { ...unasked, approvalRule: { kind: 'never' } }
 
 /** One unit at `price`, whose seller holds `heldBps` of it. */
 const booking = (price: bigint, heldBps = 10_000) => {
@@ -250,10 +251,17 @@ describe('a mandate that asks above a price', () => {
     expect(parseMandateProof(envelope(quiet, '5'), expected).ok).toBe(false)
   })
 
-  it('is malformed at zero, and beside a rule that already asks about every booking', () => {
+  it('is malformed at zero, and with no rule on the reserve at the same amount or less', () => {
     expect(validateMandate(rules)).toBeNull()
     expect(validateMandate({ ...rules, approvalAbovePrice: 0n })).toBe('mandate.invalid')
-    expect(validateMandate({ ...rules, approvalRule: { kind: 'always' } })).toBe('mandate.invalid')
+    const beside = (approvalRule: Mandate['approvalRule']) =>
+      validateMandate({ ...rules, approvalRule })
+    expect(beside({ kind: 'above', amount: dollars(80) })).toBeNull()
+    expect(beside({ kind: 'above', amount: dollars(400) + 1n })).toBe('mandate.invalid')
+    expect(beside({ kind: 'never' })).toBe('mandate.invalid')
+    expect(beside({ kind: 'always' })).toBe('mandate.invalid')
+    // Without the price, every rule stands as it did.
+    expect(validateMandate(quiet)).toBeNull()
     expect(mandateJson.safeParse(toWire({ ...rules, approvalAbovePrice: 0n })).success).toBe(false)
   })
 
@@ -265,7 +273,9 @@ describe('a mandate that asks above a price', () => {
   })
 
   it('says which figure it asks above', () => {
-    expect(buyerApprovalWords({ kind: 'never' }, dollars(400))).toBe('Price above $400')
+    expect(buyerApprovalWords({ kind: 'above', amount: dollars(400) }, dollars(400))).toBe(
+      'Price or reserve above $400',
+    )
     expect(buyerApprovalWords({ kind: 'above', amount: dollars(80) }, dollars(400))).toBe(
       'Reserve above $80 or price above $400',
     )
@@ -300,6 +310,27 @@ describe('$400 a booking and $1,200 in any 7 days', () => {
   it('is never asked when $400 is signed as the most for one booking', () => {
     const capped = { ...rules, priceCapPerCommitment: dollars(400) }
     expect(check(capped, booking(dollars(500)))).toBe('mandate.over_price_limit')
+  })
+
+  it('asks about a small price that holds more than $400, which the seller could charge', () => {
+    // The demo's GPU booking is priced at $12 and reserves $500.
+    const request = demoRequest(agent.address)
+    const decide = (mandate: Mandate) =>
+      checkMandate({
+        mandate: { ...mandate, categories: ['compute'] },
+        request,
+        token: TOKEN,
+        openReserves: 0n,
+        committedInPeriod: 0n,
+        beganAsBudget: false,
+        revoked: false,
+        now: NOW,
+        profile: TESTNET_DEMO_PROFILE,
+      }).reason
+    expect(decide(rules)).toBe(ASKS)
+    // The price alone would let it through, so a mandate with no rule on the reserve doesn't stand.
+    expect(asksAbovePrice(rules, request.terms)).toBe(false)
+    expect(decide({ ...rules, approvalRule: { kind: 'never' } })).toBe('mandate.invalid')
   })
 
   it('lets two halves of a booking through alone, held together only by the 7 days', () => {
@@ -341,6 +372,7 @@ describe('a setup that asks above a price', () => {
   const c = { agentKey: agent.address, now: NOW, ceilings }
   const problem = (b: Partial<SetupBuyer>) =>
     setupTermsProblem({ buyer: { ...buyer, ...b }, seller: null }, c)
+  const reads = ['1', '2', '3', '4', '5']
   const mandate: Mandate = {
     ...rules,
     suppliers: buyer.suppliers,
@@ -405,7 +437,11 @@ describe('a setup that asks above a price', () => {
 
   it('lets the person set, move or drop it, and lands only a mandate with exactly that figure', () => {
     const { approvalAbovePrice: _none, ...before } = buyer
-    const proposed = { buyer: before, seller: null } as unknown as SetupTerms
+    const proposed = {
+      buyer: before,
+      seller: null,
+      readsMandateVersions: reads,
+    } as unknown as SetupTerms
     const approve = (b: SetupBuyer) => ({
       business: { legalName: 'Acme', country: 'JP' },
       buyer: b,
@@ -418,24 +454,36 @@ describe('a setup that asks above a price', () => {
     expect(
       mandateCarriesSetupBuyer({ ...mandate, approvalAbovePrice: dollars(500) }, buyer, {}),
     ).toBe(false)
+    // The rule on the reserve is the same figure, and neither looser nor missing.
+    for (const rule of [
+      { kind: 'never' },
+      { kind: 'above', amount: dollars(500) },
+      { kind: 'above', amount: dollars(80) },
+    ] as const) {
+      expect(mandateCarriesSetupBuyer({ ...mandate, approvalRule: rule }, buyer, {})).toBe(false)
+    }
     // Dropped from the mandate, or slipped into one whose person approved none.
     const { approvalAbovePrice: _gone, ...dropped } = mandate
     expect(mandateCarriesSetupBuyer(dropped, buyer, {})).toBe(false)
     expect(mandateCarriesSetupBuyer(mandate, before, {})).toBe(false)
   })
 
-  it('is never read as a weekly budget', () => {
-    const { approvalAbovePrice: _none, ...plain } = rules
-    const budget: Mandate = {
-      ...plain,
-      categories: [...SETUP_BUDGET_CATEGORIES],
-      pricePeriodLimit: { amount: dollars(1200), period: SETUP_BUDGET_WEEK },
-      capPerCommitment: dollars(1200),
-      capOpenReserves: dollars(1200),
-      priceCapPerCommitment: dollars(1200),
+  it('is added only for an agent that says it reads such a mandate, or that proposed one', () => {
+    const { approvalAbovePrice: _none, ...before } = buyer
+    const approve = { business: { legalName: 'Acme', country: 'JP' }, buyer, seller: null }
+    const added = (more: object, b: SetupBuyer = before) =>
+      setupApprovedProblem({ buyer: b, seller: null, ...more } as unknown as SetupTerms, approve, c)
+    expect(added({ readsMandateVersions: reads })).toBeNull()
+    expect(added({}, buyer)).toBeNull()
+    for (const more of [{}, { readsMandateVersions: ['1', '2', '3', '4'] }]) {
+      expect(added(more)).toEqual({
+        code: 'setup.approval_mismatch',
+        detail:
+          "The agent's software can't read a mandate that asks above a price, so it has to update first",
+      })
+      expect(agentReadsAskPrice({ buyer: { ...before } as SetupBuyer, ...more })).toBe(false)
     }
-    expect(isSetupBudgetMandate(budget)).toBe(true)
-    expect(isSetupBudgetMandate({ ...budget, approvalAbovePrice: dollars(400) })).toBe(false)
+    expect(agentReadsAskPrice({ buyer })).toBe(true)
   })
 
   it('is taken only where a deployment says its pages show it', () => {
@@ -455,6 +503,7 @@ describe('a change to the price a mandate asks above', () => {
     expect(applyMandateChange(rules, change(dollars(400), dollars(600)))).toEqual({
       ...rules,
       approvalAbovePrice: dollars(600),
+      approvalRule: { kind: 'above', amount: dollars(600) },
     })
     expect(applyMandateChange(rules, change(dollars(400), null))).toEqual(quiet)
     for (const [m, t] of [
@@ -467,6 +516,24 @@ describe('a change to the price a mandate asks above', () => {
         mandateChangeCeilingProblem(m, t, { now: NOW, ceilings: NO_SETUP_CEILINGS }),
       ).toBeNull()
     }
+  })
+
+  it('moves the rule on the reserve with it, and never one the administrator set tighter', () => {
+    const at = (amount: bigint) => ({ kind: 'above', amount: dollars(Number(amount)) }) as const
+    const after = (rule: Mandate['approvalRule'], from: bigint | null, to: bigint | null) => {
+      const held: Mandate =
+        from === null
+          ? { ...quiet, approvalRule: rule }
+          : { ...rules, approvalAbovePrice: from, approvalRule: rule }
+      const next = applyMandateChange(held, change(from, to))
+      expect(validateMandate(next)).toBeNull()
+      return next.approvalRule
+    }
+    expect(after(at(80n), null, dollars(400))).toEqual(at(80n))
+    expect(after(at(700n), null, dollars(400))).toEqual(at(400n))
+    expect(after(at(80n), dollars(400), dollars(600))).toEqual(at(80n))
+    expect(after(at(80n), dollars(400), dollars(50))).toEqual(at(50n))
+    expect(after(at(80n), dollars(400), null)).toEqual(at(80n))
   })
 
   it('keeps it through a change to anything else', () => {
@@ -506,5 +573,15 @@ describe('a change to the price a mandate asks above', () => {
       }),
     )
     expect(mandateChangeProblem(rules, lower, NOW)).toBeNull()
+  })
+})
+
+describe('the versions a seller says it reads', () => {
+  it('names every version this package reads, and takes silence or noise as the four before it', () => {
+    expect(MANDATE_VERSIONS_SAID).toBe('1,2,3,4,5')
+    expect(mandateVersionsSaid(MANDATE_VERSIONS_SAID)).toContain('5')
+    for (const said of [undefined, null, '', 'all', '1,2,,5', '5;', ','.repeat(40)]) {
+      expect(mandateVersionsSaid(said), String(said)).toEqual(['1', '2', '3', '4'])
+    }
   })
 })

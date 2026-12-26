@@ -2,6 +2,7 @@ import {
   type ApprovalRequest,
   approvalTermsHash,
   describeReason,
+  MANDATE_VERSIONS_READ,
   NO_SETUP_CEILINGS,
   NO_SETUP_CHOICES,
   neverAsksProblem,
@@ -447,6 +448,8 @@ async function askOf(
   proposal: SetupProposal,
   keys: { agentKey: Address; signingHex: Hex | undefined },
   deployment: SandboxDeployment,
+  /** The mandate versions this agent reads, where Avow asks agents to say so. */
+  reads: readonly string[] | undefined,
 ) {
   const signer = keys.signingHex ? privateKeyToAccount(keys.signingHex) : null
   const seller =
@@ -469,6 +472,7 @@ async function askOf(
       buyer: proposal.buyer,
       seller,
       reasons: proposal.reasons,
+      ...(reads ? { readsMandateVersions: [...reads] } : {}),
       ...(proposal.booking ? { booking: proposal.booking } : {}),
       ...(proposal.asked ? { asked: proposal.asked } : {}),
       ...(proposal.budget ? { budget: proposal.budget } : {}),
@@ -831,15 +835,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   // A proposal missing what the deployment needs, or over its ceilings, stops before any key is
   // made or anything is sent.
   let proposal = o.proposal
+  let reads: readonly string[] | undefined
   if (proposal) {
-    // Read once for the name and country, the budget and the price to ask above, and only when one
-    // of them turns on it.
-    const reads =
-      setupBusinessMissing(proposal.business).length > 0 ||
-      proposal.budget !== undefined ||
-      proposal.buyer?.approvalAbovePrice !== undefined
-    const choices =
-      o.choices ?? (reads ? await tryReadSetupChoices(deployment, send) : NO_SETUP_CHOICES)
+    // Read once for everything that turns on them: the name and country, the budget, the price to
+    // ask above, and whether to say which mandates this agent reads.
+    const choices = o.choices ?? (await tryReadSetupChoices(deployment, send))
+    reads = choices?.askAbovePrice ? MANDATE_VERSIONS_READ : undefined
     const needed = setupBusinessNeeded(proposal, choices)
     if (needed) throw needed
     const ceilings = await readSetupCeilings(deployment, send)
@@ -891,6 +892,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       proposal,
       { agentKey: client.agentKey, signingHex: item.signingKey },
       deployment,
+      reads,
     )
     o.onMayHold?.(true)
     try {

@@ -257,7 +257,7 @@ const CHANGE_LABELS: Record<MandateChangeField, string> = {
   capPerCommitment: 'Most per commitment',
   capOpenReserves: 'Most reserved at once',
   pricePeriodLimit: 'Most over a period',
-  approvalAbovePrice: 'Asks you above a price',
+  approvalAbovePrice: 'Asks you before a booking',
   expiry: 'Ends',
 }
 
@@ -265,7 +265,7 @@ const periodWords = (p: PricePeriodLimit | null) =>
   p === null ? 'No limit' : `${formatUsd(p.amount)} over ${formatPeriod(p.period)}`
 
 const askWords = (price: bigint | null) =>
-  price === null ? 'Never' : `Above ${formatUsd(price)} a booking, held by the SDK and Avow`
+  price === null ? 'Never' : `Price or reserve above ${formatUsd(price)}, held by the SDK and Avow`
 
 const day = (at: bigint) => new Date(Number(at) * 1000).toISOString().slice(0, 10)
 

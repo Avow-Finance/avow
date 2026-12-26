@@ -1,7 +1,12 @@
 import { z } from 'zod'
 import { BUSINESS_ID } from './fields.js'
 import { address, bytes32, u64, u256 } from './json-fields.js'
-import { isPricePeriodLimit, neverAsksProblem, validateMandate } from './mandate.js'
+import {
+  isPricePeriodLimit,
+  neverAsksProblem,
+  reserveRuleBeside,
+  validateMandate,
+} from './mandate.js'
 import {
   SETUP_SUPPLIERS_MAX,
   type SetupCategory,
@@ -9,7 +14,7 @@ import {
   setupReasonJson,
 } from './setup-proposal.js'
 import { buyerCeilingProblem, type SetupCeilings, type SetupProblem } from './setup-request.js'
-import type { Mandate, PricePeriodLimit } from './types.js'
+import type { ApprovalRule, Mandate, PricePeriodLimit } from './types.js'
 
 /**
  * One request that changes a buying agent's mandate in several ways at once: suppliers added and
@@ -242,7 +247,26 @@ export function mandateChangeCeilingProblem(
   )
 }
 
-/** The mandate's fields with exactly a change's values in place, and nothing else moved. */
+/**
+ * The rule on the reserve once a change moves the price a mandate asks above. The two move together:
+ * a rule at the old price goes to the new one, or to none when the price goes. A rule the
+ * administrator set tighter stays, and one that would then be looser than the price comes down to
+ * it, since a mandate that asks above a price never holds more than that unasked.
+ */
+function ruleAfter(
+  current: Pick<Mandate, 'approvalRule' | 'approvalAbovePrice'>,
+  price: bigint | null,
+): ApprovalRule {
+  const { approvalRule: rule, approvalAbovePrice: old } = current
+  const own = rule.kind === 'above' && rule.amount !== old ? rule : null
+  if (price === null) return own ?? { kind: 'never' }
+  return own && own.amount < price ? own : reserveRuleBeside(price)
+}
+
+/**
+ * The mandate's fields with exactly a change's values in place, and nothing else moved but the rule
+ * on the reserve, which follows the price the mandate asks above.
+ */
 export function applyMandateChange<M extends Mandate>(current: M, t: MandateChangeTerms): M {
   const { pricePeriodLimit: _held, approvalAbovePrice: _asked, ...rest } = current
   const askAbove =
@@ -255,6 +279,7 @@ export function applyMandateChange<M extends Mandate>(current: M, t: MandateChan
     ...rest,
     ...(period ? { pricePeriodLimit: period } : {}),
     ...(askAbove === null ? {} : { approvalAbovePrice: askAbove }),
+    approvalRule: t.approvalAbovePrice ? ruleAfter(current, askAbove) : current.approvalRule,
     suppliers: t.suppliers
       ? [...current.suppliers.filter((s) => !t.suppliers?.remove.includes(s)), ...t.suppliers.add]
       : current.suppliers,

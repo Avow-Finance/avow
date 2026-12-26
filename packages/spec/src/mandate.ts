@@ -107,8 +107,12 @@ export function validateMandate(m: Mandate): ReasonCode | null {
   }
   if (m.approvalRule.kind === 'above' && m.approvalRule.amount < 0n) return 'mandate.invalid'
   if (m.approvalAbovePrice !== undefined) {
-    // A rule that asks about every booking leaves nothing for a price to decide.
-    if (m.approvalAbovePrice <= 0n || m.approvalRule.kind === 'always') return 'mandate.invalid'
+    if (m.approvalAbovePrice <= 0n) return 'mandate.invalid'
+    // A rule that asks about every booking leaves nothing for a price to decide. One that never asks
+    // about a reserve, or only above a larger one, would let the agent hold more than the price it
+    // asks above with nobody asked, since nothing ties a GPU booking's reserve to its price.
+    const { approvalRule: rule } = m
+    if (rule.kind !== 'above' || rule.amount > m.approvalAbovePrice) return 'mandate.invalid'
   }
   return null
 }
@@ -139,6 +143,16 @@ export function priceLimitProblem(
   if (m.priceCapPerCommitment === undefined) return null
   return termsPrice(terms) > m.priceCapPerCommitment ? 'mandate.over_price_limit' : null
 }
+
+/**
+ * The rule on the reserve that goes with a price a mandate asks above, when nobody named a tighter
+ * one: above the same amount, so the person is asked when either the price or the money held is
+ * more. A service's reserve is never above its price, so for one it asks nothing more.
+ */
+export const reserveRuleBeside = (approvalAbovePrice: bigint): ApprovalRule => ({
+  kind: 'above',
+  amount: approvalAbovePrice,
+})
 
 /**
  * Whether terms are priced above the amount the mandate asks a person about. A price equal to it

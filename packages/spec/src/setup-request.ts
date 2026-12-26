@@ -13,6 +13,7 @@ import { type AvowDomain, domain } from './eip712.js'
 import { COUNTRY_CODE } from './fields.js'
 import { hexBytes, u64, u256 } from './json-fields.js'
 import { isPricePeriodLimit, neverAsksProblem } from './mandate.js'
+import { agentReadsAskPrice, readsMandateVersionsJson } from './mandate-reading.js'
 import type { ReasonCode } from './reasons.js'
 import { type SellerMandateTerms, sellerMandateTermsProblem } from './seller-mandate.js'
 import { type SetupAsked, setupAskedJson, setupAskedProblem } from './setup-asked.js'
@@ -106,6 +107,12 @@ const proposalFields = {
   /** The network the setup is for, as its chain id. Avow takes a setup only for its own chain. */
   chainId: z.number().int().positive(),
   ...proposalShape,
+  /**
+   * The mandate versions the agent reads, which it says only where the deployment's setup choices
+   * say `askAbovePrice`, so an absent field leaves the terms hashing as before. It's for the page and
+   * Avow, as `agentReadsAskPrice` says, and is no limit a person approves.
+   */
+  readsMandateVersions: readsMandateVersionsJson.optional(),
   /**
    * The one booking the setup approves beside its buyer's mandate, or absent for a setup that
    * approves ongoing authority alone. An absent field leaves the terms hashing as before.
@@ -631,13 +638,21 @@ function alternativeProblem(
  * person can't change.
  */
 export function setupApprovedProblem(
-  proposed: Pick<SetupTerms, 'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives'>,
+  proposed: Pick<
+    SetupTerms,
+    'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives' | 'readsMandateVersions'
+  >,
   approved: SetupApproved,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.approval_mismatch', detail })
   if (approved.buyer !== null && proposed.buyer === null) {
     return no("The agent didn't propose a buyer's mandate")
+  }
+  if (approved.buyer?.approvalAbovePrice !== undefined && !agentReadsAskPrice(proposed)) {
+    return no(
+      "The agent's software can't read a mandate that asks above a price, so it has to update first",
+    )
   }
   if (approved.seller !== null && proposed.seller === null) {
     return no("The agent didn't propose a seller's mandate")

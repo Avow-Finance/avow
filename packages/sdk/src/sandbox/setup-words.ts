@@ -62,7 +62,7 @@ export function setupWords({ id, terms: t }: Pick<SetupRequest, 'id' | 'terms'>)
     if (b.approvalAbovePrice !== undefined) {
       rows.push(
         {
-          label: 'Asks you about a booking priced above',
+          label: 'Asks you about a booking whose price or reserve is above',
           value: `${formatUsd(b.approvalAbovePrice)}, held by the SDK and Avow`,
         },
         ...why(r.approvalAbovePrice),

@@ -341,8 +341,22 @@ describe('a setup that asks above a price', () => {
     const world = avow({ askAbovePrice: true })
     await send(world)
     expect(world.asks[0]?.body).toMatchObject({
-      terms: { buyer: { approvalAbovePrice: '400000000' } },
+      terms: {
+        buyer: { approvalAbovePrice: '400000000' },
+        readsMandateVersions: ['1', '2', '3', '4', '5'],
+      },
     })
+  })
+
+  it('says which mandates the agent reads wherever Avow asks, and nowhere else', async () => {
+    for (const askAbovePrice of [true, false]) {
+      const world = avow({ askAbovePrice })
+      await setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 })
+      const { terms } = setupAskJson.parse(world.asks[0]?.body)
+      expect(terms.readsMandateVersions).toEqual(
+        askAbovePrice ? ['1', '2', '3', '4', '5'] : undefined,
+      )
+    }
   })
 
   it('stops before anything is sent where Avow does not, or where it could never ask', async () => {

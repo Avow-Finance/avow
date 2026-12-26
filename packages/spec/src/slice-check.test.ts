@@ -4,10 +4,12 @@ import { dollars } from './demo.js'
 import { digestOf, mandateHash, mandateVersion } from './eip712.js'
 import { mandateChainProblem } from './mandate-chain.js'
 import { TESTNET_DEMO_PROFILE } from './profiles.js'
+import { serviceOfferTerms } from './service.js'
 import { type Slice, sliceTypedData } from './slice.js'
 import { type SliceChain, sliceChainProblem } from './slice-chain.js'
 import { checkSlicedMandate, type SlicedCheckInput } from './slice-check.js'
 import {
+  ARBITER,
   CHAIN_ID,
   DOMAIN,
   demoMandate,
@@ -277,15 +279,46 @@ describe('checkSlicedMandate', () => {
   })
 
   it("asks a person about a worker's booking priced above the mandate's amount", async () => {
-    // The demo request is priced at $12, and the slice itself asks only above a $550 reserve.
-    const under = { ...mandate, approvalRule: { kind: 'never' as const } }
-    const asking = async (approvalAbovePrice: bigint) => {
-      const m: Mandate = { ...under, approvalAbovePrice }
-      const s = demoSlice(m, mandateHash(m, DOMAIN), worker.address)
-      return checkSlicedMandate(await input([s], undefined, m))
+    const services = { categories: ['service'], approvalAbovePrice: dollars(100) }
+    const m: Mandate = {
+      ...mandate,
+      ...services,
+      approvalRule: { kind: 'above', amount: dollars(100) },
     }
-    expect(await asking(dollars(12))).toMatchObject({ result: 'approved' })
-    expect(await asking(dollars(12) - 1n)).toEqual({
+    const { approvalAbovePrice: _none, ...limits } = services
+    const s: Slice = {
+      ...demoSlice(m, mandateHash(m, DOMAIN), worker.address),
+      ...limits,
+      approvalRule: { kind: 'above', amount: dollars(100) },
+    }
+    const checked = async (price: bigint) => {
+      const terms = serviceOfferTerms(
+        {
+          supplier: 'biz_supplier',
+          item: { name: 'Eval run', summary: 'One run of an eval suite' },
+          currency: 'USD',
+          unitPrice: price,
+          rules: {
+            evidence: 'The report is delivered as a file',
+            leadTime: 86_400n,
+            maxPerBooking: 1,
+            dailyCapacity: 1,
+            freeCancelWindow: 7_200n,
+            lateCancellationBps: 0,
+            // Half the price is held, so neither rule on the reserve asks.
+            noShowBps: 5_000,
+            payment: { route: 'transfer', dueAfterDelivery: 86_400n },
+          },
+        },
+        1,
+        NOW,
+        { arbiter: ARBITER, day90SupplierShareBps: 5_000 },
+      )
+      const i = await input([s], undefined, m)
+      return checkSlicedMandate({ ...i, request: { ...i.request, category: 'service', terms } })
+    }
+    expect(await checked(dollars(100))).toMatchObject({ result: 'approved' })
+    expect(await checked(dollars(100) + 10_000n)).toEqual({
       result: 'needs_human',
       reason: 'approval.human_required',
       level: 0,

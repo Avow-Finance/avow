@@ -263,15 +263,14 @@ const priceLimitSentence = (dollars: number | null) =>
 /**
  * What the mandate's approval rule means for the agent, in a sentence, or nothing when it asks no
  * one. It hands a booking to the administrator only after every limit has passed, so it widens
- * nothing. For a GPU booking the agent asks the administrator, who approves that one booking with
- * the passkey, and nothing is booked until then. An order of a service can't be put to a person
- * yet, so one the rule hands to the administrator is refused.
+ * nothing. The agent asks the administrator about that one booking, a GPU booking or an
+ * order of a service, and nothing is booked until they approve it with the passkey.
  */
 const askSentence = (rule: ApprovalRule, abovePrice: bigint | undefined): string[] =>
   rule.kind === 'never' && abovePrice === undefined
     ? []
     : [
-        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule, abovePrice)}".${abovePrice === undefined ? '' : ` ${PRICE_LIMIT_LAYERS[0]?.toUpperCase()}${PRICE_LIMIT_LAYERS.slice(1)} hold it to that price, and no chain does.`} That never lifts a limit above. For such a GPU booking your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order of a service it hands to them can't be put to them yet, so it's refused.`,
+        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule, abovePrice)}".${abovePrice === undefined ? '' : ` ${PRICE_LIMIT_LAYERS[0]?.toUpperCase()}${PRICE_LIMIT_LAYERS.slice(1)} hold it to that price, and no chain does.`} That never lifts a limit above. When it hands a booking over, a GPU booking or an order of a service, your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do.`,
       ]
 
 /**

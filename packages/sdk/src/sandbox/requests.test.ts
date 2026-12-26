@@ -499,9 +499,13 @@ describe('asking for several changes to a mandate at once', () => {
       const ask = mandateChangeAsk(current, { approvalAbovePrice, reasons }, at)
       return changeWords({ kind: 'mandate_change', terms: ask.terms } as never).rows[0]
     }
-    const label = 'Asks you above a price'
-    const above = (usd: string) => `Above ${usd} a booking, held by the SDK and Avow`
-    const asking = { ...held, approvalAbovePrice: 400_000_000n } as Mandate
+    const label = 'Asks you before a booking'
+    const above = (usd: string) => `Price or reserve above ${usd}, held by the SDK and Avow`
+    const asking = {
+      ...held,
+      approvalAbovePrice: 400_000_000n,
+      approvalRule: { kind: 'above', amount: 400_000_000n },
+    } as Mandate
     expect(rows(held, 400_000_000n)).toEqual({ label, before: 'Never', after: above('$400') })
     expect(rows(asking, 250_000_000n)).toEqual({
       label,

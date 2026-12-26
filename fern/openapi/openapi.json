@@ -8392,6 +8392,15 @@
                 ],
                 "additionalProperties": false
               },
+              "readsMandateVersions": {
+                "minItems": 1,
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]?$"
+                }
+              },
               "booking": {
                 "type": "object",
                 "properties": {
@@ -16893,6 +16902,15 @@
                       "seller"
                     ],
                     "additionalProperties": false
+                  },
+                  "readsMandateVersions": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]?$"
+                    }
                   },
                   "booking": {
                     "type": "object",

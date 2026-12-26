@@ -119,11 +119,8 @@ describe('what authority says about asking before a booking', () => {
     expect(answer.text).toMatch(
       /your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit\. Nothing is booked until they do\./,
     )
-    // Only a GPU booking can be put to the administrator, so a service order it hands to them is
-    // still refused, and nothing says no booking can be approved.
-    expect(answer.text).toMatch(
-      /An order of a service it hands to them can't be put to them yet, so it's refused\./,
-    )
+    expect(answer.text).toContain('a GPU booking or an order of a service')
+    expect(answer.text).not.toMatch(/refused/)
     expect(answer.text).not.toMatch(/nothing lets them approve/)
     // The rule reads a reserve, so its words say nothing of a price or spending. The price limit
     // has a sentence of its own before it.
@@ -137,12 +134,12 @@ describe('what authority says about asking before a booking', () => {
       {},
     )
     expect(answer.structured.askBefore).toEqual({
-      kind: 'never',
-      reserveAbove: null,
+      kind: 'above',
+      reserveAbove: 400,
       priceAbove: { limit: 400, enforcedBy: ['sdk', 'avow'] },
-      words: 'Price above $400',
+      words: 'Price or reserve above $400',
     })
-    expect(answer.text).toContain('with the rule "Price above $400"')
+    expect(answer.text).toContain('with the rule "Price or reserve above $400"')
     expect(answer.text).toMatch(/hold it to that price, and no chain does\./)
   })
 
