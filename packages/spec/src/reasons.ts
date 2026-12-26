@@ -463,6 +463,8 @@ export const REASON_CODES = {
     "The seller's firm quote or opt-in isn't signed by the seller's registered signing key, under this chain",
   'firm_quote.unavailable':
     "The seller hasn't opted in to answer firm quote asks with a signed setting Avow keeps, or this deployment carries none",
+  'firm_quote.no_person_needed':
+    "The buyer's mandate lets its agent make this booking without asking a person, so no seller is asked to hold its price",
   'firm_quote.already_waiting':
     'An ask from this key already waits on a seller, so a different one waits until that one is answered or lapses',
   'firm_quote.unknown':

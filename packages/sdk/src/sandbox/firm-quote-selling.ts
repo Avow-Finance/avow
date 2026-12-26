@@ -2,6 +2,7 @@ import {
   type AvowDomain,
   type DeclineReason,
   digestOf,
+  FIRM_QUOTE_HOLD_LASTS,
   FIRM_QUOTE_LASTS,
   type FirmQuote,
   type FirmQuoteAnswerBody,
@@ -33,14 +34,15 @@ import { mandateToHold, SellerMandateRefusal, type SellerStanding } from './sell
 
 /**
  * A selling agent's answer to a firm quote ask: one signed quote, or one decline, to a buying agent
- * whose person has no business yet. It answers only when its developer opted in through
+ * whose person has no business yet, or whose person decides one booking while the price is held. It answers only when its developer opted in through
  * `BargainPolicy.firmQuotes`, and otherwise says nothing at all.
  *
  * The price is the one the bargaining rule in `seller-bargain.ts` picks for the buyer's ask as the
  * opening proposal of a thread, and every check a thread's move takes runs before anything is
  * signed: the offer is one this folder publishes, the terms are ones the offer lets a buyer agree
  * to, and the seller's mandate in force allows the sale and the terms it moves, counting what the
- * folder already sold. The buyer has no business yet, so the mandate reads it as a buyer no list
+ * folder already sold. A buyer with a business is read by its id, which Avow gives. One with none
+ * yet, the mandate reads as a buyer no list
  * names, with no country and no business check, and a mandate that names its buyers, excludes any
  * country or requires a check refuses it. Where Avow holds seller's mandates and none for the key,
  * it stops before it signs or sends anything, as `sell` does.
@@ -56,7 +58,14 @@ export { NO_BUSINESS_YET } from '@avow-finance/spec'
 /** What answering an ask came to. */
 export type FirmQuoteSellStep =
   /** The agent signed and sent a firm quote at this unit price, for this whole price. */
-  | { step: 'quoted'; quote: Signed<FirmQuote>; total: bigint; standing: SellerStanding }
+  | {
+      step: 'quoted'
+      quote: Signed<FirmQuote>
+      total: bigint
+      standing: SellerStanding
+      /** The business that asked, or null for an agent whose person has none yet. */
+      buyer: string | null
+    }
   /**
    * The agent declined with a reason its buyer hears. `refusal` is the agent's own reason when it
    * differs, for the agent and nobody else.
@@ -182,7 +191,7 @@ export async function sellFirmQuote(
       askId: standingAsk.id,
       terms,
       offer: version,
-      buyer: NO_BUSINESS_YET,
+      buyer: standingAsk.buyer ?? NO_BUSINESS_YET,
     })
   } catch (error) {
     if (!(error instanceof SellerMandateRefusal) || error.of === 'missing') throw error
@@ -190,8 +199,10 @@ export async function sellFirmQuote(
     return decline(reason, error.reason, standing)
   }
 
-  // The quote stands no longer than the buyer's booking can be approved.
-  const expiry = earliest(now + FIRM_QUOTE_LASTS, setupBookingLapse({ terms }))
+  // The quote stands no longer than the buyer's booking can be approved. For a buyer with a business
+  // it's a price held while a person decides, which ends sooner.
+  const lasts = standingAsk.buyer === undefined ? FIRM_QUOTE_LASTS : FIRM_QUOTE_HOLD_LASTS
+  const expiry = earliest(now + lasts, setupBookingLapse({ terms }))
   if (expiry <= now + LEAST_LEFT) return { step: 'skipped', why: 'lapsed' }
   const message: FirmQuote = {
     seller: deps.businessId,
@@ -225,5 +236,6 @@ export async function sellFirmQuote(
     quote,
     total: offerQuote(version, agreed.quantity).total,
     standing,
+    buyer: standingAsk.buyer ?? null,
   }
 }

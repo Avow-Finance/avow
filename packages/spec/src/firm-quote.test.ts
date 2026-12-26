@@ -1,6 +1,7 @@
 import type { Address, Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
-import { BOOKING_ACCEPT_MARGIN } from './booking-approval.js'
+import { approvalExpiresAt, parseApprovalAsk } from './approval-request.js'
+import { BOOKING_ACCEPT_MARGIN, bookingApprovalExpiry } from './booking-approval.js'
 import { canonicalJson } from './canonical.js'
 import type { AvowDomain, Signed } from './eip712.js'
 import {
@@ -11,7 +12,11 @@ import {
   firmQuoteTypedData,
   quotedBookingJson,
 } from './firm-quote.js'
-import { firmQuoteAskProblem } from './firm-quote-ask.js'
+import {
+  firmQuoteAskProblem,
+  firmQuoteAskStandingJson,
+  readsFirmQuoteBuyer,
+} from './firm-quote-ask.js'
 import { proposedVersion } from './negotiation.js'
 import { REASON_CODES } from './reasons.js'
 import {
@@ -315,5 +320,65 @@ describe("an ask's terms, held to the listed offer as a thread's opening proposa
 
   it('refuses units the version can never quote', () => {
     expect(firmQuoteAskProblem(base, { ...ask, quantity: 201 })).toBe('quantity.out_of_range')
+  })
+})
+
+describe('a price held while a person decides one booking', () => {
+  /** The ask to approve the demo's booking at the price its seller holds. */
+  async function heldAsk() {
+    const { quote, ...booking } = await quotedBooking()
+    if (!quote) throw new Error('the booking carries no quote')
+    return {
+      kind: 'booking',
+      terms: { ...booking, agreementExpiry: quote.signed.message.expiry },
+      reason: 'booking_needs_person',
+      quote,
+    }
+  }
+
+  it('is decided a minute before it ends, and an approval lasts to its end', async () => {
+    const read = parseApprovalAsk(wire(await heldAsk()))
+    if (!read.ok || read.value.kind !== 'booking') throw new Error('the ask reads')
+    const { expiry } = quoted().message
+    const by = approvalExpiresAt(read.value, NOW)
+    expect(by).toBe(expiry - 60n)
+    // Approved at the very last moment, it still has that minute to be ordered and funded in.
+    expect(bookingApprovalExpiry(read.value, by - 1n)).toBe(expiry)
+  })
+
+  it("puts the seller's quote in the ask in place of an agreement, and never both or neither", async () => {
+    const ask = await heldAsk()
+    const read = parseApprovalAsk(wire(ask))
+    expect(read.ok && read.value.kind === 'booking' && 'quote' in read.value).toBe(true)
+    expect(parseApprovalAsk(wire({ ...ask, agreement: {} })).ok).toBe(false)
+    const { quote: _, ...bare } = ask
+    expect(parseApprovalAsk(wire(bare)).ok).toBe(false)
+    expect(parseApprovalAsk(wire({ ...bare, agreement: {} })).ok).toBe(true)
+  })
+
+  it("names the buyer's business on an ask only where it has one", () => {
+    const standing = {
+      id: 'ab'.repeat(16),
+      buyerKey: agent.address,
+      seller: SELLER,
+      ask: {
+        offer: base,
+        quantity: 192,
+        unitPrice: base.unitPrice,
+        leadTime: HOUR,
+        builtAt: NOW,
+        commitmentId: COMMITMENT,
+        salt: SALT,
+      },
+      expiresAt: NOW + 120n,
+      answer: { kind: 'waiting' },
+    }
+    expect(firmQuoteAskStandingJson.parse(wire(standing)).buyer).toBeUndefined()
+    const named = firmQuoteAskStandingJson.parse(wire({ ...standing, buyer: 'sandbox-buyer' }))
+    expect(named.buyer).toBe('sandbox-buyer')
+    // Avow lists such an ask only for a reader that says it reads one.
+    expect(readsFirmQuoteBuyer('business')).toBe(true)
+    expect(readsFirmQuoteBuyer(undefined)).toBe(false)
+    expect(readsFirmQuoteBuyer('yes')).toBe(false)
   })
 })

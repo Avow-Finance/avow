@@ -60,6 +60,7 @@ export type SandboxStoreItem =
   | 'services'
   | 'job-sales'
   | 'bookings'
+  | 'held-bookings'
   | 'seller-ask'
   | 'sale-asks'
   | 'purchases'

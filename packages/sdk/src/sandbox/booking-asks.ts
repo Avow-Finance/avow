@@ -10,6 +10,7 @@ import type { Hex } from 'viem'
 import type { SignedQuote } from '../agent.js'
 import { AvowApiError } from '../http.js'
 import { pause } from './connect.js'
+import { heldOrderEnded, heldRequestFor } from './held-bookings.js'
 import type { MailboxContext } from './mailbox-context.js'
 import { type AskedChange, askForChange, bookingAsk, readOwnRequest } from './requests.js'
 import type { SandboxStore } from './store.js'
@@ -94,6 +95,11 @@ export function bookingAsks(o: {
     return null
   }
 
+  /** The request that asks about a commitment, at a seller's agreement or at a price it holds. */
+  const requestOf = async (commitmentId: Hex): Promise<string | null> =>
+    (await requestForBooking(store, domain, commitmentId)) ??
+    (await heldRequestFor(store, commitmentId))
+
   /**
    * What the administrator decided about a commitment the folder asked about, waiting while they
    * haven't, or null when nobody was asked. It carries their approval only when that covers funding
@@ -102,7 +108,7 @@ export function bookingAsks(o: {
    * answer lets the ask go.
    */
   async function decided(commitmentId: Hex, see: AskSeeing): Promise<Decided | null> {
-    const id = await requestForBooking(store, domain, commitmentId)
+    const id = await requestOf(commitmentId)
     if (id === null) return null
     let asked = await readOwnRequest(asking, id)
     if (asked.request.status.state === 'waiting') see.onAsked?.(asked)
@@ -129,7 +135,7 @@ export function bookingAsks(o: {
    * nobody was asked about it.
    */
   async function used(commitmentId: Hex): Promise<boolean | null> {
-    const id = await requestForBooking(store, domain, commitmentId)
+    const id = await requestOf(commitmentId)
     return id === null ? null : (await readOwnRequest(asking, id)).request.status.state === 'active'
   }
 
@@ -137,6 +143,7 @@ export function bookingAsks(o: {
   async function over(commitmentId: Hex): Promise<void> {
     const id = await requestForBooking(store, domain, commitmentId)
     if (id !== null) await dropWaitingBooking(store, domain, id)
+    await heldOrderEnded(store, commitmentId)
   }
 
   return { ask, decided, used, over }

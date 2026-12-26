@@ -57,10 +57,11 @@ export interface BargainPolicy {
    */
   keptAcceptAt?: bigint
   /**
-   * Whether the agent answers a firm quote ask from a buying agent whose person has no business
-   * yet, with one signed quote at the price this rule picks. Left out, it answers none, so a seller
-   * that never opted in says nothing to an agent no business stands behind. An answer shows where
-   * the accept-at price sits, and from it roughly where the floor does, to anyone who asks, which is
+   * Whether the agent answers a firm quote ask with one signed quote at the price this rule picks:
+   * from a buying agent whose person has no business yet, or from a business whose person has one
+   * booking to approve, for whom the price holds up to `FIRM_QUOTE_HOLD_LASTS`. Left out, it answers
+   * none, so a seller that never opted in says nothing to either. An answer shows where the
+   * accept-at price sits, and from it roughly where the floor does, to anyone who asks, which is
    * why it's the developer's choice.
    */
   firmQuotes?: boolean

@@ -19,8 +19,9 @@ import { MESSAGE_VERSIONS } from './version.js'
 
 /**
  * A seller's firm quote: one answer, signed by the seller's signing key, to a buying agent whose
- * person has no business yet. The buyer's agent fixes the units, the moment the terms are built,
- * the commitment id and the salt, and asks once at a price of its own. The seller's agent answers
+ * person has no business yet. A buying agent whose mandate hands one booking to a person asks the
+ * same way, so the seller's price stands while they decide. The buyer's agent fixes the units, the
+ * moment the terms are built, the commitment id and the salt, and asks once at a price of its own. The seller's agent answers
  * with the price its bargaining rule picks, and signs the terms hash those terms build at that
  * price under the buyer's salt. A setup that approves one booking can then carry the quote, so the
  * person's approval and the seller's quote sign the same terms hash.
@@ -95,6 +96,23 @@ export const NO_BUSINESS_YET = 'no-business-yet'
  * sooner, and the setup's check holds the quote to that too.
  */
 export const FIRM_QUOTE_LASTS = 15n * 60n
+
+/**
+ * The longest a seller holds its price for a buyer that has a business, while the person its agent
+ * asks decides about that one booking. Every other quote for such a buyer is the seller's short
+ * agreement to an order.
+ */
+export const FIRM_QUOTE_HOLD_LASTS = 10n * 60n
+
+/**
+ * How long before a held price ends a person has to decide by, so an approval given at the last
+ * moment still has time to be ordered and funded at that price.
+ */
+export const FIRM_QUOTE_ORDER_MARGIN = 60n
+
+/** When a person has to decide a booking at a held price by. Their approval lasts to its end. */
+export const heldPriceLapse = (q: Pick<FirmQuote, 'expiry'>): bigint =>
+  q.expiry - FIRM_QUOTE_ORDER_MARGIN
 
 /** A firm quote's typed data, under the factory's domain. */
 export const firmQuoteTypedData = (q: FirmQuote, d: AvowDomain) => ({
