@@ -187,7 +187,11 @@ describe('the lines a person reads before they open the setup page', () => {
     const one = choiceFor(listed, true, true, AGREED)
     const agreed = { ...AGREED, agreed: 397_440_000n, unitPrice: 2_070_000n }
     const two = choiceFor(sxm, true, true, agreed)
-    const relay = relayLines({ ...one, options: [...one.options, ...two.options] }, want, SETUP)
+    const relay = relayLines(
+      { ...one, options: [...one.options, ...two.options] } as Proposed,
+      want,
+      SETUP,
+    )
     expect(relay).toEqual([
       'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today, $76.80 held.',
       'Tinderbrook Compute (test business), $397.44 (listed $441.60), delivered by 6:00 pm today, $79.49 held.',

@@ -120,7 +120,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
     // terminal prints what one approval grants after them, and never that they can change the limits of a setup that approves one booking.
     expect(said).toContain('Send your person the next four sentences as they are')
     expect(said).toMatch(
-      / {2}Tinderbrook Compute \(test business\), \$384, [^\n]+ \$76\.80 held\.\n[^]+One approval with a new passkey sets up "Zushi Labs" [^\n]+ so it makes this one booking and no other\./,
+      / {2}Tinderbrook Compute \(test business\), \$384, [^\n]+ \$76\.80 held\.\n[\s\S]+One approval with a new passkey sets up "Zushi Labs" [^\n]+ so it makes this one booking and no other\./,
     )
     expect(said).toMatch(/This deal lapses at .+, and this agent has to ask again/)
     expect(said).toContain('approves the setup and this one booking with it')
