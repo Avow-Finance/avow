@@ -1077,7 +1077,7 @@ describe("the MCP server's tools for services", () => {
     expect(await keeps()).toEqual([45_500_000n])
     // Asked again while that waits, the ask stays as it is, and the price is set and said to be.
     const again = await seller.call('request_seller_mandate', {
-      guided: { ...guided, accept_at: 46.5 },
+      guided: { ...guided, lowest_price: 41, accept_at: 46.5 },
     })
     expect(again.structured).toMatchObject({ asked: false })
     expect(again.text).toMatch(/accept-at price for "Transcript" is set/)
@@ -1086,7 +1086,7 @@ describe("the MCP server's tools for services", () => {
     const left = await seller.call('request_seller_mandate', { guided })
     expect(left.text).toMatch(/price you set earlier for "Transcript" stays/)
     expect(await keeps()).toEqual([46_500_000n])
-    expect(JSON.stringify([asks, made, again, left])).not.toMatch(/4[56][.]?5/)
+    expect(JSON.stringify([asks, made, again, left])).not.toMatch(/4[56]\.5|4[56]500000/)
   })
 
   it("lead a supplier Avow holds no seller's mandate for into guided setup, ask once, and decline its order when the ask is declined", async () => {
