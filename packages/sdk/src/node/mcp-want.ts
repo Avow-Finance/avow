@@ -24,6 +24,7 @@ import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/
 import { bookedChat } from './booked-chat.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { INTENT_PROPERTIES, type NamedIntent } from './intent-input.js'
+import type { heldBookings } from './mcp-held.js'
 import { refusedAnswer } from './next-step.js'
 import { awaitingPersonSentence, orderSentence, personFacts } from './services.js'
 import { refused as threadRefused } from './thread-tools.js'
@@ -146,6 +147,8 @@ export function wantBooking(o: {
   ) => Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
   /** Carries an order on as the `order` tool does. */
   order: (args: { order: string }) => Promise<ToolAnswer>
+  /** Asks a person to decide a booking while its seller holds the price, or null when none is held. */
+  buyHeld: ReturnType<typeof heldBookings>['buy']
   /** Keeps seeing a thread through once a want stops waiting on it. */
   seeThread: (orderId: string) => Promise<void>
   /** How an answer about a booking just put to a person opens, with its link. */
@@ -210,7 +213,7 @@ export function wantBooking(o: {
       )
     }
     const offer = choice.candidate.version
-    const sent = await sendOnce(mine, {
+    const booking = {
       offer,
       quantity: read.quantity,
       builtAt: choice.builtAt,
@@ -218,7 +221,19 @@ export function wantBooking(o: {
       ...saidOf(read),
       ...intent,
       ...(claim ? { claim: claim('order') } : {}),
-    })
+    }
+    if (choice.needsAdministrator) {
+      const held = await o.buyHeld(mine, booking)
+      if (held && 'answer' in held) {
+        const { answer } = held
+        return {
+          ...answer,
+          structured: { ...wantFacts(choice, null, clock()), ...answer.structured },
+        }
+      }
+      if (held) return order({ order: held.orderId })
+    }
+    const sent = await sendOnce(mine, booking)
     // An order for the same offer and quantity built at another moment isn't this want's, since
     // its deadlines weren't checked against it, so nothing new is sent.
     if (sent.carried && sent.builtAt !== choice.builtAt) {

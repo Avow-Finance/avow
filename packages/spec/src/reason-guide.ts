@@ -882,6 +882,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       "The seller hasn't opted in to answer firm quote asks, or this deployment carries none.",
     next: 'Carry on without a firm quote. `want` then proposes ongoing authority and bargains once the setup is active.',
   },
+  'firm_quote.no_person_needed': {
+    area: 'booking',
+    happened:
+      "The buyer's mandate lets its agent make this booking by itself, and a seller holds its price only while a person decides.",
+    next: 'Order it. The seller quotes the order, and nobody has to approve it.',
+  },
   'firm_quote.already_waiting': {
     area: 'booking',
     happened: 'An ask from this key already waits on a seller.',

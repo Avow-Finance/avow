@@ -464,6 +464,7 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
   if (outcome.reason === 'acceptance.missed') {
     return "The supplier didn't accept in time, so the reserve goes back to the business."
   }
+  if (outcome.reason === 'approval.human_invalid') return APPROVAL_RAN_OUT
   return outcome.order.status === 'reserved'
     ? `The order stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
     : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome)}`
@@ -475,6 +476,10 @@ export const askAgainWords = ({ askAgainAt }: { askAgainAt?: bigint }): string =
     ? ''
     : ` This agent can ask your person about a booking like it again after ${isoAt(askAgainAt)}.`
 
+/** What a person hears when their approval no longer covered the booking by the time it was funded. */
+export const APPROVAL_RAN_OUT =
+  "Not booked. Your person's approval ran out before the seller answered the order, so nothing was reserved. Ask them again if they still want it."
+
 /** What a booking's request came to, for one the administrator can't approve any more. */
 const NOT_APPROVED: Partial<Record<ApprovalRequest['status']['state'], string>> = {
   declined: 'Your person declined this booking',
@@ -485,6 +490,16 @@ const NOT_APPROVED: Partial<Record<ApprovalRequest['status']['state'], string>> 
 /** Why a booking put to a person ended with nothing reserved, for an order or a thread alike. */
 export const unapprovedSentence = ({ request }: AskedChange): string =>
   `${NOT_APPROVED[request.status.state] ?? "The approval doesn't cover this booking any more"}, so nothing was reserved. Ask your person before you try again.`
+
+/** What a person hears when they approved a booking its seller could no longer make. */
+export const SOLD_OUT_WHILE_DECIDING =
+  'Not booked. The seller sold out while your person was deciding, and nothing was reserved.'
+
+/** Whether an order ended because its seller had none left. */
+export const soldOut = (outcome: ServiceBuyOutcome): boolean =>
+  !outcome.ok &&
+  outcome.order.status === 'declined' &&
+  outcome.order.decline.reason === 'capacity.exhausted'
 
 /**
  * What a booking says while a person decides it, for an order or a thread alike. An approval books
@@ -511,7 +526,8 @@ export const personFacts = ({ request, link }: AskedChange) => ({
  * buyer withdrew it, and when the supplier only hasn't answered yet.
  */
 export function outcomeRefusal(outcome: ServiceBuyOutcome): string | null {
-  // A booking a person didn't approve says its whole next step itself.
+  // A booking a person didn't approve, or approved too late, says its whole next step itself.
+  if (!outcome.ok && outcome.reason === 'approval.human_invalid') return null
   if (outcome.ok || canOrderAgain(outcome) || outcome.asked) return null
   if (outcome.order.status === 'declined') return outcome.order.decline.reason
   return outcome.order.status === 'withdrawn' ? null : outcome.reason

@@ -1,5 +1,7 @@
 import {
   buyerStoppedSentence,
+  FIRM_QUOTE_BUYER_HEADER,
+  FIRM_QUOTE_BUYER_READ,
   type JobBuyer,
   MANDATE_VERSIONS_HEADER,
   MANDATE_VERSIONS_SAID,
@@ -330,8 +332,13 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         key: signingRequestKey(signing),
         retryFor: 120n,
         fetch: send,
-        // Avow holds back a quote for a mandate the seller couldn't read once it's funded.
-        headers: { [MANDATE_VERSIONS_HEADER]: MANDATE_VERSIONS_SAID },
+        headers: {
+          // Avow holds back a quote for a mandate the seller couldn't read once it's funded.
+          [MANDATE_VERSIONS_HEADER]: MANDATE_VERSIONS_SAID,
+          // This SDK reads the buying business a firm quote ask can name, which Avow gives only to
+          // a seller that says so.
+          [FIRM_QUOTE_BUYER_HEADER]: FIRM_QUOTE_BUYER_READ,
+        },
       })
     : null
   const needSupplier = () => {

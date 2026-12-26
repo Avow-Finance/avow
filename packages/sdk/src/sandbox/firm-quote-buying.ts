@@ -93,8 +93,8 @@ const sameAsk = (a: FirmQuoteAsk, b: FirmQuoteAsk) =>
   canonicalJson(toWire(a)) === canonicalJson(toWire(b))
 
 /**
- * Asks Avow's sandbox, signed by `keyHex` under the factory, and reads the ask until the seller
- * answers or `waitMs` passes. Avow holds each read until the ask changes, so the answer is heard
+ * Asks Avow's sandbox, signed by `keyHex` under the factory or the agent's own `lock`, and reads
+ * the ask until the seller answers or `waitMs` passes. Avow holds each read until the ask changes, so the answer is heard
  * when the seller gives it, and where a deployment holds no reads the ask is read every `every`
  * milliseconds. A refusal Avow gives with a reason is
  * reported as refused, with that reason, and an answer it can't use, such as one for another key or
@@ -103,6 +103,8 @@ const sameAsk = (a: FirmQuoteAsk, b: FirmQuoteAsk) =>
 export function sandboxFirmQuoteAsker(o: {
   deployment: SandboxDeployment
   keyHex: Hex
+  /** The agent's own business's lock, which it signs its asks under. */
+  lock?: Address
   fetch: typeof fetch
   waitMs?: number
   every?: number
@@ -114,6 +116,8 @@ export function sandboxFirmQuoteAsker(o: {
     verifyingContract: o.deployment.factory,
   }
   const send = avowRequests({ baseUrl: o.deployment.apiUrl, key, retryFor: 10n, fetch: o.fetch })
+  // A quote signs under the factory whoever asks for it, and only the request names the lock.
+  const domain = o.lock === undefined ? factory : { ...factory, verifyingContract: o.lock }
   const sleep = o.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)))
   const waitMs = o.waitMs ?? FIRM_QUOTE_WAIT_MS
   const every = o.every ?? 2_000
@@ -124,7 +128,7 @@ export function sandboxFirmQuoteAsker(o: {
       let standing: FirmQuoteAskStanding
       try {
         standing = await send({
-          domain: factory,
+          domain,
           path: SANDBOX_PATHS.firmQuoteAsks,
           body: ask,
           read: readStanding,
@@ -134,7 +138,7 @@ export function sandboxFirmQuoteAsker(o: {
           const before = Date.now()
           const paused = await pauseUnlessTold(cursor, every, undefined, sleep)
           standing = await send({
-            domain: factory,
+            domain,
             path: SANDBOX_PATHS.firmQuoteAsk(standing.id),
             body: {},
             read: readStanding,
@@ -175,7 +179,7 @@ export function sandboxFirmQuoteAsker(o: {
     async withdraw(askId) {
       try {
         const standing = await send({
-          domain: factory,
+          domain,
           path: SANDBOX_PATHS.firmQuoteWithdrawal(askId),
           body: {},
           read: readStanding,

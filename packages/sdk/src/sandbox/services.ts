@@ -81,6 +81,7 @@ import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
 import { pause } from './connect.js'
+import { sandboxFirmQuoteAsker } from './firm-quote-buying.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
   type FirmQuoteOptInDeps,
@@ -89,6 +90,8 @@ import {
   syncFirmQuoteOptIn,
 } from './firm-quote-opt-in.js'
 import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
+import { type HeldBooking, heldBooking } from './held-bookings.js'
+import { type HeldAsk, type HeldBuy, heldPrices, type Seeing } from './held-price.js'
 import {
   type BuyingIntent,
   type EarlierPurchase,
@@ -271,11 +274,23 @@ export type ServiceBuyOutcome =
  * found when nothing was sent.
  */
 export type WantOutcome =
-  | { kind: 'booked'; choice: Extract<WantChoice, { kind: 'book' }>; outcome: ServiceBuyOutcome }
+  | {
+      kind: 'booked'
+      choice: Extract<WantChoice, { kind: 'book' }>
+      outcome: ServiceBuyOutcome
+      /** The request a person approved while the seller held its price, when they decided it. */
+      approved?: AskedChange
+    }
   | {
       kind: 'bargained'
       choice: Extract<WantChoice, { kind: 'bargain' }>
       outcome: WantBargainOutcome
+    }
+  /** The administrator declined the booking or let it lapse, so nothing was ordered. */
+  | {
+      kind: 'unapproved'
+      choice: Extract<WantChoice, { kind: 'book' }>
+      asked: AskedChange
     }
   | Exclude<WantChoice, { kind: 'book' | 'bargain' }>
 
@@ -746,6 +761,19 @@ export interface SandboxServices {
       signal?: AbortSignal
     },
   ): Promise<ServiceBuyOutcome>
+  /**
+   * Books units of an offer the mandate hands to a person, at a price the seller holds while they
+   * decide. It asks the seller for a firm quote at the listed price, for up to
+   * `FIRM_QUOTE_HOLD_LASTS`, then the administrator about exactly that booking, reports the request
+   * as an `asked` step and waits. Once they approve, it orders the booking and sees it through as
+   * `buy` does. It answers `no_hold`, having asked nobody, when the seller holds no price, and the
+   * caller then buys the usual way. A held price reserves nothing and holds no stock.
+   */
+  buyAtHeldPrice(o: HeldAsk & BuyingIntent & Seeing): Promise<HeldBuy>
+  /** Carries on a booking at a held price by its request's id, such as after a restart. */
+  carryHeldPrice(requestId: string, o?: Seeing): Promise<HeldBuy>
+  /** The booking a request asks about at a held price, or null when the folder keeps none. */
+  heldPriceBooking(requestId: string): Promise<HeldBooking | null>
   /**
    * Withdraws an order this agent's business sent, before it's funded, which any active agent of
    * the business can do, and answers with the order as it now stands. Nothing is reserved, and a
@@ -1914,6 +1942,28 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     (await intents.tried(commitmentId)) !== false &&
     ((await context.held(commitmentId)) !== null || (await mayStillLand(commitmentId, acceptBy)))
 
+  /** Bookings a person decides while the seller holds its price. */
+  const held = heldPrices({
+    store,
+    settlement,
+    asking,
+    asker: sandboxFirmQuoteAsker({
+      deployment,
+      keyHex: context.item.agentKey,
+      lock: business.lock,
+      fetch: context.send,
+    }),
+    acting: context.acting,
+    supplierProfile: context.supplierProfile,
+    intents,
+    orderFor: async (commitmentId) =>
+      (await unfinished()).find((r) => r.commitmentId.toLowerCase() === commitmentId.toLowerCase())
+        ?.orderId ?? null,
+    buy,
+    now: systemClock,
+  })
+  const buyAtHeldPrice: SandboxServices['buyAtHeldPrice'] = (p) => held.book(p, intentOf(p), p)
+
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
   const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote, fundedIn: Hex | null) =>
     inTurn(store, async () => {
@@ -2576,21 +2626,29 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     if (choice.kind !== 'book') return choice
     p.onChoice?.(choice)
     const { onStep, pollEvery, signal } = p
-    const outcome = await buy({
+    const booking = {
       offer: choice.candidate.version,
       quantity: w.quantity,
       builtAt: choice.builtAt,
       chosen: wantChosenWords(choice, w),
       ...(p.claim ? { claim: p.claim('order') } : {}),
       ...intentOf(p),
-      onStep: (step) => {
+      onStep: (step: ServiceBuyStep) => {
         if (step.step === 'ordered') trace?.followed({ commitmentId: step.order.commitmentId })
         onStep?.(step)
       },
       ...(pollEvery === undefined ? {} : { pollEvery }),
       ...(signal ? { signal } : {}),
-    })
-    return { kind: 'booked', choice, outcome }
+    }
+    if (choice.needsAdministrator) {
+      const decided = await buyAtHeldPrice(booking)
+      if (decided.kind === 'unapproved') return { kind: 'unapproved', choice, asked: decided.asked }
+      if (decided.kind === 'ordered') {
+        const { outcome, asked: approved } = decided
+        return { kind: 'booked', choice, outcome, approved }
+      }
+    }
+    return { kind: 'booked', choice, outcome: await buy(booking) }
   }
   const moves = threadMoves({
     businessId: business.businessId,
@@ -3011,6 +3069,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     purchaseId: intents.idOf,
     purchaseAt: intents.standing,
     buy,
+    buyAtHeldPrice,
+    carryHeldPrice: (requestId, see) => held.carryOn(requestId, see),
+    heldPriceBooking: (requestId) => heldBooking(store, requestId),
     withdrawOrder,
     findForWant,
     tenderForWant,
