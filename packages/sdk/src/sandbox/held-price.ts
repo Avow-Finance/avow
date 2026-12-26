@@ -64,6 +64,8 @@ export interface HeldPriceDeps {
   intents: Pick<IntentDesk, 'begin' | 'over' | 'waitsOn' | 'standing'>
   /** The order this folder already sent for a commitment and still sees through, or null. */
   orderFor(commitmentId: Hex): Promise<string | null>
+  /** The claim of a request's booking, which lets the kept want it's for go, if there's one. */
+  claimOf(requestId: string): OrderClaim
   /** Orders the approved booking and sees it through, as `buy` does for a setup's. */
   buy(
     o: (
@@ -171,6 +173,8 @@ export function heldPrices(deps: HeldPriceDeps) {
     const { commitmentId } = booking
     // One send at a time from a folder, so the same ask made at once finds this one and stops.
     const asked = await whileSending(store, async () => {
+      // The want can go while the seller answers, and then nobody is asked.
+      await o.claim?.check()
       // Registered as one purchase before anyone is asked, so the same ask finds it meanwhile.
       const { purchaseId } = await deps.intents.begin(
         {
@@ -205,12 +209,13 @@ export function heldPrices(deps: HeldPriceDeps) {
         },
       ])
       await deps.intents.waitsOn(commitmentId, requestId)
+      await o.claim?.asked(requestId)
       return waits
     }).catch(async (error: unknown) => {
       await letGo(askId)
       throw error
     })
-    return carryOn(asked.request.id, see, o.claim)
+    return carryOn(asked.request.id, see)
   }
 
   /** What to throw for a booking whose order ended or went out before: where it stands now. */
@@ -228,11 +233,16 @@ export function heldPrices(deps: HeldPriceDeps) {
    * approve. Stopped while it waits, the booking stays for the next run to carry on, and one whose
    * order went out already is seen through by that order, so it's never funded twice.
    */
-  async function carryOn(
-    requestId: string,
-    see: Seeing = {},
-    claim?: OrderClaim,
-  ): Promise<HeldBuy> {
+  async function carryOn(requestId: string, see: Seeing = {}): Promise<HeldBuy> {
+    // Read from the folder each time, since the want can go while the person decides.
+    const claim = deps.claimOf(requestId)
+    // A caller can hand in its whole ask, so only what follows the booking goes on to its order.
+    const { onStep, pollEvery, signal } = see
+    const seeing: Seeing = {
+      ...(onStep ? { onStep } : {}),
+      ...(pollEvery === undefined ? {} : { pollEvery }),
+      ...(signal ? { signal } : {}),
+    }
     const kept = await heldBooking(store, requestId)
     if (!kept) throw new Error(`This folder keeps no booking at a held price for ${requestId}.`)
     if (kept.ended) throw await orderedBefore(kept)
@@ -257,6 +267,10 @@ export function heldPrices(deps: HeldPriceDeps) {
       await letGo(kept.askId)
       return { kind: 'unapproved', asked }
     }
+    // A run that stopped as the order went out may have left its want kept.
+    if (sent) {
+      await whileSending(store, () => claim.taken(sent))
+    }
     const outcome = await deps.buy({
       ...(sent
         ? { resume: sent }
@@ -267,10 +281,10 @@ export function heldPrices(deps: HeldPriceDeps) {
             fixed: { commitmentId: kept.commitmentId, salt: kept.salt },
             purchase: kept.purchaseId,
             ...(kept.chosen === null ? {} : { chosen: kept.chosen }),
-            ...(claim ? { claim } : {}),
+            claim,
             ...(covers ? { humanApproval: covers } : {}),
           }),
-      ...see,
+      ...seeing,
     })
     return { kind: 'ordered', asked, outcome }
   }

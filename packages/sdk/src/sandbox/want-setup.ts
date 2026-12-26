@@ -1045,6 +1045,11 @@ export interface PendingWant {
    */
   order?: KeptOrder
   /**
+   * The request a person decides this want's booking by while its seller holds the price. The run
+   * that orders the booking reads it, after a restart too, and lets the want go.
+   */
+  heldRequest?: string
+  /**
    * Wants kept before this one whose setups the folder never heard Avow's answer to, newest first,
    * each while Avow may still hold its setup. When Avow says one is open, it's the want kept again.
    */
@@ -1262,6 +1267,7 @@ export function pendingWantOf(json: Record<string, unknown>): PendingWant | null
     ...(isKeptSetup(json.setup) ? { setup: json.setup } : {}),
     ...(json.moved === true ? { moved: true as const } : {}),
     ...(isKeptOrder(json.order) ? { order: json.order } : {}),
+    ...(typeof json.heldRequest === 'string' ? { heldRequest: json.heldRequest } : {}),
     ...(earlier.length > 0 ? { earlier } : {}),
   }
 }

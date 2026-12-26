@@ -101,6 +101,7 @@ import {
   saidOf,
   unitsOf,
 } from './intents.js'
+import { heldWantClaim } from './kept-want.js'
 import { listsNothing } from './listings-unavailable.js'
 import {
   awaitAccepted,
@@ -1959,6 +1960,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     orderFor: async (commitmentId) =>
       (await unfinished()).find((r) => r.commitmentId.toLowerCase() === commitmentId.toLowerCase())
         ?.orderId ?? null,
+    claimOf: (requestId) => heldWantClaim(store, requestId),
     buy,
     now: systemClock,
   })
