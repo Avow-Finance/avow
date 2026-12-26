@@ -11,6 +11,7 @@ import {
   SERVICE,
   type SectionDisclosure,
   type ServiceSubject,
+  shownText,
   type Terms,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -65,7 +66,7 @@ export function boughtItem(shown: SectionDisclosure, termsHash: Hex): BoughtItem
       const { resource, windowStart, windowDuration } = shown.content as GpuSubject
       const length = lengthOf(windowDuration)
       return {
-        said: `${resource.count} ${resource.gpu} GPU${resource.count === 1 ? '' : 's'}${length ? ` for ${length}` : ''}`,
+        said: `${resource.count} ${shownText(resource.gpu)} GPU${resource.count === 1 ? '' : 's'}${length ? ` for ${length}` : ''}`,
         name: resource.gpu,
         quantity: resource.count,
         due: windowStart,

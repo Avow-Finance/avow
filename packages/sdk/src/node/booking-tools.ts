@@ -9,6 +9,7 @@ import {
   type RefusalLayer,
   type SandboxTool,
   type ServiceOfferVersion,
+  shownText,
   toWire,
 } from '@avow-finance/spec'
 import { type JsonFacts, wireFacts } from '../json-facts.js'
@@ -380,7 +381,7 @@ export function bookingTools(deps: {
     return {
       text: [
         ...bookedHeadLines(head),
-        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
+        `${lead}: ${resource.count} ${shownText(resource.gpu)} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
         `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
         `Anyone can check the commitment against the chain at ${c.link}`,
       ].join(' '),

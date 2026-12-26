@@ -45,6 +45,7 @@ import {
   setupOptionsOf,
   setupReasonJson,
   setupTermsProblem,
+  shownText,
   termsHash,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isHash, toHex } from 'viem'
@@ -493,7 +494,7 @@ export function wantSetupReasons(
   const byId = `business ${version.supplier}`
   const tries = [
     ...(candidate.testBusiness
-      ? [lines(candidate.supplier.name, ` from ${candidate.supplier.name}`)]
+      ? [lines(candidate.supplier.name, ` from ${shownText(candidate.supplier.name)}`)]
       : []),
     lines(byId, ` from ${byId}`),
     lines('This seller', ''),
@@ -1175,7 +1176,9 @@ export const keptOptions = (options: readonly WantOption[]): KeptOption[] | unde
 
 /** A seller as a pick's words name it: a test seller by its listed name, any other by its id. */
 const optionSeller = (o: WantOption) =>
-  o.candidate.testBusiness ? o.candidate.supplier.name : `business ${o.candidate.version.supplier}`
+  o.candidate.testBusiness
+    ? shownText(o.candidate.supplier.name)
+    : `business ${o.candidate.version.supplier}`
 
 /**
  * What the folder keeps of a want's choice beside its booking: every option when the person picks

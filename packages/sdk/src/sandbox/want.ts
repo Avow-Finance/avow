@@ -24,6 +24,7 @@ import {
   type SetupCeilings,
   servicePrice,
   setupReasonJson,
+  shownText,
 } from '@avow-finance/spec'
 import type { Address } from 'viem'
 import type { ServicePreflight } from './agent.js'
@@ -961,7 +962,7 @@ function addToRequest(
       // business's own words, so the reason names that business by its id alone.
       asked.reasons.suppliers = candidate.testBusiness
         ? reasonLine(
-            `This booking is with ${candidate.supplier.name}, which the mandate doesn't name`,
+            `This booking is with ${shownText(candidate.supplier.name)}, which the mandate doesn't name`,
             byId,
           )
         : byId

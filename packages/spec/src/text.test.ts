@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { isPlainText, markedUnplain, quotedText, shownText, unplainMarks } from './text.js'
+import {
+  isPlainText,
+  markedUnplain,
+  quotedText,
+  shownJson,
+  shownText,
+  unplainMarks,
+} from './text.js'
 
 /** The invisible characters a format-character rule catches, and those beside it no rule did. */
 const UNSEEN = [
@@ -49,9 +56,8 @@ describe("someone else's words in an answer a chat may render", () => {
       '北風 研究所（東京）',
       'Booking.com',
       'Node.js training, 24:7 [spot]',
-      'E*Trade',
-      '5* & 4* hotels',
-      'Under <8 hours, ~2 days',
+      'AT&T, R&D and more',
+      'Under <8 hours!',
       "O'Brien #1",
       'Love \u2764\ufe0f Labs',
     ]) {
@@ -60,10 +66,21 @@ describe("someone else's words in an answer a chat may render", () => {
     }
   })
 
+  it('writes JSON that reads back the same with nothing live in it', () => {
+    const value = {
+      name: '[a](b) *c* ~~d~~ `e` &quot; <b> //f.example/g _h_ i@j.example k\\l',
+      count: 2,
+    }
+    const shown = shownJson(value)
+    expect(JSON.parse(shown)).toEqual(value)
+    expect(shown).not.toMatch(/\]\(|[*~`]|&quot;|<b|\/\/|@/)
+    expect(shownJson({ name: 'Acme (Japan)' })).toBe('{"name":"Acme (Japan)"}')
+  })
+
   it('leaves nothing live: no link, address, tag, code span or styling', () => {
     for (const [wrote, shown] of [
       ['[a](b)', '[a][U+0028]b)'],
-      ['![a](b)', '![a][U+0028]b)'],
+      ['![a](b)', '[U+0021][a][U+0028]b)'],
       ['[a]: b', '[a][U+003A] b'],
       ['<b>a', '[U+003C]b>a'],
       ['`a', '[U+0060]a'],
@@ -75,6 +92,14 @@ describe("someone else's words in an answer a chat may render", () => {
       ['**a**', '[U+002A][U+002A]a[U+002A][U+002A]'],
       ['~~a~~', '[U+007E][U+007E]a[U+007E][U+007E]'],
       ['_a_', '[U+005F]a[U+005F]'],
+      // One alone counts too, since its pair can stand in other words of the same answer.
+      ['a*b', 'a[U+002A]b'],
+      ['a~~b', 'a[U+007E][U+007E]b'],
+      ['a _b', 'a [U+005F]b'],
+      ['a&quot;b', 'a[U+0026]quot;b'],
+      ['a&#34;b', 'a[U+0026]#34;b'],
+      ['a&#x22;b', 'a[U+0026]#x22;b'],
+      ['a\\b', 'a[U+005C]b'],
       // A marker's own bracket never becomes a link's words.
       ['`(a)', '[U+0060][U+0028]a)'],
       ['\u202e((a)', '[U+202E][U+0028][U+0028]a)'],

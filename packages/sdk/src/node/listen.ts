@@ -5,6 +5,7 @@ import {
   type OrderDeclineRequest,
   offerItemOf,
   type ReasonCode,
+  shownText,
 } from '@avow-finance/spec'
 import { loadRequestItem } from '../sandbox/connect.js'
 import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
@@ -237,7 +238,7 @@ export function stopLines(
     if (quoted.length > 0) {
       lines.push(
         `${quoted.length} ${plural(quoted.length, 'quote waits', 'quotes wait')} for the buyer to fund. A listener has to be running to accept once one is funded.`,
-        ...quoted.map((q) => `  ${q.orderId} for ${q.item}, until ${when(q.until)}`),
+        ...quoted.map((q) => `  ${q.orderId} for ${shownText(q.item)}, until ${when(q.until)}`),
       )
     }
     if (owed.length > 0) {
@@ -245,7 +246,7 @@ export function stopLines(
         `${owed.length} accepted ${plural(owed.length, 'commitment stands', 'commitments stand')}, and stopping the listener changes none of them. Deliver each by its deadline.`,
         ...owed.map(
           (o) =>
-            `  ${o.orderId} for ${o.item}${o.deliverBy === null ? '' : `, deliver by ${when(o.deliverBy)}`}`,
+            `  ${o.orderId} for ${shownText(o.item)}${o.deliverBy === null ? '' : `, deliver by ${when(o.deliverBy)}`}`,
         ),
       )
     }

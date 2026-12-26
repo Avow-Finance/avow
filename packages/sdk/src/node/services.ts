@@ -298,7 +298,7 @@ function jobOfferSentences(v: JobOfferVersion): string[] {
       /\.\.$/,
       '.',
     ),
-    `${formatUsd(v.price)} a job, run on ${count(gpus, gpu)} in ${region}.`,
+    `${formatUsd(v.price)} a job, run on ${count(gpus, shownText(gpu))} in ${shownText(region)}.`,
     `Work starts ${span(r.startAfter)} after the order and is delivered within ${span(r.turnaround)} of the start, and the supplier takes up to ${count(r.dailyCapacity, 'job')} a day.`,
     r.gracePeriod === 0n
       ? 'The buyer hands over the inputs by the start.'

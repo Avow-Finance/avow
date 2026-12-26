@@ -4,6 +4,7 @@ import {
   quotedText,
   type ServiceOfferVersion,
   serviceOfferQuote,
+  shownText,
   type TestSeller,
 } from '@avow-finance/spec'
 import type { SandboxAgent } from '../sandbox/agent.js'
@@ -36,7 +37,7 @@ export interface FirstDealDeps {
 export function firstDealIntro(seller: TestSeller, offer: ServiceOfferVersion): string[] {
   const quote = serviceOfferQuote(offer, 1)
   return [
-    `Your agent orders one unit of the item ${quotedText(offer.item.name)} from ${seller.name}, ${seller.businessId}. It's a test business Avow runs in the sandbox, no check has verified it, and nothing it sells is delivered or billed.`,
+    `Your agent orders one unit of the item ${quotedText(offer.item.name)} from ${shownText(seller.name)}, ${seller.businessId}. It's a test business Avow runs in the sandbox, no check has verified it, and nothing it sells is delivered or billed.`,
     `The order's price is ${formatUsd(quote.total)}, which a test seller never bills. It reserves ${formatUsd(quote.reserve)} of test dollars in your business's own lock, which backs only the charges the offer names and comes back by the release date unless the seller reports one.`,
     `If your agent's mandate doesn't name ${seller.businessId}, your agent asks your administrator to name it, and you approve or decline in the console with your passkey. This scenario approves nothing. It runs on Tempo's Moderato testnet, and nothing moves real money.`,
   ]
@@ -89,7 +90,7 @@ export async function runFirstDeal(d: FirstDealDeps): Promise<TryEnd> {
   log(
     left
       ? `The order passes your agent's check. Picking up order ${left.orderId}, sent before this agent stopped.`
-      : `The order passes your agent's check. Ordering from ${seller.name}.`,
+      : `The order passes your agent's check. Ordering from ${shownText(seller.name)}.`,
   )
   const outcome = await d.services.buy({
     ...(left ? { resume: left.orderId } : { offer, quantity: 1, newPurchase: newPurchaseId() }),

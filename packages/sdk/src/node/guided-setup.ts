@@ -138,7 +138,7 @@ function questions(selling: Selling): Question[] {
       ask:
         name === null
           ? 'What may your agent sell? Type every for every job, or name the one kind of work'
-          : `What may your agent sell? Type item for "${name}" alone, or every for every ${kind}`,
+          : `What may your agent sell? Type item for ${quotedText(name)} alone, or every for every ${kind}`,
     },
     {
       key: 'lowest_price',
@@ -229,7 +229,7 @@ const READ = {
     }
     return sells === 'item' || sells === named
       ? { value: named }
-      : { error: `Type item for "${named}" alone, or every.` }
+      : { error: `Type item for ${quotedText(named)} alone, or every.` }
   },
   lowest_price: (v: unknown) => dollars(v, 'the lowest price'),
   per_day: (v: unknown): Read<number> => {

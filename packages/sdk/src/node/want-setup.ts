@@ -20,6 +20,7 @@ import {
   setupAskedWordsJson,
   setupBookingLapse,
   setupOptionFacts,
+  shownText,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import type { JsonFacts } from '../json-facts.js'
@@ -215,7 +216,8 @@ const bookingWords = (want: Want, item: string) =>
 const agentAloud = (label: string) => (label === UNNAMED_AGENT ? UNNAMED_AGENT : quotedText(label))
 
 /** The seller as a person hears it said aloud, a test seller by the name the sandbox lists. */
-const sellerAloud = (c: WantCandidate) => (c.testBusiness ? c.supplier.name : sellerWords(c))
+const sellerAloud = (c: WantCandidate) =>
+  c.testBusiness ? shownText(c.supplier.name) : sellerWords(c)
 
 /** The caps a buyer's mandate holds, in as few words as say them exactly. */
 const capsWords = (b: SetupBuyer, amount: (micros: bigint) => string = formatUsd) =>

@@ -141,17 +141,28 @@ export function markedPieces(v: string): string[] {
 export const markedUnplain = (v: string): string => markedPieces(v).join('')
 
 /**
- * Whether a chat that renders Markdown would act on a character in someone's words, from what
- * stands before and after it: one that starts an HTML tag, a code span or a link's address, or makes
- * a web or email address it would link by itself. An address is one with its scheme, with `www.` or
- * with a path after its domain. A domain alone, such as Booking.com, reads as the name it often is.
+ * Whether Markdown or HTML gives a character in someone's words a meaning, from what stands before
+ * and after it. Styling is read from one character alone, since the one it pairs with can stand in
+ * words from somewhere else in the same answer, such as the same name said again. So an asterisk, a
+ * tilde, a backtick and a backslash always count, and an underscore counts unless it's inside a
+ * word, where it styles nothing. An address is one with its scheme, with `www.` or with a path after
+ * its domain. A domain alone, such as Booking.com, reads as the name it often is.
  */
-function isLive(ch: string, before: string, after: string): boolean {
+function hasMeaning(ch: string, before: string, after: string): boolean {
   switch (ch) {
+    case '*':
+    case '~':
     case '`':
+    case '\\':
       return true
+    case '_':
+      return !(/[\p{L}\p{N}]$/u.test(before) && /^[\p{L}\p{N}]/u.test(after))
     case '<':
       return /^[a-z/!?]/i.test(after)
+    case '&':
+      return /^(#\d+|#x[\da-f]+|[a-z][a-z\d]*);/i.test(after)
+    case '!':
+      return after.startsWith('[')
     case ':':
       return before.endsWith(']')
     case '/':
@@ -168,37 +179,22 @@ function isLive(ch: string, before: string, after: string): boolean {
   }
 }
 
-/** A character that styles the words between two of it, where the text holds such a pair. */
-const STYLES: [string, RegExp][] = [
-  ['*', /\*(?=[^\s*])[\s\S]*?[^\s]\*/],
-  ['~', /~(?=[^\s~])[\s\S]*?[^\s]~/],
-  ['_', /(?:^|[^\p{L}\p{N}])_(?=\S)[\s\S]*?\S_(?![\p{L}\p{N}])/u],
-]
-
 /**
  * Words another party wrote, as an answer shows them. Each character `unplainMarks` finds and each
- * one that would make a link, a tag or styling of the words is its code point in brackets, so a
- * chat that renders Markdown shows them as words alone. Nothing is escaped, so a terminal and a page
- * show the same text, and a name with no such character comes back as it is. It's only for showing.
- * Compare, sign and hash the text itself.
+ * one Markdown or HTML gives a meaning to is its code point in brackets, so a chat that renders
+ * either shows them as words alone. Nothing is escaped, so a terminal and a page show the same text,
+ * and a name with no such character comes back as it is. It's only for showing. Compare, sign and
+ * hash the text itself.
  */
 export function shownText(v: string): string {
-  // The markers can put a character that styles beside a bracket, so pairs are read in what shows.
-  const shown = marking(v, [])
-  const styles = STYLES.filter(([, pair]) => pair.test(shown)).map(([ch]) => ch)
-  return styles.length === 0 ? shown : marking(v, styles)
-}
-
-/** `v` with each character that isn't plain, is live or is one of `styles` as its code point. */
-function marking(v: string, styles: string[]): string {
   const unplain = new Set(unplainMarks(v).map((m) => m.at))
   let shown = ''
   let index = 0
   for (const [i, ch] of Array.from(v).entries()) {
     // A marker ends in a bracket too, so a parenthesis after one would make a link of the marker.
     const opens = ch === '(' && shown.endsWith(']')
-    const live = isLive(ch, v.slice(0, index), v.slice(index + ch.length))
-    const marked = unplain.has(i + 1) || styles.includes(ch) || opens || live
+    const meant = hasMeaning(ch, v.slice(0, index), v.slice(index + ch.length))
+    const marked = unplain.has(i + 1) || opens || meant
     shown += marked ? `[${codePointName(ch.codePointAt(0) as number)}]` : ch
     index += ch.length
   }
@@ -210,3 +206,23 @@ function marking(v: string, styles: string[]): string {
  * can then neither end the quotes early, break the line, reorder what follows, nor become a link.
  */
 export const quotedText = (v: string): string => `"${shownText(v)}"`
+
+/**
+ * A value as JSON inside an answer's text, for an agent to pass on exactly. Each character
+ * `shownText` would mark is written as JSON's own escape for it instead, so the value reads back the
+ * same and a chat that renders the answer makes nothing of it. The value has to be one JSON carries.
+ */
+export function shownJson(value: unknown): string {
+  const json = JSON.stringify(value)
+  let shown = ''
+  let index = 0
+  for (const ch of json) {
+    const [before, after] = [json.slice(0, index), json.slice(index + ch.length)]
+    // A backslash is JSON's own here, and starts the escape after it.
+    const meant =
+      ch !== '\\' && (hasMeaning(ch, before, after) || (ch === '(' && /]$/.test(before)))
+    shown += meant ? `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}` : ch
+    index += ch.length
+  }
+  return shown
+}

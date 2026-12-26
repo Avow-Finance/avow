@@ -33,6 +33,7 @@ import {
   type ServiceOrder,
   sellerMandateTermsJson,
   serviceOfferQuote,
+  shownJson,
   shownText,
   TEST_BUSINESS_LABEL,
   toWire,
@@ -839,7 +840,7 @@ export function mcpAgentOn(host: McpHost) {
     if (answer.passes) {
       return {
         text: [
-          `Booking ${usd(reserve)} with ${supplier} for ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
+          `Booking ${usd(reserve)} with ${supplier} for ${count} ${shownText(gpu)} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
           leftNowSentence(amounts),
           `Its price comes to ${usd(amounts.price)} at the supplier's rate, paid outside the lock.`,
           priceLimitSentence(amounts.pricePerCommitment?.limit ?? null),
@@ -902,7 +903,7 @@ export function mcpAgentOn(host: McpHost) {
       return {
         text: [
           ...bookedHeadLines(head),
-          `It holds ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} with ${supplier}.`,
+          `It holds ${count} ${shownText(gpu)} for ${hours} hour${hours === 1 ? '' : 's'} with ${supplier}.`,
           accepted === true
             ? 'The supplier checked the commitment and accepted it on the lock.'
             : accepted === false
@@ -1586,7 +1587,7 @@ export function mcpAgentOn(host: McpHost) {
             ? `Guided setup of the seller's mandate comes next: call ${GUIDED_TOOL} with an empty guided, and it names each answer to ask your person for. Once the mandate is signed, hand the buyer's agent the offer below`
             : "Hand the buyer's agent the offer below"
         }, whole, and it orders from it with its order tool. Call orders to see what comes, and sell to quote and accept.`,
-        JSON.stringify(toWire(version)),
+        shownJson(toWire(version)),
       ].join(' '),
       structured: shared(version),
       isError: false,
@@ -1604,7 +1605,7 @@ export function mcpAgentOn(host: McpHost) {
                 [
                   `Offer ${offerIdOf(v)}.`,
                   ...offerSentences(v, bargains()),
-                  JSON.stringify(toWire(v)),
+                  shownJson(toWire(v)),
                 ].join(' '),
               )
               .join('\n'),
@@ -1735,7 +1736,7 @@ export function mcpAgentOn(host: McpHost) {
               [
                 `Offer ${offerVersionId(v)}.`,
                 ...offerSentences(v, bargains()),
-                JSON.stringify(toWire(v)),
+                shownJson(toWire(v)),
               ].join(' '),
             ),
           ].join('\n'),
