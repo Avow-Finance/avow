@@ -145,7 +145,7 @@ The administrator approves by having the root key sign the `HumanApproval` that 
 - **Approved means the booking can be funded.** The agent sends the stored `HumanApproval` with its reserve request, and Avow's reserve check takes it only for that reserve, once, and marks the request `active` in the same step that records it as used.
 - **It lapses at the first of three moments.** The supplier's agreement expires, the acceptance deadline comes within `BOOKING_ACCEPT_MARGIN` (five minutes), or an hour passes from the approval. `bookingApprovalLapse` and `bookingApprovalExpiry` give them, and the request itself waits for a decision no longer than that.
 - **It widens nothing.** Avow's API runs every limit before it reads the approval, the lock holds the caps Avow signed into its approval, and the keychain holds what's left of the key's daily limit when the reserve is funded. A booking over any of them is refused with or without a person's approval.
-- **It counts as an ask.** An ask to approve one booking counts toward the agent's ten asks a day, and for a day after a decline the agent can't ask about a booking with the same supplier whose reserve is at or above the declined one. A smaller reserve, or another supplier, can still be asked about. `bookingDeclineHolds` says which asks a decline holds back.
+- **It counts as an ask.** An ask to approve one booking counts toward the agent's ten asks a day, and for a day after a decline the agent can't ask about a booking with the same supplier whose reserve is at or above the declined one, or whose price is above it. A booking with a smaller reserve and no higher a price, or another supplier, can still be asked about. `bookingDeclineHolds` says which asks a decline holds back.
 
 ### Orders from a seller's agent
 
@@ -200,7 +200,7 @@ A request is never a way to wear an administrator down, so Avow limits how agent
 - An ask identical to one already waiting is answered with that request.
 - A different ask of the same kind while one waits is refused with `approval_request.already_waiting`. For suppliers, that's per supplier.
 - An agent asks one business for at most ten changes a day, refused after with `approval_request.asks_exhausted`. An ask to approve one booking counts toward the ten. Asking for agent authority isn't counted.
-- After a decline the agent waits a day before asking the same again, refused meanwhile with `approval_request.cooling_down`. For one booking, the same means a booking with the same supplier and a reserve at or above the declined one.
+- After a decline the agent waits a day before asking the same again, refused meanwhile with `approval_request.cooling_down`. For one booking, the same means a booking with the same supplier and a reserve at or above the declined one, or a price above it.
 - The business decides which changes its agents may ask for with `POST /v1/sandbox/approval-policy`, signed by its root key, and reads it back at `POST /v1/sandbox/approval-policy/current`. A business that never set one lets its agents ask for every change and for one booking, and asking for agent authority is always open.
 
 ## Reading requests

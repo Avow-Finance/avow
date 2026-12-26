@@ -153,7 +153,8 @@ export const APPROVAL_EXECUTION_WINDOWS: { readonly [K in ApprovalKind]: bigint 
 /**
  * How long after a decline an agent waits before it can ask the same again, in seconds. The same
  * means the same kind, and for a supplier, the same supplier. For one booking it's a booking with
- * the same supplier and a reserve at or above the declined one, as `bookingDeclineHolds` says.
+ * the same supplier and a reserve at or above the declined one, or a price above it, as
+ * `bookingDeclineHolds` says.
  */
 export const APPROVAL_DECLINE_COOLDOWN = DAY
 
