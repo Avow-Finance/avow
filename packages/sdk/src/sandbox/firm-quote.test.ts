@@ -5,6 +5,7 @@ import {
   type FirmQuoteAsk,
   type FirmQuoteAskStanding,
   firmQuoteProblem,
+  formatUsd,
   SERVICE_CATEGORY,
   type SellerMandate,
   type ServiceOfferVersion,
@@ -27,6 +28,7 @@ import { holdSale, SellerMandateRefusal, type SellerStanding } from './seller-ma
 import { memoryStore } from './store.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import type { Want } from './want.js'
+import { bargainPrices } from './want-opening.js'
 import { chooseForSetup, type WantSetupChoice, type WantSetupDeps } from './want-setup.js'
 
 const usd = (d: number) => BigInt(Math.round(d * 1_000_000))
@@ -76,6 +78,11 @@ const want: Want = {
   maxTotal: dollars(400),
   offsetMinutes: 540,
 }
+
+const SECRET: Hex = `0x${'5e'.repeat(32)}`
+/** Where the agent opens for this want, a unit and in all, under the folder's secret. */
+const OPENING = bargainPrices(listed, want, SECRET).opening
+const OPENED_AT = OPENING * 192n
 
 const TESTNET: SetupCeilings = {
   capPerCommitment: dollars(3000),
@@ -230,6 +237,7 @@ function deps(
     payeeOf: async () => PAYEE,
     signingKeyOf: async () => o.key ?? signing.address,
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}` as Hex,
+    bargainSecret: async () => SECRET,
     ...(asker ? { firmQuote: async () => asker } : {}),
   } satisfies WantSetupDeps
 }
@@ -249,14 +257,26 @@ const SETUP = {
 }
 
 describe('a firm quote before the passkey', () => {
-  it('runs the demo: $2.20 listed, $1.76 opening, $2.00 quoted, $384, and one booking at those terms', async () => {
+  it('shows no seller the budget, however far over it the listing is', async () => {
+    // A listing over 1.25 times the budget once had the ask open at the budget itself.
+    for (const unitPrice of [usd(2.2), usd(2.8), usd(9)]) {
+      const asker = through(seller())
+      await chooseForSetup(deps(asker, { offer: { ...listed, unitPrice } }), want, draft)
+      expect(asker.asked.map((a) => a.unitPrice)).toEqual([OPENING])
+      expect(OPENING * 192n).toBeLessThanOrEqual((want.maxTotal * 8n) / 10n)
+    }
+  })
+
+  it('runs the demo: $2.20 listed, an opening under the budget, $2.00 quoted, $384, and one booking at those terms', async () => {
     const side = seller()
     const asker = through(side)
     const choice = proposed(await chooseForSetup(deps(asker), want, draft))
 
-    // The agent opened at 80% of the listing, $1.76 an hour, below the budget's $2.08.
+    // The agent opened at 75% to 80% of the budget's $2.08 an hour, and never at the budget.
+    expect(OPENING).toBeGreaterThanOrEqual(usd(1.55))
+    expect(OPENING).toBeLessThanOrEqual(usd(1.66))
     expect(asker.asked).toHaveLength(1)
-    expect(asker.asked[0]?.unitPrice).toBe(usd(1.76))
+    expect(asker.asked[0]?.unitPrice).toBe(OPENING)
     expect(asker.asked[0]?.quantity).toBe(192)
     // The seller's rule countered halfway, held at its accept-at price, $2.00.
     const answered = side.answers[0]
@@ -267,7 +287,7 @@ describe('a firm quote before the passkey', () => {
 
     expect(choice.firmQuote).toEqual({
       outcome: 'agreed',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       agreed: dollars(384),
       unitPrice: usd(2),
     })
@@ -358,12 +378,12 @@ describe('a firm quote before the passkey', () => {
     const answer = vi.spyOn(side.deps, 'answer')
     const choice = proposed(await chooseForSetup(deps(through(side, {})), want, draft))
     expect(answer).not.toHaveBeenCalled()
-    expect(choice.firmQuote).toEqual({ outcome: 'no_answer', opening: usd(337.92) })
+    expect(choice.firmQuote).toEqual({ outcome: 'no_answer', opening: OPENED_AT })
     expect(choice.booked).toBeNull()
     expect(choice.proposal.booking).toBeUndefined()
     const relay = relayLines(choice, want, SETUP)
     expect(relay[0]).toBe(
-      'This agent asked Tinderbrook Compute (test business) for a firm price, opening at $337.92, and had no answer in time, so nothing is agreed yet and this setup approves no booking.',
+      `This agent asked Tinderbrook Compute (test business) for a firm price, opening at ${formatUsd(OPENED_AT)}, and had no answer in time, so nothing is agreed yet and this setup approves no booking.`,
     )
     expect(relay.join(' ')).not.toContain('agreed $')
   })
@@ -373,7 +393,7 @@ describe('a firm quote before the passkey', () => {
     const ask = {
       offer: listed,
       quantity: 192,
-      unitPrice: usd(1.76),
+      unitPrice: OPENING,
       leadTime: HOUR,
       builtAt: NOW,
       commitmentId: `0x${'01'.repeat(32)}` as Hex,
@@ -406,7 +426,7 @@ describe('a firm quote before the passkey', () => {
     expect(side.answers).toEqual([{ decline: 'counterparty.not_eligible' }])
     expect(choice.firmQuote).toEqual({
       outcome: 'declined',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       reason: 'counterparty.not_eligible',
     })
     expect(choice.booked).toBeNull()
@@ -429,7 +449,7 @@ describe('a firm quote before the passkey', () => {
     const choice = proposed(await chooseForSetup(deps(through(side, policy)), want, draft))
     expect(choice.firmQuote).toEqual({
       outcome: 'over_budget',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       quoted: usd(412.8),
     })
     expect(choice.booked).toBeNull()
@@ -445,7 +465,7 @@ describe('a firm quote before the passkey', () => {
       ask: async () => ({ kind: 'unavailable' }),
     }
     const choice = proposed(await chooseForSetup(deps(asker), want, draft))
-    expect(choice.firmQuote).toEqual({ outcome: 'unavailable', opening: usd(337.92) })
+    expect(choice.firmQuote).toEqual({ outcome: 'unavailable', opening: OPENED_AT })
     expect(choice.booked).toBeNull()
   })
 
@@ -456,7 +476,7 @@ describe('a firm quote before the passkey', () => {
       ask: async () => ({ kind: 'not_answering' }),
     }
     const choice = proposed(await chooseForSetup(deps(asker), want, draft))
-    expect(choice.firmQuote).toEqual({ outcome: 'not_answering', opening: usd(337.92) })
+    expect(choice.firmQuote).toEqual({ outcome: 'not_answering', opening: OPENED_AT })
     expect(choice.booked).toBeNull()
     expect(relayLines(choice, want, SETUP)[0]).toContain("doesn't answer firm price asks")
   })
@@ -470,14 +490,14 @@ describe('a firm quote before the passkey', () => {
     const choice = proposed(await chooseForSetup(deps(asker), want, draft))
     expect(choice.firmQuote).toEqual({
       outcome: 'ask_refused',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       reason: 'offer.unknown',
     })
     expect(choice.booked).toBeNull()
     expect(choice.proposal.booking).toBeUndefined()
     const relay = relayLines(choice, want, SETUP)
     expect(relay[0]).toBe(
-      'This agent asked Tinderbrook Compute (test business) for a firm price, opening at $337.92, and Avow refused the ask before Tinderbrook Compute (test business) saw it, with offer.unknown (Avow holds no listing of that offer version for this business), so nothing is agreed yet and this setup approves no booking.',
+      `This agent asked Tinderbrook Compute (test business) for a firm price, opening at ${formatUsd(OPENED_AT)}, and Avow refused the ask before Tinderbrook Compute (test business) saw it, with offer.unknown (Avow holds no listing of that offer version for this business), so nothing is agreed yet and this setup approves no booking.`,
     )
     expect(relay.join(' ')).not.toContain('no answer')
   })
@@ -491,7 +511,7 @@ describe('a firm quote before the passkey', () => {
     const choice = proposed(await chooseForSetup(deps(asker), want, draft))
     expect(choice.firmQuote).toEqual({
       outcome: 'refused',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       reason: 'firm_quote.mismatch',
     })
     expect(choice.booked).toBeNull()
@@ -508,7 +528,7 @@ describe('a firm quote before the passkey', () => {
     const choice = proposed(await chooseForSetup(deps(tampered), want, draft))
     expect(choice.firmQuote).toEqual({
       outcome: 'refused',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       reason: 'firm_quote.signature_invalid',
     })
     expect(choice.booked).toBeNull()
@@ -558,7 +578,7 @@ describe('a firm quote before the passkey', () => {
     expect('quote' in (side.answers[0] ?? {})).toBe(true)
     expect(choice.firmQuote).toEqual({
       outcome: 'refused',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       reason: 'booking.delivery_late',
     })
     // No booking is approved, and the setup still carries the person's ask for its page.
@@ -578,7 +598,7 @@ describe('a firm quote before the passkey', () => {
     // the setup's own check of the booking refuses first.
     expect(choice.firmQuote).toEqual({
       outcome: 'refused',
-      opening: usd(337.92),
+      opening: OPENED_AT,
       reason: 'setup.terms_invalid',
     })
     expect(choice.booked).toBeNull()
@@ -589,7 +609,7 @@ describe('a firm quote before the passkey', () => {
     const ask = {
       offer: { ...listed, unitPrice: usd(2.5) },
       quantity: 192,
-      unitPrice: usd(1.76),
+      unitPrice: OPENING,
       leadTime: HOUR,
       builtAt: NOW,
       commitmentId: `0x${'01'.repeat(32)}` as Hex,

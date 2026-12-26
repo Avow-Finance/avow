@@ -27,7 +27,6 @@ import {
   bargainSecret,
   budgetUnitPrice,
   OPENING_BPS,
-  openingPrice,
   opensPrice,
   priceStep,
 } from './want-opening.js'
@@ -259,15 +258,12 @@ describe('where a buying agent opens a bargain for a want', () => {
     expect(await bargainSecret(b)).not.toBe(kept)
   })
 
-  it('asks a firm quote at 80% of the listing in whole cents, never above the budget’s unit price', () => {
+  it('reads the budget a unit in the listing’s own step', () => {
     expect(OPENING_BPS).toBe(8_000n)
     expect(opensPrice(h100)).toBe(true)
     // $400 for 192 units is $2.0833 a unit, $2.08 in whole cents.
     expect(priceStep(h100.unitPrice)).toBe(10_000n)
     expect(budgetUnitPrice(h100, want)).toBe(dollars(2.08))
-    expect(openingPrice(h100, want)).toBe(dollars(1.76))
-    // A budget under 80% of the listing caps the opening at the budget.
-    expect(openingPrice(h100, { ...want, maxTotal: dollars(300) })).toBe(dollars(1.56))
     const { negotiation: _open, ...fixed } = h100
     expect(opensPrice(fixed)).toBe(false)
   })
@@ -387,11 +383,8 @@ describe('a buying agent bargaining for an item under a dollar', () => {
     expect(priceStep(5_000n)).toBe(10n)
     expect(priceStep(50n)).toBe(1n)
     expect(priceStep(1n)).toBe(1n)
-    // $18 for 1,000 calls is 1.8 cents a call, and the agent opens at 1.6 cents, 80% of 2 cents.
+    // $18 for 1,000 calls is 1.8 cents a call.
     expect(budgetUnitPrice(call, calls)).toBe(18_000n)
-    expect(openingPrice(call, calls)).toBe(16_000n)
-    // A $12 budget opens at 1.2 cents against the 2-cent listing.
-    expect(openingPrice(call, { ...calls, maxTotal: dollars(12) })).toBe(12_000n)
     // $18.0049 is 1.80049 cents a call, rounded down to the hundredth of a cent.
     expect(budgetUnitPrice(call, { ...calls, maxTotal: 18_004_900n })).toBe(18_000n)
   })
