@@ -14,7 +14,7 @@ A setup is an approval request of the kind `setup`, so it has the same record, t
 
 | Part | What it holds |
 | --- | --- |
-| `business` | The legal name, plain text of at most 120 characters, and the country as two capital letters, each only when the person gave it, as [A business the person hasn't named](#a-business-the-person-hasnt-named) says |
+| `business` | The legal name, plain text of at most 120 characters, and the country as the two capital letters ISO 3166-1 gives it, such as `GB` for the United Kingdom, each only when the person gave it, as [A business the person hasn't named](#a-business-the-person-hasnt-named) says |
 | `label` | The name the person sees for the agent, held to the same rule as `connect` |
 | `chainId` | The network the setup is for. Avow takes a setup only for its own chain |
 | `buyer` | A buyer's mandate: the suppliers, the most per commitment, the most reserved at once, an optional limit over a rolling period and the end date, or null |

@@ -2,6 +2,7 @@ import {
   AGENT_LABEL_RULE,
   agentLabelOf,
   agentLabelProblem,
+  COUNTRY_RULE,
   describeReason,
   formatUsd,
   lengthOf,
@@ -177,8 +178,7 @@ export function readWantDraft(
   const business = readDraftBusiness(args.business_name, args.country)
   if (!business.success) {
     return {
-      error:
-        'business_name has to be the business name on one line of plain text, and country two capital letters such as JP',
+      error: `business_name has to be the business name on one line of plain text, and country ${COUNTRY_RULE}`,
     }
   }
   const named = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : null

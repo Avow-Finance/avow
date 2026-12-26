@@ -1,4 +1,5 @@
 import {
+  COUNTRY_RULE,
   describeReason,
   SETUP_CATEGORIES,
   type SellerMandateTerms,
@@ -192,7 +193,7 @@ export function readSetupInput(
   const business = readDraftBusiness(args.businessName, args.country)
   if (!business.success) {
     throw new RangeError(
-      'businessName has to be the business name on one line of plain text, and country two capital letters such as JP',
+      `businessName has to be the business name on one line of plain text, and country ${COUNTRY_RULE}`,
     )
   }
   if (typeof args.name !== 'string' || args.name.trim() === '') {

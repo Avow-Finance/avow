@@ -221,6 +221,16 @@ describe("a setup's ask", () => {
     expect(hashOf({})).not.toBe(hashOf(terms.business))
   })
 
+  it('takes no country off the list, and still reads a request held from before it', () => {
+    for (const country of ['ZZ', 'UK', 'EU']) {
+      const business = { legalName: 'Acme Robotics', country }
+      const asked = { ...ask, terms: toWire({ ...terms, business }) }
+      expect(setupAskJson.safeParse(asked).success, country).toBe(false)
+      const held = parseApprovalRequest(toWire({ ...request, terms: { ...terms, business } }))
+      expect(held.ok, country).toBe(true)
+    }
+  })
+
   it("keeps the name and country required beside a seller's mandate", () => {
     const sells = (business: object) =>
       setupAskJson.safeParse({
@@ -383,6 +393,20 @@ describe('what the person approves', () => {
     expect(setupApprovedProblem(terms, renamed, checks)).toBeNull()
     const broken = { ...approved, buyer: { ...buyer, capPerCommitment: 0n } }
     expect(setupApprovedProblem(terms, broken, checks)?.code).toBe('setup.terms_invalid')
+  })
+
+  it('takes no country off the list, and still reads an approval kept from before it', () => {
+    for (const country of ['ZZ', 'UK', 'EU']) {
+      const named = { ...approved, business: { ...approved.business, country } }
+      expect(setupApprovedProblem(terms, named, checks), country).toEqual({
+        code: 'setup.terms_invalid',
+        detail:
+          "The business's country has to be two capital letters that name a country, such as JP, or GB for the United Kingdom",
+      })
+      expect(setupApprovedJson.safeParse(toWire(named)).success, country).toBe(true)
+    }
+    const british = { ...approved, business: { ...approved.business, country: 'GB' } }
+    expect(setupApprovedProblem(terms, british, checks)).toBeNull()
   })
 
   it('names the business and its country, whatever the agent left out', () => {
