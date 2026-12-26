@@ -493,6 +493,24 @@ describe('asking for several changes to a mandate at once', () => {
     expect(refusal).toMatchObject({ reason: 'mandate_change.over_ceiling' })
   })
 
+  it('sets, moves and drops the price it asks above, naming who holds it', () => {
+    const rows = (current: Mandate, approvalAbovePrice: bigint | null) => {
+      const reasons = { approvalAbovePrice: 'You asked for it' }
+      const ask = mandateChangeAsk(current, { approvalAbovePrice, reasons }, at)
+      return changeWords({ kind: 'mandate_change', terms: ask.terms } as never).rows[0]
+    }
+    const label = 'Asks you above a price'
+    const above = (usd: string) => `Above ${usd} a booking, held by the SDK and Avow`
+    const asking = { ...held, approvalAbovePrice: 400_000_000n } as Mandate
+    expect(rows(held, 400_000_000n)).toEqual({ label, before: 'Never', after: above('$400') })
+    expect(rows(asking, 250_000_000n)).toEqual({
+      label,
+      before: above('$400'),
+      after: above('$250'),
+    })
+    expect(rows(asking, null)).toEqual({ label, before: above('$400'), after: 'Never' })
+  })
+
   it('expands all test sellers from the sandbox list, and refuses where it lists none', () => {
     const sellers = {
       listed: true as const,

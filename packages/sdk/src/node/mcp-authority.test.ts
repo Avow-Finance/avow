@@ -27,12 +27,14 @@ async function agentWith(
   /** What Avow answers when it's asked what it counts, or no such route when left out. */
   count?: () => Response,
   oneTimeLimit?: bigint,
+  askAbove?: bigint,
 ) {
   const made = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
     categories: ['compute'],
     ...(approvalRule ? { approvalRule } : {}),
     ...(oneTimeLimit === undefined ? {} : { oneTimeLimit }),
+    ...(askAbove === undefined ? {} : { askAbove }),
   })
   const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-authority-'))
   const text = await made.store.read('agent')
@@ -127,6 +129,21 @@ describe('what authority says about asking before a booking', () => {
     // has a sentence of its own before it.
     const ask = answer.text.slice(answer.text.indexOf('Its mandate asks'))
     expect(ask).not.toMatch(/price|spending/i)
+  })
+
+  it('names the price above which it asks, and the two layers that hold it', async () => {
+    const answer = await (await agentWith(undefined, undefined, undefined, dollars(400))).call(
+      'authority',
+      {},
+    )
+    expect(answer.structured.askBefore).toEqual({
+      kind: 'never',
+      reserveAbove: null,
+      priceAbove: { limit: 400, enforcedBy: ['sdk', 'avow'] },
+      words: 'Price above $400',
+    })
+    expect(answer.text).toContain('with the rule "Price above $400"')
+    expect(answer.text).toMatch(/hold it to that price, and no chain does\./)
   })
 
   it('says every booking when it asks about each one', async () => {

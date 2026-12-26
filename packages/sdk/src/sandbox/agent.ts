@@ -123,6 +123,7 @@ import {
   askForChange,
   bookingAsk,
   type MandateChangeInput,
+  MandateChangeRefused,
   mandateChangeAsk,
   namedChange,
   openModeAsk,

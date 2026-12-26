@@ -44,7 +44,8 @@ vi.mock('./mailbox-context.js', async (original) => {
   }
 })
 
-const quotedOrder = (caps?: Parameters<typeof orderOn>[1]) => orderOn(chain, caps)
+const quotedOrder = (caps?: Parameters<typeof orderOn>[1], askAbove?: bigint) =>
+  orderOn(chain, caps, askAbove)
 
 beforeEach(() => {
   chain.onLock = null
@@ -94,6 +95,25 @@ describe('an order the mandate hands to a person', () => {
     expect(w.seen.reserves).toHaveLength(1)
     const sent = w.seen.reserves[0] as { humanApproval?: { message: { nonce: string } } }
     expect(BigInt(sent.humanApproval?.message.nonce ?? '0')).toBe(BigInt(`0x${REQUEST}`))
+  })
+
+  it('asks above a price, and books by itself at exactly that price', async () => {
+    // The order is priced at $100 and reserves $50.
+    const asks = await quotedOrder(undefined, dollars(100) - 1n)
+    const asked = await asks.buying.buy({
+      resume: asks.orderId,
+      pollEvery: 1,
+      onStep: (s) => s.step === 'asked' && asks.decide('approved'),
+    })
+    expect(asked.ok).toBe(true)
+    expect(asks.seen.asks).toHaveLength(1)
+    expect(asks.seen.reserves[0]).toHaveProperty('humanApproval')
+
+    chain.onLock = null
+    const alone = await quotedOrder(undefined, dollars(100))
+    expect((await alone.buying.buy({ resume: alone.orderId, pollEvery: 1 })).ok).toBe(true)
+    expect(alone.seen.asks).toEqual([])
+    expect(alone.seen.reserves[0]).not.toHaveProperty('humanApproval')
   })
 
   it('reserves nothing when they decline, and ends the order', async () => {

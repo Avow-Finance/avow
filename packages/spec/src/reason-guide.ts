@@ -555,7 +555,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'approval.human_required': {
     area: 'mandate',
     happened:
-      "The mandate hands this reserve to the business's administrator, so the agent can't fund it by itself.",
+      "The mandate hands this booking to the business's administrator, for its price or its reserve, so the agent can't fund it by itself.",
     next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. A service order can't be asked about yet, so tell your person, since only the business's administrator changes the mandate's approval rule. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms.",
   },
   'approval.human_invalid': {

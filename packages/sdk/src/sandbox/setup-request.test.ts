@@ -138,6 +138,8 @@ function avow(
     budgets?: boolean
     /** Whether Avow says it takes a setup with no business name or country. */
     businessOptional?: boolean
+    /** Whether Avow says its pages show a price to ask above. */
+    askAbovePrice?: boolean
     /** The option the setup's page asks to refresh, said with every answer. */
     refreshes?: string
   } = {},
@@ -173,11 +175,12 @@ function avow(
     if (path === SANDBOX_PATHS.setupCeilings && o.ceilings) return json(wire(o.ceilings))
     if (
       path === SANDBOX_PATHS.setupChoices &&
-      (o.budgets !== undefined || o.businessOptional !== undefined)
+      (o.budgets !== undefined || o.businessOptional !== undefined || o.askAbovePrice !== undefined)
     ) {
       return json({
         budget: o.budgets ?? false,
         ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
+        ...(o.askAbovePrice === undefined ? {} : { askAbovePrice: o.askAbovePrice }),
       })
     }
     if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
@@ -308,6 +311,53 @@ function avow(
   }) as typeof globalThis.fetch
   return { fetch, asks, reads, heard, heardRefresh, refreshes, openAsks }
 }
+
+describe('a setup that asks above a price', () => {
+  const asking = (inPeriod: bigint) => ({
+    ...proposal,
+    buyer: proposal.buyer && {
+      ...proposal.buyer,
+      pricePeriodLimit: { amount: inPeriod, period: 7n * 86_400n },
+      approvalAbovePrice: 400_000_000n,
+    },
+    reasons: {
+      ...proposal.reasons,
+      buyer: proposal.reasons.buyer && {
+        ...proposal.reasons.buyer,
+        pricePeriodLimit: 'You said $1,200 a week',
+        approvalAbovePrice: 'You asked to hear about anything above $400',
+      },
+    },
+  })
+  const send = (world: ReturnType<typeof avow>, inPeriod = 1_200_000_000n) =>
+    setUpAvow({
+      proposal: asking(inPeriod),
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+    })
+
+  it('is sent where Avow says its pages show it', async () => {
+    const world = avow({ askAbovePrice: true })
+    await send(world)
+    expect(world.asks[0]?.body).toMatchObject({
+      terms: { buyer: { approvalAbovePrice: '400000000' } },
+    })
+  })
+
+  it('stops before anything is sent where Avow does not, or where it could never ask', async () => {
+    for (const says of [{ askAbovePrice: false }, {}, { budgets: true }]) {
+      const world = avow(says)
+      await expect(send(world)).rejects.toMatchObject({
+        reason: 'approval_request.kind_unavailable',
+      })
+      expect(world.asks).toHaveLength(0)
+    }
+    const world = avow({ askAbovePrice: true })
+    await expect(send(world, 400_000_000n)).rejects.toThrow(/could never ask you/)
+    expect(world.asks).toHaveLength(0)
+  })
+})
 
 describe("a setup that leaves out the business's name or country", () => {
   it('is sent as it is where Avow takes one, and is told by the name the page shows', async () => {

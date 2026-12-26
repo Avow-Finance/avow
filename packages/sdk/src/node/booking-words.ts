@@ -80,11 +80,11 @@ export type CardOption = {
  * administrator instead, and this is what's said when one arrives without their approval.
  */
 export const HANDED_TO_PERSON =
-  "Your mandate asks your administrator before a reserve this size, and this one wasn't put to them, so nothing was booked. A smaller reserve can pass, a GPU booking can be confirmed again to ask them, or your administrator can change the mandate."
+  "Your mandate asks your administrator before a booking this size, and this one wasn't put to them, so nothing was booked. A smaller booking can pass, a GPU booking can be confirmed again to ask them, or your administrator can change the mandate."
 
 /** What a card says of an option the mandate hands to the administrator. */
 export const ASKS_ADMINISTRATOR =
-  'Your mandate asks your administrator before a reserve this size. Confirming sends this one booking to them, and it is booked only once they approve it with their passkey. Their approval changes none of your limits.'
+  'Your mandate asks your administrator before a booking this size. Confirming sends this one booking to them, and it is booked only once they approve it with their passkey. Their approval changes none of your limits.'
 
 /**
  * What the agent says when a booking waits on the administrator: nothing is booked, where they

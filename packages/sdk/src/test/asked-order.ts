@@ -55,11 +55,15 @@ const draft = {
 export async function quotedOrder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
+  /** Asks above this price in place of the reserve, for an order priced at $100. */
+  askAbove?: bigint,
 ) {
   const buyer = await folderWithAgent(BUYER, {
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
-    approvalRule: { kind: 'above', amount: dollars(40) },
+    ...(askAbove === undefined
+      ? { approvalRule: { kind: 'above', amount: dollars(40) } }
+      : { askAbove }),
     ...(caps ? { caps } : {}),
   })
   const seller = await folderWithAgent(SELLER, {
