@@ -321,6 +321,21 @@ describe("the seller's thread step as sell takes it", () => {
     expect((await sellerThreadLines(mine)).lines[0]).toContain('is funded')
   })
 
+  it('tells the seller when the price they set is no longer used', async () => {
+    const mine = {
+      sells: true,
+      threadInbox: async () => [waiting],
+      sellThread: async (_: ThreadOrder, onStep: (step: unknown) => void) =>
+        onStep({ step: 'accepted', acceptedIn: null, standing }),
+      published: async () => [],
+      sellerStanding: async () => ({ state: 'missing' }),
+      keptAcceptAts: async () => [{ item: 'Transcript', acceptAt: 45_000_000n }],
+    } as unknown as SandboxServices
+    const answer = await sellThreadTool(mine, ORDER)
+    expect(answer?.text).toContain('The accept-at price you set for "Transcript" isn\'t used')
+    expect(answer?.text).not.toContain('45')
+  })
+
   it('says a decline as the buyer hears it, and the agent’s own reason apart', async () => {
     const mine = {
       sells: true,
@@ -421,7 +436,7 @@ describe("a bargained commitment's receipt", () => {
     expect(said).toContain('Receipt: ')
     expect(said).toContain('#receipt=')
     expect(said).toContain(
-      'Anyone with the link can open it. It leaves out the price, though the charge limits it shows can reveal it.',
+      'Anyone with the link can open it, and the charge limits it shows can reveal the price.',
     )
   })
 })

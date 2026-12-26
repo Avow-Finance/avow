@@ -5,6 +5,7 @@ import {
   type OrderDeclineRequest,
   offerItemOf,
   type ReasonCode,
+  shownText,
 } from '@avow-finance/spec'
 import { loadRequestItem } from '../sandbox/connect.js'
 import type { FirmQuoteOptInStep } from '../sandbox/firm-quote-opt-in.js'
@@ -237,7 +238,7 @@ export function stopLines(
     if (quoted.length > 0) {
       lines.push(
         `${quoted.length} ${plural(quoted.length, 'quote waits', 'quotes wait')} for the buyer to fund. A listener has to be running to accept once one is funded.`,
-        ...quoted.map((q) => `  ${q.orderId} for ${q.item}, until ${when(q.until)}`),
+        ...quoted.map((q) => `  ${q.orderId} for ${shownText(q.item)}, until ${when(q.until)}`),
       )
     }
     if (owed.length > 0) {
@@ -245,7 +246,7 @@ export function stopLines(
         `${owed.length} accepted ${plural(owed.length, 'commitment stands', 'commitments stand')}, and stopping the listener changes none of them. Deliver each by its deadline.`,
         ...owed.map(
           (o) =>
-            `  ${o.orderId} for ${o.item}${o.deliverBy === null ? '' : `, deliver by ${when(o.deliverBy)}`}`,
+            `  ${o.orderId} for ${shownText(o.item)}${o.deliverBy === null ? '' : `, deliver by ${when(o.deliverBy)}`}`,
         ),
       )
     }
@@ -804,7 +805,7 @@ export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string 
   }
   const kept = step.standing.kept?.message
   if (kept?.answers && step.standing.answers) {
-    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks here, from agents whose person has no business yet and from businesses whose person has a booking to approve. The agent answers each by its bargaining rule, and holds the price for such a business up to ten minutes."
+    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks here, from agents whose person has no business yet and from businesses whose person has a booking to approve. The agent answers each by its bargaining rule, and holds the price for such a business up to ten minutes. As of this release testnet doesn't send the asks from businesses yet."
   }
   if (kept?.answers) {
     return "Avow keeps this agent's signed opt-in but routes no firm quote asks here, since its signing key isn't the business's registered key or is revoked."

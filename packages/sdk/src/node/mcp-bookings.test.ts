@@ -267,7 +267,7 @@ describe('a booking made from what a person typed', () => {
       expect(done.structured).toMatchObject({ status: 'committed', choice: 2, offer: 'h100-firm' })
       // One line says what was reserved and with whom, then the receipt and the way to stop.
       expect(done.text).toMatch(
-        /^\$192 reserved with Avow's demo GPU supplier \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=test Anyone with the link can open it\. /,
+        /^\$192 reserved with Avow's demo GPU supplier \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=test Anyone with the link can open it, /,
       )
       expect(done.text).toContain(`Stop new commitments: ${funded.stop} Only your person can`)
       expect(done.structured).toMatchObject({

@@ -1,4 +1,4 @@
-import { quotedText } from '@avow-finance/spec'
+import { quotedText, shownText } from '@avow-finance/spec'
 
 /**
  * Reading the numbers out of a person's request: counts of things, lengths of time, totals stated
@@ -898,9 +898,10 @@ export function thingOf(what: string): string {
  * size takes none, as in "500 GB".
  */
 export function plainPlural(n: number, noun: string): string | null {
-  if (n === 1 || sizeUnitOf(noun) === noun.toLowerCase()) return `${numberWords(n)} ${noun}`
+  if (n === 1 || sizeUnitOf(noun) === noun.toLowerCase())
+    return `${numberWords(n)} ${shownText(noun)}`
   if (/(s|x|z|ch|sh|[^aeiou]y)$/i.test(noun) || !/[a-z0-9]$/i.test(noun)) return null
-  return `${numberWords(n)} ${noun}s`
+  return `${numberWords(n)} ${shownText(noun)}s`
 }
 
 /** `n` of what a want asks for, number included. */

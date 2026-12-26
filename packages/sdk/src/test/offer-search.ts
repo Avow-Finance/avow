@@ -60,13 +60,14 @@ export function searchAnswer(
   mandate: Hex,
   versions: readonly OfferVersion[],
   checkedAt = BigInt(Math.floor(Date.now() / 1000)),
+  name = 'Test Transcripts',
 ) {
   return wire(
     offerSearchResult({
       search,
       checkedAt,
       mandate,
-      eligible: versions.map((v) => offerMatch(search, v, 'Test Transcripts', checkedAt)),
+      eligible: versions.map((v) => offerMatch(search, v, name, checkedAt)),
       needingApproval: [],
     }),
   )

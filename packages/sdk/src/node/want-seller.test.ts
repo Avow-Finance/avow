@@ -235,8 +235,13 @@ describe('one sentence that names its seller', () => {
     // The first read after the reserve is slow, so the want stops waiting before the run ends. The
     // answer still says the reserve landed and gives the receipt.
     expect(m.held()).toBe(1)
-    expect(told.text).toContain('Booked with sandbox business "Practice GPU Co"')
-    expect(told.text).toMatch(/Receipt: https:\S+#receipt=/)
+    // It reads as a chat's few lines, with the bargained price beside the listed one.
+    expect(told.text).toContain('**Booked with sandbox business "Practice GPU Co"')
+    expect(told.text).toMatch(/, \$[\d.]+, down from \$422\.40\. Delivery is by /)
+    expect(told.text).toMatch(/\[Receipt\]\(https:\S+#receipt=/)
+    expect(told.text).not.toMatch(/Receipt: https:/)
+    // How the agent read the want comes at the end, for the model.
+    expect(told.text).toMatch(/This agent read the want this way\. 8 H100s × 24 hours/)
     expect(told.text).not.toContain('stands agreed')
     expect(told.structured).toMatchObject({
       status: 'booked',

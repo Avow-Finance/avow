@@ -151,7 +151,7 @@ describe('an offer in words', () => {
 
   it('says every rule that sets what a booking costs and reserves', () => {
     const words = offerSentences(offer).join(' ')
-    expect(words).toContain('Transcript from sandbox-seller.')
+    expect(words).toContain('"Transcript" from sandbox-seller.')
     expect(words).toContain('$50 a unit, up to 10 units a booking, delivered within 1 day')
     expect(words).toContain('20% for cancelling late and 50% for not being there to take delivery')
     expect(words).toContain("the reserve doesn't secure it")
@@ -161,6 +161,17 @@ describe('an offer in words', () => {
     expect(bookingSentence(offer, 2)).toBe(
       '2 units of "Transcript" from sandbox-seller costs $100 and reserves $50.',
     )
+  })
+
+  it("shows its seller's words as words alone, with no link a chat would open", () => {
+    const words = 'See [this](https://a.example/b)'
+    const said = offerSentences({
+      ...offer,
+      item: { ...offer.item, name: words, summary: words },
+      rules: { ...offer.rules, evidence: words },
+    }).join(' ')
+    expect(said.match(/\[this\]\[U\+0028\]/g)).toHaveLength(3)
+    expect(said).not.toMatch(/\]\(|:\/\//)
   })
 
   it('says which terms are open to bargaining and their bounds, and that orders book at the listed terms', () => {
@@ -213,7 +224,7 @@ describe('an offer in words', () => {
         noShowBps: 0,
       },
     }).join(' ')
-    expect(words).toContain('A job of fine-tuning from sandbox-seller.')
+    expect(words).toContain('A job of "fine-tuning" from sandbox-seller.')
     expect(words).toContain('$120 a job, run on 2 H100s in demo.')
     expect(words).toContain('Work starts 1 hour after the order and is delivered within 2 hours')
     expect(words).toContain('up to 3 jobs a day')

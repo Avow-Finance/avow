@@ -33,6 +33,8 @@ import {
   type ServiceOrder,
   sellerMandateTermsJson,
   serviceOfferQuote,
+  shownJson,
+  shownText,
   TEST_BUSINESS_LABEL,
   toWire,
 } from '@avow-finance/spec'
@@ -842,7 +844,7 @@ export function mcpAgentOn(host: McpHost) {
     if (answer.passes) {
       return {
         text: [
-          `Booking ${usd(reserve)} with ${supplier} for ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
+          `Booking ${usd(reserve)} with ${supplier} for ${count} ${shownText(gpu)} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
           leftNowSentence(amounts),
           `Its price comes to ${usd(amounts.price)} at the supplier's rate, paid outside the lock.`,
           priceLimitSentence(amounts.pricePerCommitment?.limit ?? null),
@@ -905,7 +907,7 @@ export function mcpAgentOn(host: McpHost) {
       return {
         text: [
           ...bookedHeadLines(head),
-          `It holds ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} with ${supplier}.`,
+          `It holds ${count} ${shownText(gpu)} for ${hours} hour${hours === 1 ? '' : 's'} with ${supplier}.`,
           accepted === true
             ? 'The supplier checked the commitment and accepted it on the lock.'
             : accepted === false
@@ -1533,6 +1535,7 @@ export function mcpAgentOn(host: McpHost) {
     },
     carryOn: (orderId) => order({ order: orderId }),
     carryBooking,
+    afterReserve,
     screen,
     askLead,
   })
@@ -1557,9 +1560,31 @@ export function mcpAgentOn(host: McpHost) {
       (r) => r.proposal.move.commitmentId.toLowerCase() === id,
     )
     if (thread) return threadTools.negotiate({ order: thread.orderId })
+    const after = await afterReserve(requestId)
+    if (after) return after
     return {
       text: `The order this request asked about is over, so there's nothing to carry on. Call commitments to hear what this agent booked.`,
       structured: { status: 'ended', request: requestId },
+      isError: false,
+    }
+  }
+
+  /**
+   * What became of a booking whose approval Avow already took for its reserve, read from the
+   * purchase and the lock, or null for a request Avow approved no reserve on. The folder lets the
+   * booking go once its order ends, so Avow's own copy of the request names it.
+   */
+  async function afterReserve(requestId: string): Promise<ToolAnswer | null> {
+    const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
+    const { request } = await agentRequest(requestId, calls)
+    if (request.kind !== 'booking' || request.status.state !== 'active') return null
+    const mine = await services()
+    const purchase = await mine.purchaseId(request.terms.commitmentId)
+    const at = purchase === null ? null : await mine.purchaseAt(purchase)
+    if (at?.standing) throw new AlreadyBought(at.standing, clock(), null)
+    return {
+      text: `Avow already approved the reserve this request asked for, so nothing new was sent. Call commitments to hear where that booking stands.`,
+      structured: { status: 'already_used', request: requestId },
       isError: false,
     }
   }
@@ -1591,7 +1616,7 @@ export function mcpAgentOn(host: McpHost) {
             ? `Guided setup of the seller's mandate comes next: call ${GUIDED_TOOL} with an empty guided, and it names each answer to ask your person for. Once the mandate is signed, hand the buyer's agent the offer below`
             : "Hand the buyer's agent the offer below"
         }, whole, and it orders from it with its order tool. Call orders to see what comes, and sell to quote and accept.`,
-        JSON.stringify(toWire(version)),
+        shownJson(toWire(version)),
       ].join(' '),
       structured: shared(version),
       isError: false,
@@ -1609,7 +1634,7 @@ export function mcpAgentOn(host: McpHost) {
                 [
                   `Offer ${offerIdOf(v)}.`,
                   ...offerSentences(v, bargains()),
-                  JSON.stringify(toWire(v)),
+                  shownJson(toWire(v)),
                 ].join(' '),
               )
               .join('\n'),
@@ -1735,12 +1760,12 @@ export function mcpAgentOn(host: McpHost) {
       text: [
         ...found.sellers.map((s) =>
           [
-            `${s.name}, the ${TEST_BUSINESS_LABEL} ${s.businessId}. Nothing it sells is delivered or billed.`,
+            `${shownText(s.name)}, the ${TEST_BUSINESS_LABEL} ${s.businessId}. Nothing it sells is delivered or billed.`,
             ...s.offers.map((v) =>
               [
                 `Offer ${offerVersionId(v)}.`,
                 ...offerSentences(v, bargains()),
-                JSON.stringify(toWire(v)),
+                shownJson(toWire(v)),
               ].join(' '),
             ),
           ].join('\n'),

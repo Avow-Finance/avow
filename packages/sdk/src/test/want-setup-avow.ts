@@ -4,6 +4,8 @@ import {
   type FirmQuoteAsk,
   type FirmQuoteAskStanding,
   firmQuoteAskJson,
+  type OfferVersion,
+  offerFits,
   parseOfferSearch,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
@@ -99,6 +101,12 @@ export function avow(
     businessOptional?: boolean
     /** How many reads of the setup choices fail before one is answered. Left out, none does. */
     choicesFail?: number
+    /** The name the test seller goes by. Left out, it's Tinderbrook's. */
+    sellerName?: string
+    /** What the directory holds, for a search, with the name of the business that sells it. */
+    directory?: { name: string; versions: OfferVersion[] }
+    /** Answers a path before anything here does, or null to leave it. */
+    first?: (path: string) => Response | null
     /** Test sellers listed beside the one, each by its id with the offer it lists. */
     others?: { businessId: string; name: string; offer: ServiceOfferVersion }[]
   } = {},
@@ -119,13 +127,15 @@ export function avow(
   const now = () => Math.floor(Date.now() / 1000)
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
+    const first = o.first?.(path)
+    if (first) return first
     if (path === '/config.json') {
       return json({
         ...wire(deployment),
         testSellers: [
           {
             businessId: TINDERBROOK,
-            name: 'Tinderbrook Compute (test business)',
+            name: o.sellerName ?? 'Tinderbrook Compute (test business)',
             offers: [toWire(o.offer ?? h100)],
           },
           ...(o.others ?? []).map(({ offer, ...s }) => ({ ...s, offers: [toWire(offer)] })),
@@ -210,7 +220,12 @@ export function avow(
       searches.push(body)
       const search = parseOfferSearch(body)
       if (!search.ok) throw new Error('the search parses')
-      return json(searchAnswer(search.value, mandate as `0x${string}`, []))
+      const held = (o.directory?.versions ?? []).filter((v) =>
+        offerFits(search.value, v, BigInt(now())),
+      )
+      return json(
+        searchAnswer(search.value, mandate as `0x${string}`, held, undefined, o.directory?.name),
+      )
     }
     const listed = [TINDERBROOK, ...(o.others ?? []).map((s) => s.businessId)]
     const profiled = listed.find((id) => path === SANDBOX_PATHS.supplier(id))

@@ -31,6 +31,7 @@ import {
   type ServiceOrderRequest,
   sellerMandateTermsJson,
   serviceOfferQuote,
+  shownText,
   supplierMayDecline,
   type ThreadOrder,
   toWire,
@@ -260,9 +261,12 @@ export function offerSentences(
     r.noShowBps > 0 ? `${percent(r.noShowBps)} for not being there to take delivery` : null,
   ].filter((c) => c !== null)
   return [
-    `${v.item.name} from ${v.supplier}. ${v.item.summary}.`.replace(/\.\.$/, '.'),
+    `${quotedText(v.item.name)} from ${v.supplier}. ${shownText(v.item.summary)}.`.replace(
+      /\.\.$/,
+      '.',
+    ),
     `${formatUsd(v.unitPrice)} a unit, up to ${count(r.maxPerBooking, 'unit')} a booking, delivered within ${span(r.leadTime)} of booking.`,
-    `Delivery is shown by this evidence. ${r.evidence}.`.replace(/\.\.$/, '.'),
+    `Delivery is shown by this evidence. ${shownText(r.evidence)}.`.replace(/\.\.$/, '.'),
     r.payment.route === 'transfer'
       ? `The price is paid by transfer within ${span(r.payment.dueAfterDelivery)} of the delivery deadline, and the reserve doesn't secure it.`
       : `The supplier invoices the price, due within ${span(r.payment.dueAfterDelivery)} of the delivery deadline, and the reserve doesn't secure it.`,
@@ -290,8 +294,11 @@ function jobOfferSentences(v: JobOfferVersion): string[] {
   ].filter((c) => c !== null)
   const { gpu, count: gpus, region } = v.compute
   return [
-    `A job of ${v.work.kind} from ${v.supplier}. ${v.work.summary}.`.replace(/\.\.$/, '.'),
-    `${formatUsd(v.price)} a job, run on ${count(gpus, gpu)} in ${region}.`,
+    `A job of ${quotedText(v.work.kind)} from ${v.supplier}. ${shownText(v.work.summary)}.`.replace(
+      /\.\.$/,
+      '.',
+    ),
+    `${formatUsd(v.price)} a job, run on ${count(gpus, shownText(gpu))} in ${shownText(region)}.`,
     `Work starts ${span(r.startAfter)} after the order and is delivered within ${span(r.turnaround)} of the start, and the supplier takes up to ${count(r.dailyCapacity, 'job')} a day.`,
     r.gracePeriod === 0n
       ? 'The buyer hands over the inputs by the start.'
@@ -380,7 +387,7 @@ const orderReference = (
  * quotes as the seller's description.
  */
 export function orderSentence(order: ServiceOrder, o: { quoted?: boolean } = {}): string {
-  const item = o.quoted ? quotedText(order.offer.item.name) : order.offer.item.name
+  const item = o.quoted ? quotedText(order.offer.item.name) : shownText(order.offer.item.name)
   const what = `Order ${order.orderId}, ${count(order.quantity, 'unit')} of ${item} from ${order.offer.supplier} for ${order.buyer.businessId}`
   if (order.status === 'requested') {
     return `${what}, waits for the supplier's quote until ${new Date(Number(order.expiry) * 1000).toISOString()}. Nothing is reserved.`

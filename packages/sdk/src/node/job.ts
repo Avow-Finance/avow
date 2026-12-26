@@ -5,6 +5,7 @@ import {
   formatUsd,
   type SandboxDeployment,
   type SessionEvent,
+  shownText,
 } from '@avow-finance/spec'
 import type { Look, Rail } from '@avow-finance/terminal'
 import { Account } from 'viem/tempo'
@@ -114,7 +115,7 @@ export async function runJobSession(o: {
           const sure = await o.prompts.confirm(
             `Your agent asks to cancel booking ${booking.id}. Cancel it?`,
             [
-              `${booking.gpus} ${booking.offer.gpu} of ${booking.offer.id} from ${booking.offer.supplier}, with ${formatUsd(booking.reserve)} reserved.`,
+              `${booking.gpus} ${shownText(booking.offer.gpu)} of ${booking.offer.id} from ${booking.offer.supplier}, with ${formatUsd(booking.reserve)} reserved.`,
               `Free cancellation is still open, for about ${Math.max(left, 0)} more minutes, so cancelling gives the whole reserve back.`,
               "Only your business's key can cancel on the lock, so it asks for your passphrase next.",
             ],

@@ -49,11 +49,12 @@ async function serverAsking() {
   const w = await quotedOrder(chain)
   const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-person-'))
   const store = fileStore(join(dir, SANDBOX_DIR))
-  for (const item of ['agent', 'services', 'purchases'] as const) {
+  for (const item of ['agent', 'services', 'purchases', 'intents'] as const) {
     const text = await w.store.read(item)
     if (text !== null) await store.write(item, text)
   }
-  return { ...w, server: mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: 5_000 }) }
+  const start = () => mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: 5_000 })
+  return { ...w, files: store, start, server: start() }
 }
 
 beforeEach(() => {
@@ -108,6 +109,35 @@ describe('an order a person decides, through the MCP server', () => {
     const after = await w.server.call('confirm_booking', { request: REQUEST })
     expect(after.structured).toMatchObject({ order: w.orderId, ended: 'accepted' })
     expect(w.seen.reserves).toHaveLength(1)
+  })
+
+  it('says a booked order is booked, with its receipt, when its request is confirmed afterwards', async () => {
+    const w = await serverAsking()
+    await w.server.call('order', { order: w.orderId })
+    w.decide('approved')
+    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await w.server.call('order', { order: w.orderId })
+    chain.onLock = { state: 'accepted' }
+    // A server that starts now knows of the order only from the folder.
+    const later = await w.start().call('confirm_booking', { request: REQUEST })
+    expect(later.isError, later.text).toBe(false)
+    expect(later.text).toMatch(/^You already booked this at .*Here's the receipt: http/)
+    expect(later.text).not.toMatch(/nothing was booked|new card/)
+    expect(w.seen.reserves).toHaveLength(1)
+    expect(w.seen.asks).toHaveLength(1)
+  })
+
+  it('never says nothing was booked where the folder forgot what its approval was used for', async () => {
+    const w = await serverAsking()
+    await w.server.call('order', { order: w.orderId })
+    w.decide('approved')
+    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await w.server.call('order', { order: w.orderId })
+    await w.files.write('intents', '{}')
+    const later = await w.start().call('confirm_booking', { request: REQUEST })
+    expect(later.text).toBe(
+      'Avow already approved the reserve this request asked for, so nothing new was sent. Call commitments to hear where that booking stands.',
+    )
   })
 })
 

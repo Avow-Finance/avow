@@ -154,7 +154,7 @@ describe("a bargained booking's report", () => {
       '$76.80 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
     )
     expect(lines[1]).toMatch(
-      /^Receipt: https:\/\/\S+\/#receipt=\S+ Anyone with the link can open it\./,
+      /^Receipt: https:\/\/\S+\/#receipt=\S+ Anyone with the link can open it,/,
     )
     expect(lines[2]).toMatch(
       /^Stop new commitments: \S+#agent-0x0000000000000000000000000000000000000a6e /,

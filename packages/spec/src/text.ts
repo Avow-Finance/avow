@@ -141,8 +141,88 @@ export function markedPieces(v: string): string[] {
 export const markedUnplain = (v: string): string => markedPieces(v).join('')
 
 /**
- * Text another party wrote, as a line shows it, between double quotes with each character
- * `unplainMarks` finds written as its code point. A name held from before a rule for plain text
- * can then neither end the quotes early, break the line, nor reorder what follows.
+ * Whether Markdown or HTML gives a character in someone's words a meaning, from what stands before
+ * and after it. Styling is read from one character alone, since the one it pairs with can stand in
+ * words from somewhere else in the same answer, such as the same name said again. So an asterisk, a
+ * tilde, a backtick and a backslash always count, and an underscore counts unless it's inside a
+ * word, where it styles nothing. An address is one with its scheme, with `www.` or with a path after
+ * its domain. A domain alone, such as Booking.com, reads as the name it often is.
  */
-export const quotedText = (v: string): string => `"${markedUnplain(v)}"`
+function hasMeaning(ch: string, before: string, after: string): boolean {
+  switch (ch) {
+    case '*':
+    case '~':
+    case '`':
+    case '\\':
+      return true
+    case '_':
+      return !(/[\p{L}\p{N}]$/u.test(before) && /^[\p{L}\p{N}]/u.test(after))
+    case '<':
+      return /^[a-z/!?]/i.test(after)
+    case '&':
+      return /^(#\d+|#x[\da-f]+|[a-z][a-z\d]*);/i.test(after)
+    case '!':
+      return after.startsWith('[')
+    case ':':
+      return before.endsWith(']')
+    case '/':
+      return after.startsWith('/')
+    case '.':
+      return (
+        (/(^|[^a-z\d])www$/i.test(before) && /^\S/.test(after)) ||
+        (/[a-z\d]$/i.test(before) && /^[a-z]{2,}\//i.test(after))
+      )
+    case '@':
+      return /^[a-z\d_-]+\.[a-z\d]/i.test(after)
+    default:
+      return false
+  }
+}
+
+/**
+ * Words another party wrote, as an answer shows them. Each character `unplainMarks` finds and each
+ * one Markdown or HTML gives a meaning to is its code point in brackets, so a chat that renders
+ * either shows them as words alone. Nothing is escaped, so a terminal and a page show the same text,
+ * and a name with no such character comes back as it is. It's only for showing. Compare, sign and
+ * hash the text itself.
+ */
+export function shownText(v: string): string {
+  const unplain = new Set(unplainMarks(v).map((m) => m.at))
+  let shown = ''
+  let index = 0
+  for (const [i, ch] of Array.from(v).entries()) {
+    // A marker ends in a bracket too, so a parenthesis after one would make a link of the marker.
+    const opens = ch === '(' && shown.endsWith(']')
+    const meant = hasMeaning(ch, v.slice(0, index), v.slice(index + ch.length))
+    const marked = unplain.has(i + 1) || opens || meant
+    shown += marked ? `[${codePointName(ch.codePointAt(0) as number)}]` : ch
+    index += ch.length
+  }
+  return shown
+}
+
+/**
+ * Text another party wrote, as a line shows it, between double quotes as `shownText` writes it. It
+ * can then neither end the quotes early, break the line, reorder what follows, nor become a link.
+ */
+export const quotedText = (v: string): string => `"${shownText(v)}"`
+
+/**
+ * A value as JSON inside an answer's text, for an agent to pass on exactly. Each character
+ * `shownText` would mark is written as JSON's own escape for it instead, so the value reads back the
+ * same and a chat that renders the answer makes nothing of it. The value has to be one JSON carries.
+ */
+export function shownJson(value: unknown): string {
+  const json = JSON.stringify(value)
+  let shown = ''
+  let index = 0
+  for (const ch of json) {
+    const [before, after] = [json.slice(0, index), json.slice(index + ch.length)]
+    // A backslash is JSON's own here, and starts the escape after it.
+    const meant =
+      ch !== '\\' && (hasMeaning(ch, before, after) || (ch === '(' && /]$/.test(before)))
+    shown += meant ? `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}` : ch
+    index += ch.length
+  }
+  return shown
+}

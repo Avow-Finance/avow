@@ -192,7 +192,7 @@ export const pairingHeadline = (pairingCode: string): string =>
  * opened by itself leads with the two, through `openedLead`.
  */
 export const PAIRING_LEADS =
-  'The approval page opened by itself on this computer, so start your message to them with the pairing code line above, on its own line and large, as a heading where your client shows Markdown, before anything else.'
+  'The approval page opened by itself on this computer. Start your message with the pairing code line above, on its own and large, as a heading where your client shows Markdown.'
 
 /** How an answer opens when the approval page opened by itself, a paragraph of its own. */
 export const openedLead = (pairingCode: string): string =>

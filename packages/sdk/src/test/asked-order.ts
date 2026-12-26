@@ -12,6 +12,7 @@ import {
   parseServiceOrder,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
+  type ServiceOfferVersion,
   toWire,
 } from '@avow-finance/spec'
 import { type Hex, zeroHash } from 'viem'
@@ -22,6 +23,7 @@ import { loadSupplierItem } from '../sandbox/supplier-key.js'
 import { folderWithAgent, json, noPurchaseRoute, wire } from './agent-folder.js'
 import { searchAnswer } from './offer-search.js'
 import { deployment, domain, LOCK } from './sandbox-business.js'
+import { threadMailbox } from './thread-mailbox.js'
 
 /**
  * An order a seller's agent quoted, whose reserve the buyer's mandate hands to a person, with
@@ -73,6 +75,16 @@ export async function quotedOrder(
   const placed = await w.buying.order({ offer: w.version, quantity: 2 })
   await w.sellerQuotes()
   return { ...w, orderId: placed.orderId, commitmentId: placed.commitmentId }
+}
+
+/** The same buyer and seller with nothing ordered, and an offer at $50 a unit that opens its price. */
+export async function openToBargain(...o: Parameters<typeof askingFolder>) {
+  const w = await askingFolder(...o)
+  const { version } = await w.selling.publish({
+    ...draft,
+    negotiation: { open: ['unitPrice'], leadTime: null },
+  })
+  return { ...w, offer: version as ServiceOfferVersion }
 }
 
 /**
@@ -135,6 +147,10 @@ export async function askingFolder(
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
     reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread' | 'too_late',
   }
+  const thread = threadMailbox(BUYER, {
+    account: item.business.account,
+    mandateHash: item.mandateHash,
+  })
   let request: Record<string, unknown> = {}
   let quote: unknown = null
   let status = 'requested'
@@ -186,6 +202,7 @@ export async function askingFolder(
       else if (sellerAct.answersOrders && status === 'requested') await sellerQuotes()
       return json(order())
     }
+    if (path.startsWith(SANDBOX_PATHS.threadOrders)) return thread.answer(path, body)
     if (path === SANDBOX_PATHS.supplier(SELLER)) {
       const { payee, signingKey } = chain.profile as Record<string, string>
       return json({ businessId: SELLER, account: payee, payee, signingKey })
@@ -320,6 +337,7 @@ export async function askingFolder(
     fetch,
     version,
     sellerQuotes,
+    thread: thread.order,
     seller: sellerAct,
     item,
     seen,

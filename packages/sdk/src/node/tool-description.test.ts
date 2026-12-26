@@ -233,6 +233,11 @@ describe('the texts a model reads on a first run', () => {
     }
     expect(BUSINESS_IF_SAID).toContain('only when your person told you it')
     expect(BUSINESS_IF_SAID).toContain('never make one up')
+    // Only a setup with a booking has a name offered on its page, and these are read before either.
+    for (const text of [name.description, setUp.businessName.description, BUSINESS_IF_SAID]) {
+      expect(text).toContain('on the setup page')
+      expect(text).not.toMatch(/page offers|offers a name/)
+    }
     // Neither is required, so a client that enforces the schema asks for neither.
     for (const name of ['want', 'set_up_avow']) {
       expect((tool(name).inputSchema as { required?: string[] }).required ?? []).toEqual([])

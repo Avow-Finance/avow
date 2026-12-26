@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest'
 import { type Want, type WantCandidate, wantSearch } from '../sandbox/want.js'
 import type { FirmQuoteNote, WantSetupChoice } from '../sandbox/want-setup.js'
 import { MCP_TOOLS } from './mcp.js'
-import { usdCents } from './tool-answer.js'
 import type { GuidedTool } from './tool-description.js'
 import { nextSentences, relayLines, setupFactLines } from './want-setup.js'
 
@@ -194,12 +193,10 @@ describe('the lines a person reads before they open the setup page', () => {
     )
     expect(relay).toEqual([
       'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today (UTC+9), $76.80 held.',
-      'Tinderbrook Compute (test business), $397.44 (listed $441.60), delivered by 6:00 pm today (UTC+9), $79.49 held.',
+      'Tinderbrook Compute (test business), $397.44 (listed $441.60), delivered by 6:00 pm today (UTC+9), $79.488 held.',
       'Pick one at https://example.test/#setup-x once it shows pairing code AB-12.',
       'The link approves nothing by itself, and test businesses deliver and bill nothing.',
     ])
-    expect(usdCents(79_480_001n)).toBe('$79.49')
-    expect(usdCents(79_480_000n)).toBe('$79.48')
   })
 
   it('say what an agent that still bargains may then do by itself, and name no agreed price', () => {
@@ -264,6 +261,12 @@ describe('what the model hears beside those lines', () => {
     expect(facts).toContain('$79.872')
     expect(facts).toContain('move at most $1,000 a day')
     expect(facts).toContain('The agreed price is due 7 days after the delivery deadline')
+  })
+
+  it('names no business where the person chooses the name on the setup page', () => {
+    const unnamed = { ...SETUP, businessName: null }
+    const facts = setupFactLines(choiceFor(listed, true, true), want, unnamed).join(' ')
+    expect(facts).toContain('sets up a new business and lets')
   })
 })
 

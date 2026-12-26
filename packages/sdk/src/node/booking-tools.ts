@@ -9,6 +9,7 @@ import {
   type RefusalLayer,
   type SandboxTool,
   type ServiceOfferVersion,
+  shownText,
   toWire,
 } from '@avow-finance/spec'
 import { type JsonFacts, wireFacts } from '../json-facts.js'
@@ -70,6 +71,8 @@ export function bookingTools(deps: {
    * funded here.
    */
   carryBooking: (requestId: string) => Promise<ToolAnswer | null>
+  /** What became of a booking whose approval Avow already took, or null when it took none. */
+  afterReserve: (requestId: string) => Promise<ToolAnswer | null>
   screen: () => string | null
   /**
    * How an answer about a booking just put to the administrator opens, with its link, and whether
@@ -347,6 +350,9 @@ export function bookingTools(deps: {
       })
     } catch (error) {
       if (error instanceof BookingNotCovered) {
+        // A used approval means a reserve was approved, so the purchase and the lock say the rest.
+        const after = error.state === 'active' ? await deps.afterReserve(requestId) : null
+        if (after) return after
         return {
           text: `${error.message} Call request_status with request ${requestId} to see where it stands, or book again for a new card.`,
           structured: {
@@ -380,7 +386,7 @@ export function bookingTools(deps: {
     return {
       text: [
         ...bookedHeadLines(head),
-        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
+        `${lead}: ${resource.count} ${shownText(resource.gpu)} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
         `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
         `Anyone can check the commitment against the chain at ${c.link}`,
       ].join(' '),

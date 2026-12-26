@@ -1,4 +1,4 @@
-import { formatUsd } from '@avow-finance/spec'
+import { formatUsd, shownText } from '@avow-finance/spec'
 import { type SalesReport, salesReport } from '../sandbox/sales-report.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
@@ -50,7 +50,7 @@ export function salesLines(r: SalesReport): string[] {
             ? 'Quoted, waiting on the buyer to reserve and on this agent to accept, so nothing is committed yet.'
             : 'Quoted and lapsed, so nothing was committed.'
       lines.push(
-        `  ${s.item}, ${plural(s.units, 'unit', 'units')} at ${formatUsd(s.unitPrice)} each${listed}, ${formatUsd(s.price)} in all. ${state} Order ${s.orderId}.`,
+        `  ${shownText(s.item)}, ${plural(s.units, 'unit', 'units')} at ${formatUsd(s.unitPrice)} each${listed}, ${formatUsd(s.price)} in all. ${state} Order ${s.orderId}.`,
       )
     }
   }
@@ -64,7 +64,7 @@ export function salesLines(r: SalesReport): string[] {
     for (const o of r.offers) {
       const held = o.held > 0 ? `, and ${o.held} more held by quotes that can still be funded` : ''
       lines.push(
-        `  ${o.item} at ${formatUsd(o.listedUnitPrice)}: ${o.committed} of ${o.dailyCapacity} committed${held}.`,
+        `  ${shownText(o.item)} at ${formatUsd(o.listedUnitPrice)}: ${o.committed} of ${o.dailyCapacity} committed${held}.`,
       )
     }
   }
@@ -76,7 +76,7 @@ export function salesLines(r: SalesReport): string[] {
     )
     for (const d of r.due) {
       lines.push(
-        `  ${d.item}, ${plural(d.units, 'unit', 'units')} for ${formatUsd(d.price)}, by ${when(d.deliverBy)}. Order ${d.orderId}.`,
+        `  ${shownText(d.item)}, ${plural(d.units, 'unit', 'units')} for ${formatUsd(d.price)}, by ${when(d.deliverBy)}. Order ${d.orderId}.`,
       )
     }
   }

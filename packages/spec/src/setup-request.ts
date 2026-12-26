@@ -82,8 +82,8 @@ export type SetupBusiness = z.infer<typeof setupBusinessJson>
 /**
  * The business the agent drafts, with what its person told it. A name or country the person didn't
  * give is left out, so nothing downstream takes a default for the person's word. The setup page then
- * names the business with `defaultBusinessName` and reads its country from the browser, and the
- * approval always names both. An absent field leaves the terms hashing as canonical JSON does, so a
+ * gets both, the name from the person, starting from `defaultBusinessName` where the setup carries a
+ * booking, and the country from the browser. The approval always names both. An absent field leaves the terms hashing as canonical JSON does, so a
  * draft with both hashes as before either could be left out. A deployment says whether it takes a
  * draft without them, as `SetupChoices.businessOptional`. A country it gives is one of `COUNTRIES`.
  */
@@ -172,8 +172,9 @@ export const setupTermsJson = z
 export type SetupTerms = z.infer<typeof setupTermsJson>
 
 /**
- * What to call a setup's business while it waits: the name its agent drafted, or the one the setup
- * page offers when the agent gave none.
+ * The name a setup's agent drafted, or `defaultBusinessName` when the agent gave none. The setup page
+ * offers that one where the setup carries a booking. Any other setup's page may leave the name for
+ * the person to type, so don't tell a person that page shows it.
  */
 export const setupBusinessName = (request: {
   id: string

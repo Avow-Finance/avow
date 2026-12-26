@@ -27,7 +27,14 @@ export const computerZoneReading = (want: Want): string | null =>
  * person's words and the quantity is one count they gave times one length, and the thing counted
  * is said only where plain words are safe. Otherwise the line says the units alone.
  */
-export function wantReading(want: Want, fit: string | null = null): string {
+export const wantReading = (want: Want, fit: string | null = null): string =>
+  `${wantCountWords(want, fit)}, by ${deliveryWords(want)}, at most ${formatUsd(want.maxTotal)}.`
+
+/** How many of what a want asks for, as the person counted it, such as "8 H100s × 24 hours = 192 H100 hours". */
+export function wantCountWords(
+  want: Pick<Want, 'what' | 'quantity' | 'words'>,
+  fit: string | null = null,
+): string {
   const sold = timeUnitOf(want.what) === null && fit !== null ? soldByOf(fit) : null
   const said = unitWords(want.what, sold)
   const total = said === null ? countOf(want.quantity, want.what) : said.total(want.quantity)
@@ -35,9 +42,7 @@ export function wantReading(want: Want, fit: string | null = null): string {
     said !== null && want.words !== undefined ? readAskedQuantity(want, want.words, sold) : null
   const split = read !== null && 'split' in read ? read.split : null
   const counted = split && said ? said.pieces(split.count) : null
-  const head =
-    split && counted
-      ? `${counted} × ${numberWords(split.length)} ${split.unit}${near(split.length, 1) ? '' : 's'} = ${total}`
-      : total
-  return `${head}, by ${deliveryWords(want)}, at most ${formatUsd(want.maxTotal)}.`
+  return split && counted
+    ? `${counted} × ${numberWords(split.length)} ${split.unit}${near(split.length, 1) ? '' : 's'} = ${total}`
+    : total
 }

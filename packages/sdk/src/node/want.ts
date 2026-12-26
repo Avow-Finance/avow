@@ -13,6 +13,7 @@ import {
   SETUP_ASKED_WHAT_RULE,
   type ServiceOrder,
   setupAskedWhatFits,
+  shownText,
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
@@ -36,6 +37,7 @@ import {
 import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
 import { alsoNamedSentence, settledSentence } from '../sandbox/want-seller.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
+import { bookedChat, paymentDue } from './booked-chat.js'
 import {
   type Acceptance,
   acceptanceAt,
@@ -46,7 +48,7 @@ import {
 import { changeInputArgs } from './change-input.js'
 import { exactTimeIn } from './local-time.js'
 import { ANOTHER_FOLDER_AGENT } from './mcp-host.js'
-import { readSearchInput, STRANGERS_WORDS } from './offer-search.js'
+import { readSearchInput, SELLERS_NAMES } from './offer-search.js'
 import {
   orderLink,
   orderReceipt,
@@ -267,14 +269,14 @@ export type SellerOf = Pick<WantCandidate, 'testBusiness' | 'version'> & {
  */
 export function sellerWords(c: SellerOf): string {
   return c.testBusiness
-    ? `${c.supplier.name} (${c.version.supplier})`
+    ? `${shownText(c.supplier.name)} (${c.version.supplier})`
     : `sandbox business ${quotedText(c.supplier.name)} (${c.version.supplier}), which no check has verified`
 }
 
 /** The seller by name alone, labelled a test business or as one no check has verified. */
 export function sellerName(c: SellerOf): string {
   return c.testBusiness
-    ? c.supplier.name
+    ? shownText(c.supplier.name)
     : `sandbox business ${quotedText(c.supplier.name)}, which no check has verified`
 }
 
@@ -336,6 +338,15 @@ export function candidateWords(c: WantCandidate, want: Want): string {
     ? `${sellerWords(c)} asks ${formatUsd(c.quote.total)} for ${units(want.quantity)} of ${quotedText(c.version.item.name)}, over your person's ${formatUsd(want.maxTotal)} budget, and the most this agent would reserve for it within that budget is ${formatUsd(plannedQuote(want, c).reserve)}.`
     : `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)} costs ${formatUsd(c.quote.total)} and reserves ${formatUsd(c.quote.reserve)}.`
   return `${priced} It delivers ${after ? `${after} after it's booked` : "as soon as it's booked"}, and your person needs it by ${momentWords(want.deliverBy, want.offsetMinutes)}.`
+}
+
+/**
+ * A fit in one line for an answer that books nothing: how many units of what, from whom, for how
+ * much, what a booking would hold and how long after booking it delivers.
+ */
+const figureWords = (c: WantCandidate, want: Want): string => {
+  const after = lengthOf(offerDeliveryAfter(c.version))
+  return `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)}. ${c.bargain ? 'Asks' : 'Costs'} ${formatUsd(c.quote.total)}, holds ${heldFor(c, want)}, delivers ${after ? `${after} after it's booked` : "as soon as it's booked"}.`
 }
 
 /** A refusal in plain words, with its amounts when the check had them. */
@@ -532,23 +543,30 @@ function blockedLines(b: WantBlocked, seller: SellerOf, offsetMinutes?: number):
   }
 }
 
+/** What the agent passed over for the one it booked, whether refused or its person's to allow. */
+export const passedOverWords = (passed: readonly PassedOver[]): string[] => [
+  ...refusedFirst(passed),
+  ...theirsToAllow(passed),
+]
+
 /** How many better fits the mandate refused before the one booked, when any were. */
-export function passedOverWords(passed: readonly PassedOver[]): string[] {
-  // One only its person can allow is named with its price, so they can say they'd rather have it.
-  const theirs = passed.filter((p) => p.refusal.code === 'approval.human_required')
-  const refused = passed.length - theirs.length
-  return [
-    ...(refused === 0
-      ? []
-      : [
-          `Your mandate refused ${refused === 1 ? 'a cheaper or sooner fit' : `${refused} cheaper or sooner fits`} first, so this is the best that passed.`,
-        ]),
-    ...theirs.map(
+export function refusedFirst(passed: readonly PassedOver[]): string[] {
+  const refused = passed.filter((p) => p.refusal.code !== 'approval.human_required').length
+  return refused === 0
+    ? []
+    : [
+        `Your mandate refused ${refused === 1 ? 'a cheaper or sooner fit' : `${refused} cheaper or sooner fits`} first, so this is the best that passed.`,
+      ]
+}
+
+/** Each fit only the agent's person can allow, by its seller and price, so they can still choose it. */
+export const theirsToAllow = (passed: readonly PassedOver[]): string[] =>
+  passed
+    .filter((p) => p.refusal.code === 'approval.human_required')
+    .map(
       ({ candidate: c }) =>
         `This agent passed over ${sellerWords(c)} ${passedPrice(c)}, which only your person can approve.`,
-    ),
-  ]
-}
+    )
 
 /**
  * What was booked, by when the seller has to accept while it hasn't, and what's held, until when and
@@ -594,8 +612,31 @@ export function bookedLines(
     ...bookedTermsLines(r, head.acceptance, offsetMinutes),
     ...passedOverWords(choice.passedOver),
     ...rankedWords(choice.picked),
-    STRANGERS_WORDS,
+    SELLERS_NAMES,
   ]
+}
+
+/** A want's booking for a chat, as `bookedChat` words it, or null before its reserve landed. */
+export function bookedWantChat(
+  choice: Extract<WantChoice, { kind: 'book' }>,
+  order: ServiceOrder,
+  want: Want,
+  now: bigint,
+): string | null {
+  const receipt = wantReceipt(order)
+  const head = wantBookedHead(choice, order, now)
+  if (!receipt || !head) return null
+  return bookedChat({
+    head,
+    receipt,
+    testBusiness: choice.candidate.testBusiness,
+    want,
+    listed: choice.candidate.quote.total,
+    now,
+    offsetMinutes: want.offsetMinutes,
+    picked: [...rankedWords(choice.picked), ...theirsToAllow(choice.passedOver)],
+    rest: refusedFirst(choice.passedOver),
+  })
 }
 
 /**
@@ -638,11 +679,11 @@ export function unsentLines(
       return [
         ...namedSellerLines(choice, want),
         ...liftLines(choice, want, anotherAgent),
-        candidateWords(choice.best.candidate, want),
+        figureWords(choice.best.candidate, want),
         choice.lift.changes.some((c) => c.kind === 'extend_mandate')
           ? bareCode(choice.best.refusal.code)
           : codeWords(choice.best.refusal.code),
-        STRANGERS_WORDS,
+        SELLERS_NAMES,
       ]
     case 'refused': {
       const { best, blocked, oneBooking } = choice
@@ -650,9 +691,9 @@ export function unsentLines(
       if (oneBooking) {
         return [
           ...oneBookingLines(candidate, want, anotherAgent),
-          candidateWords(candidate, want),
+          figureWords(candidate, want),
           bareCode(refusal.code),
-          STRANGERS_WORDS,
+          SELLERS_NAMES,
         ]
       }
       const others = choice.passedOver.length - 1
@@ -664,9 +705,9 @@ export function unsentLines(
               `No request from this agent lifts what refused it${others > 0 ? `, for this or the ${others} other fit${others === 1 ? '' : 's'} checked` : ''}.`,
               refusalWords(refusal),
             ]),
-        candidateWords(candidate, want),
+        figureWords(candidate, want),
         ...(blocked ? [codeWords(refusal.code)] : []),
-        STRANGERS_WORDS,
+        SELLERS_NAMES,
       ]
     }
     case 'no_fit':
@@ -777,15 +818,31 @@ export function wantFacts(
     price: r && Number(r.price) / 1_000_000,
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
-    ...bookedFacts(order && wantBookedHead(choice, order, now)),
+    ...bookedFacts(order && wantBookedHead(choice, order, now), r, choice.candidate.testBusiness),
   }
 }
 
+const paymentFacts = (due: WantReceipt['payment'] | null) =>
+  due && { route: due.route, dueBy: Number(due.dueBy) }
+
 /** A booked head's facts, or each of them null before the reserve landed. */
-export const bookedFacts = (head: BookedHead | null) =>
-  head
+export const bookedFacts = (
+  head: BookedHead | null,
+  r: WantReceipt | null,
+  testBusiness: boolean,
+) => ({
+  ...(head
     ? bookedHeadFacts(head)
-    : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }
+    : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }),
+  // What a booking can cost and when, which a person asks about after the few lines they heard.
+  charges: r && {
+    lateCancellation: Number(r.lateCancellation) / 1_000_000,
+    noShow: Number(r.noShow) / 1_000_000,
+  },
+  heldUntil: r && Number(r.releaseDate),
+  // Null where nothing is due, as the chat's own words say.
+  payment: paymentFacts(paymentDue(head?.acceptance, r, testBusiness)),
+})
 
 /**
  * What a want came to, as `avow-sandbox want` prints it at the end. A bargain's is

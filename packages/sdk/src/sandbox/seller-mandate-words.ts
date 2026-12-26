@@ -1,4 +1,9 @@
-import { formatUsd, type SellerMandateTerms, type SellingLimit } from '@avow-finance/spec'
+import {
+  formatUsd,
+  quotedText,
+  type SellerMandateTerms,
+  type SellingLimit,
+} from '@avow-finance/spec'
 import { duration, percent, saidTerms } from './words.js'
 
 const capitalised = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`
@@ -16,7 +21,7 @@ export interface SellerLimitWords {
 function lineWords(l: SellingLimit): SellerLimitWords {
   const job = l.category === 'compute-job'
   const kind = job ? 'job' : 'service'
-  const label = l.item === null ? `Any other ${kind}` : `The ${kind} "${l.item}"`
+  const label = l.item === null ? `Any other ${kind}` : `The ${kind} ${quotedText(l.item)}`
   const price = l.minUnitPrice === 0n ? 'Any price' : `From ${formatUsd(l.minUnitPrice)}`
   const value = job
     ? `${price} a job, up to ${l.maxUnitsPerDay} a day`

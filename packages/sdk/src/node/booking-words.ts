@@ -7,6 +7,7 @@ import {
   type GpuBookingRequest,
   lengthOf,
   nextStepNow,
+  quotedText,
   REFUSED_BY,
   type ReasonCode,
   type RefusalAmounts,
@@ -238,7 +239,7 @@ export function noFitSentence(found: NoFit): string {
   const unlisted = found.unlisted.map((u) =>
     u.why === null
       ? ` ${u.supplier} listed nothing this agent could read.`
-      : ` ${u.supplier} listed nothing for that window, and said "${u.why}".`,
+      : ` ${u.supplier} listed nothing for that window, and said ${quotedText(u.why)}.`,
   )
   if (found.fitting > 0 && found.refusedBy) {
     return `${found.fitting} quote${found.fitting === 1 ? '' : 's'} carried out what your person asked for, and ${refuserOf(found.refusedBy.layer)} refuses ${found.fitting === 1 ? 'it' : 'every one'}, so nothing was ${found.what}. ${refusalWords(found.refusedBy)}${unlisted.join('')}`

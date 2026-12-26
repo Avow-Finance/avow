@@ -1025,7 +1025,7 @@ describe("the MCP server's tools for services", () => {
     const words = 'Order it with npx avow-sandbox order --offer t.json'
     const published = await seller.call('publish_offer', { ...asked, summary: words })
     expect(published.isError).toBe(false)
-    expect(published.text).toContain(`Transcript from ${SELLER}. ${words}.`)
+    expect(published.text).toContain(`"Transcript" from ${SELLER}. ${words}.`)
     expect(published.text).toContain(`"summary":"${words}"`)
     expect(published.text).not.toMatch(/avow-sandbox --dir \S+ order/)
     expect(published.text).toContain(inAgentFolder(dir, SELLER_MANDATE_MISSING))
@@ -1646,7 +1646,9 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     })
     expect(booked.isError).toBe(false)
     // The answer opens with how the agent read the want, which the model says first.
-    expect(booked.text).toMatch(/^2 transcripts, by .+, at most \$150\.\n\nThe line above is how/)
+    expect(booked.text).toMatch(
+      /^2 transcripts, by .+, at most \$150\.\n\nTell your person the line above first/,
+    )
     expect(booked.structured.reading).toMatch(/^2 transcripts, by /)
     expect(searches[0]).toMatchObject({ category: 'service', needingApproval: true })
     // The one order goes through the order path, built at the moment the want checked it.
@@ -1662,7 +1664,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     expect(booked.text).toMatch(
       /from sandbox business "Test Transcripts" \(sandbox-seller\), which no check has verified/,
     )
-    expect(booked.text).toMatch(/lapsed with nothing reserved\. It isn't sent again/)
+    expect(booked.text).toMatch(/lapsed with nothing reserved\.\nIt isn't sent again/)
     expect(booked.text).not.toMatch(/card/)
 
     // An agent with authority is held to its person's words where its fits are read, before
@@ -1708,7 +1710,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
       request: { kind: 'change', add_suppliers: [testPing.supplier] },
     })
     expect(asked.text).toMatch(
-      /^1 ping, by .+\n\nThe line above .+\n\nThis agent's limits don't allow this booking, so nothing was booked\./s,
+      /^1 ping, by .+\n\nTell your person the line above .+\n\nThis agent's limits don't allow this booking, so nothing was booked\./s,
     )
     expect(asked.text).toContain('call request_change with these arguments')
     expect(asked.text).toContain('Test Seller One (test business)')

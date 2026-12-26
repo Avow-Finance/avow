@@ -241,6 +241,10 @@ describe('guided setup’s answers', () => {
   })
 
   it('make the exact command, with the answers given and a place for each one missing', () => {
+    // A price given is never printed back, since a terminal's output often goes to a log.
+    expect(guidedCommandFor({ sells: 'item', accept_at: '45' }, ['ends'])).toBe(
+      'npx avow-sandbox ask-to-sell --sells "item" --accept-at <accept-at> --ends <ends>',
+    )
     expect(guidedCommandFor({ sells: 'item', lowest_price: '40' }, ['ends', 'decides'])).toBe(
       'npx avow-sandbox ask-to-sell --sells "item" --lowest-price "40" --ends <ends> --decides <decides>',
     )

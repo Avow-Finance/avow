@@ -1,9 +1,10 @@
-import { formatUsd, quotedText, type ThreadOrder } from '@avow-finance/spec'
+import { formatUsd, quotedText, shownText, type ThreadOrder } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { threadAgreement } from '../sandbox/thread-agreement.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
 import { termsReceipt } from '../sandbox/want.js'
 import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sandbox/want-bargain.js'
+import { bookedChat } from './booked-chat.js'
 import { acceptanceAt, type BookedHead, bookedHeadLines } from './booked-report.js'
 import { STRANGERS_WORDS } from './offer-search.js'
 import { threadReceipt } from './services.js'
@@ -15,7 +16,9 @@ import {
   passedOverWords,
   rankedFacts,
   rankedWords,
+  refusedFirst,
   sellerWords,
+  theirsToAllow,
 } from './want.js'
 
 /**
@@ -31,7 +34,9 @@ const units = (n: number) => `${n} unit${n === 1 ? '' : 's'}`
 
 /** The seller as the moves name it. */
 const sellerAloud = (choice: Bargain) =>
-  choice.candidate.testBusiness ? choice.candidate.supplier.name : sellerWords(choice.candidate)
+  choice.candidate.testBusiness
+    ? shownText(choice.candidate.supplier.name)
+    : sellerWords(choice.candidate)
 
 /** What the agent says before it bargains, with the seller's ask and where it opens. */
 export function bargainStartWords(choice: Bargain, want: Want): string {
@@ -109,6 +114,36 @@ export function bargainedLines(
   ]
 }
 
+/** A bargained want's booking for a chat, as `bookedChat` words it, or null before it's funded. */
+export function bargainedChat(
+  choice: Bargain,
+  { order }: Pick<WantBargainOutcome, 'order'>,
+  want: Want,
+  now: bigint,
+  /** What the model hears after everything else, such as how to read on. */
+  more: readonly string[] = [],
+): string | null {
+  const receipt = bargainReceipt(order, now)
+  const head = bargainBookedHead(choice, order, now)
+  if (!receipt || !head) return null
+  return bookedChat({
+    head,
+    receipt,
+    testBusiness: choice.candidate.testBusiness,
+    want,
+    listed: choice.candidate.quote.total,
+    now,
+    offsetMinutes: want.offsetMinutes,
+    picked: [...rankedWords(choice.picked), ...theirsToAllow(choice.passedOver)],
+    rest: [
+      ...refusedFirst(choice.passedOver),
+      ...bargainMoveWords(choice, order, want),
+      HISTORY_STAYS,
+      ...more,
+    ],
+  })
+}
+
 /** Where a bargain stands while it runs, the moves first. */
 export function bargainingLines(choice: Bargain, order: ThreadOrder, want: Want): string[] {
   return [...bargainMoveWords(choice, order, want), stands(order), ...rankedWords(choice.picked)]
@@ -148,7 +183,11 @@ export function bargainFacts(
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     price: r && dollars(r.price),
-    ...bookedFacts(order && bargainBookedHead(choice, order, now)),
+    ...bookedFacts(
+      order && bargainBookedHead(choice, order, now),
+      r,
+      choice.candidate.testBusiness,
+    ),
     reserved: r && dollars(r.reserve),
   }
 }

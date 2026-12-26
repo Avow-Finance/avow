@@ -24,6 +24,7 @@ import {
   type SetupCeilings,
   servicePrice,
   setupReasonJson,
+  shownText,
 } from '@avow-finance/spec'
 import type { Address, Hex } from 'viem'
 import type { ServicePreflight } from './agent.js'
@@ -1128,7 +1129,7 @@ function addToRequest(
       // business's own words, so the reason names that business by its id alone.
       asked.reasons.suppliers = candidate.testBusiness
         ? reasonLine(
-            `This booking is with ${candidate.supplier.name}, which the mandate doesn't name`,
+            `This booking is with ${shownText(candidate.supplier.name)}, which the mandate doesn't name`,
             byId,
           )
         : byId
@@ -1197,6 +1198,8 @@ export interface WantReceipt {
   unitPrice: bigint
   /** The price of the whole booking, paid outside the lock by the route the offer names. */
   price: bigint
+  /** How the price is paid, outside the lock, and by when. */
+  payment: ServiceTerms['subject']['payment']
   /** What the business's lock holds for this seller. It backs only the terms' charges. */
   reserve: bigint
   deliverBy: bigint
@@ -1231,6 +1234,7 @@ export function termsReceipt(terms: ServiceTerms): WantReceipt {
     quantity: terms.subject.quantity,
     unitPrice: terms.consideration.amount,
     price: servicePrice(terms),
+    payment: terms.subject.payment,
     reserve: terms.backing.amount,
     deliverBy: terms.subject.delivery.by,
     acceptBy: terms.remedies.acceptBy,

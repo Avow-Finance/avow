@@ -41,10 +41,3 @@ export function sendable(tool: string, answer: ToolAnswer): ToolAnswer {
 /** Dollars as a tool's text says them, or "no limit" for none. */
 export const usd = (dollars: number | null) =>
   dollars === null ? 'no limit' : formatUsd(BigInt(Math.round(dollars * 1_000_000)))
-
-/**
- * An amount as a person reads it, with no part of a cent, such as `$79.49` or `$384`. A part of a cent
- * rounds up, so it never shows less held or due than there is.
- */
-export const usdCents = (micros: bigint): string =>
-  formatUsd(((micros + 9_999n) / 10_000n) * 10_000n)

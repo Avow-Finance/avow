@@ -31,7 +31,6 @@ import {
   sameEntries,
   samePeriodLimit,
   sellerMandateTermsProblem,
-  setupBusinessName,
   termsRows,
   toWire,
 } from '@avow-finance/spec'
@@ -40,7 +39,7 @@ import { agentRequestKey, avowRequests } from '../http.js'
 import { approvalRequestLink } from './connect.js'
 import { saleWords } from './sale-words.js'
 import { sellerMandateWords } from './seller-mandate-words.js'
-import { setupWords } from './setup-words.js'
+import { setupNameWords, setupWords, shownSetupName } from './setup-words.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 
 /** Where the agent's requests go, and the key it signs them with. */
@@ -420,7 +419,7 @@ export function changeWords(request: ApprovalRequest): ChangeWords {
     case 'setup':
       // A setup sets no limit that stood before, so each row states a fact once.
       return {
-        title: `Set up ${quotedText(setupBusinessName(request))}`,
+        title: `Set up ${setupNameWords(shownSetupName(request))}`,
         rows: setupWords(request),
       }
     case 'seller_mandate': {
