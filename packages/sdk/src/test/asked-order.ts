@@ -3,6 +3,7 @@ import {
   bookingApprovalExpiry,
   bookingApprovalOf,
   dollars,
+  MANDATE_VERSIONS_HEADER,
   MESSAGE_VERSIONS,
   parseApprovalRequest,
   parseServiceOrder,
@@ -81,7 +82,12 @@ export async function quotedOrder(
   chain.witness = item.mandateHash
   chain.profile = (await loadSupplierItem(seller.store))?.profile
 
-  const seen = { asks: [] as unknown[], reserves: [] as Record<string, unknown>[] }
+  const seen = {
+    asks: [] as unknown[],
+    reserves: [] as Record<string, unknown>[],
+    /** The mandate versions the seller said it reads when it quoted. */
+    sellerReads: null as string | null,
+  }
   /** What Avow holds as the basis of an ask, and why it refuses one, when it does. */
   const avow = {
     mandate: item.mandateHash as Hex,
@@ -140,6 +146,7 @@ export async function quotedOrder(
       return json(order())
     }
     if (path.endsWith('/quote')) {
+      seen.sellerReads = new Headers(init?.headers).get(MANDATE_VERSIONS_HEADER)
       quote = body
       status = 'quoted'
       return json(order())
