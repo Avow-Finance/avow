@@ -29,9 +29,11 @@ The SDK and Avow's API ask, and no chain does. The same two hold the limit over 
 
 Leave room for the question to reach a person. With \$400 as `priceCapPerCommitment` too, a dearer booking is refused and nobody is asked. With \$400 as `capPerCommitment`, so is one whose supplier holds the whole price. A setup refuses a price to ask above that is as high as its price limit or its limit over a period, since it could never ask, and `neverAsksProblem` says why in a sentence a page can show.
 
+A change that drops the price also drops a "Reserve above" rule at the same amount, even one the administrator set before the price, since the mandate can't tell the two apart. A rule at a lower amount stays.
+
 A worker's booking is held to its agent's mandate, so it goes to a person above the same price. A slice has no such price of its own.
 
-A supplier's software and the agent's own have to read the mandate. A selling agent names the mandate versions it reads in the `avow-mandate-versions` header, which the SDK sends, and Avow refuses a quote for a buyer whose mandate it doesn't name, before anything is reserved. A supplier that quotes outside Avow's mailbox can't say so yet, so Avow approves a reserve with one under such a mandate only for its own demo GPU supplier. An agent says what it reads in the setup it starts, as `readsMandateVersions`, and `agentReadsAskPrice` tells a page whether to offer the figure.
+A supplier's software and the agent's own have to read the mandate. A selling agent names the mandate versions it reads in the `avow-mandate-versions` header, which the SDK sends, and Avow refuses a quote for a buyer whose mandate it doesn't name, before anything is reserved. A supplier that quotes outside Avow's mailbox can't say so yet, so Avow approves a reserve with one under such a mandate only for its own demo GPU supplier. Any other is refused as `supplier.mandate_unread` when the agent asks for an approval, before a person is asked, and again when it asks for the reserve. An agent says what it reads in the setup it starts, as `readsMandateVersions`, and `agentReadsAskPrice` tells a page whether to offer the figure.
 
 Avow takes a mandate with this field only where the deployment's setup choices say `askAbovePrice`. Testnet doesn't say it yet, and refuses one as `message.schema_unknown`.
 

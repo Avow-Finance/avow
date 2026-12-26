@@ -201,6 +201,8 @@ export const REASON_CODES = {
     "Paying for the transaction would take one of Avow's relay budgets past the gas it allows in 24 hours",
   'business.unknown': 'Avow has no record of this business',
   'supplier.unknown': 'Avow has no profile for this supplier',
+  'supplier.mandate_unread':
+    "Avow can't tell yet whether this supplier can read the buyer's mandate, so nothing was booked",
   'supplier.not_named':
     "The business's lock doesn't name this supplier, and isn't open to suppliers the registry lists",
   'supplier.removed': 'The business removed this supplier from its lock',

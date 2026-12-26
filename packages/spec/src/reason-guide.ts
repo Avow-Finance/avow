@@ -771,6 +771,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     happened: 'Avow has no profile for this supplier.',
     next: "Check the supplier's business ID, which `test_sellers` and a search's results give. A new supplier registers with Avow before anyone books with it.",
   },
+  'supplier.mandate_unread': {
+    area: 'booking',
+    happened:
+      "Avow can't tell yet whether this supplier can read your rules, so nothing was booked or reserved. The supplier did nothing wrong.",
+    next: "Choose a supplier that quotes through Avow, or Avow's demo GPU supplier. Asking again about this one gets the same answer while your mandate asks above a price.",
+  },
   'supplier.not_named': {
     area: 'booking',
     happened:

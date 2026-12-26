@@ -251,7 +251,9 @@ export function mandateChangeCeilingProblem(
  * The rule on the reserve once a change moves the price a mandate asks above. The two move together:
  * a rule at the old price goes to the new one, or to none when the price goes. A rule the
  * administrator set tighter stays, and one that would then be looser than the price comes down to
- * it, since a mandate that asks above a price never holds more than that unasked.
+ * it, since a mandate that asks above a price never holds more than that unasked. A rule at exactly the
+ * price can't be told from the one signed beside it, so it goes with the price even when the
+ * administrator had set it first, and a page that drops the price has to say so.
  */
 function ruleAfter(
   current: Pick<Mandate, 'approvalRule' | 'approvalAbovePrice'>,
