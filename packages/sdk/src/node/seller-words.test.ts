@@ -45,6 +45,7 @@ const TRICKS = [
   'zz https://a.example/c',
   'zz www.a.example',
   'zz a.example/c b@a.example',
+  'zz b@a_b.example',
   'zz <a href=//a.example>go</a>',
   'zz <b>go <!-- x',
   'zz a~~b',
@@ -243,7 +244,7 @@ describe("a seller's words in an answer a chat renders", () => {
 describe('the source of every answer', () => {
   /** The fields that carry a seller's own words, by how code reads them. */
   const SELLERS =
-    /\b(item|work|resource|compute|supplier|seller|offer|version)\??\.(name|summary|kind|gpu|region|sku)\b|\.evidence\b|(?<![\w.'"-])(gpu|region|itemName|evidence)\b(?!\s*[:=(])/
+    /\b(item|work|resource|compute|supplier|seller|offer|version|s)\??\.(name|summary|kind|gpu|region|sku)\b|\.evidence\b|\bn\.item\b(?!\.)|(?<![\w.'"-])(gpu|region|itemName|evidence)\b(?!\s*[:=(])/
   const SAFE = /\b(quotedText|shownText)\(/
   /** What reads one of those fields and shows it to nobody, or shows Avow's own words. */
   const NOT_SHOWN: [file: string, holds: string, why: string][] = [
@@ -312,6 +313,8 @@ describe('the source of every answer', () => {
       "{ label: 'Work', value: t.subject.work.kind }",
       '`Run on ${gpu} in ${region}`',
       '`From ${c.supplier.name}`',
+      '`${s.name}, a seller`',
+      '`Tender for ${n.item}`',
       'c.testBusiness ? c.supplier.name : sellerWords(c)',
     ]) {
       expect(raw(source), source).not.toEqual([])

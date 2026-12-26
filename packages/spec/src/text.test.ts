@@ -89,6 +89,7 @@ describe("someone else's words in an answer a chat may render", () => {
       ['www.a.example', 'www[U+002E]a.example'],
       ['a.example/b', 'a[U+002E]example/b'],
       ['a@b.example', 'a[U+0040]b.example'],
+      ['a@b_c.example', 'a[U+0040]b_c.example'],
       ['**a**', '[U+002A][U+002A]a[U+002A][U+002A]'],
       ['~~a~~', '[U+007E][U+007E]a[U+007E][U+007E]'],
       ['_a_', '[U+005F]a[U+005F]'],

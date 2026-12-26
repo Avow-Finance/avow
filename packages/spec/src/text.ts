@@ -173,7 +173,7 @@ function hasMeaning(ch: string, before: string, after: string): boolean {
         (/[a-z\d]$/i.test(before) && /^[a-z]{2,}\//i.test(after))
       )
     case '@':
-      return /^[a-z\d-]+\.[a-z\d]/i.test(after)
+      return /^[a-z\d_-]+\.[a-z\d]/i.test(after)
     default:
       return false
   }

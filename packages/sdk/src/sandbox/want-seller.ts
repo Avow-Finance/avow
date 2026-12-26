@@ -518,7 +518,7 @@ export const alsoNamedSentence = ({ name, noRules }: AlsoNamed): string =>
 /** A seller as a question names it, with the ID that settles it. */
 const sellerChoice = (s: SeenSeller): string =>
   s.testBusiness
-    ? `${s.name}, ${idWords(s.businessId)}`
+    ? `${shownText(s.name)}, ${idWords(s.businessId)}`
     : `sandbox business ${quotedText(s.name)}, which no check has verified, ${idWords(s.businessId)}`
 
 /** A business ID cut for a person to compare, with the whole of it for the agent to give back. */
@@ -551,7 +551,7 @@ export const partOfId = (id: string): string =>
 /** Which business a want took the person's words to mean, when others go by a name like it. */
 export function settledSentence(s: SettledByRules): string {
   const who = s.testBusiness
-    ? s.name
+    ? shownText(s.name)
     : `the sandbox business ${quotedText(s.name)}, which no check has verified`
   const others =
     s.copies === 1

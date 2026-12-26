@@ -219,6 +219,7 @@ describe('bargaining from the text of each answer alone', () => {
     await say('counter_offer', { order, unit_price: Math.round((theirs + 1.6) * 50) / 100 })
 
     await selling.acceptProposal(order)
+    await vi.waitFor(() => expect(mailbox.order()?.status).toBe('accepted'))
     const booked = await say('negotiate', { order })
     expect(booked).toMatch(/^Booked\. The seller accepted on your lock/)
     expect(commits).toHaveBeenCalledTimes(1)
