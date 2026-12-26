@@ -14,8 +14,9 @@ import { SERVICE_ORDER_CLOCK_SKEW } from './service-order.js'
 import { MESSAGE_VERSIONS } from './version.js'
 
 /**
- * A selling agent's word on whether it answers firm quote asks from buying agents whose person has
- * no business yet. Its signing key signs it under its business's own lock, naming the business,
+ * A selling agent's word on whether it answers firm quote asks: from buying agents whose person has
+ * no business yet, and from a business whose person has one booking to approve while the seller
+ * holds its price. One opt-in covers both. Its signing key signs it under its business's own lock, naming the business,
  * the key and the moment it signed, and whoever routes asks keeps the newest one it was sent for
  * that business and key. An answer shows roughly where the seller's floor sits to anyone who asks,
  * so nothing routes an ask to a seller until it has signed one of these that says it answers.

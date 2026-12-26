@@ -606,4 +606,27 @@ describe('a firm quote before the passkey', () => {
     )
     expect(firmQuoteSellSentence(ASK_ID, { step: 'skipped', why: 'not_opted_in' })).toBeNull()
   })
+
+  it('holds the sale to the business that asks, once Avow names it, and says who it quoted', async () => {
+    const side = seller()
+    const buyers: string[] = []
+    const checkSale: typeof side.deps.checkSale = async (_standing, sale) => {
+      buyers.push(sale.buyer)
+    }
+    const ask: FirmQuoteAsk = {
+      offer: listed,
+      quantity: 192,
+      unitPrice: listed.unitPrice,
+      leadTime: HOUR,
+      builtAt: NOW,
+      commitmentId: `0x${'01'.repeat(32)}` as Hex,
+      salt: `0x${'02'.repeat(32)}` as Hex,
+    }
+    const named = { ...askOf(ask), buyer: 'sandbox-buyer' }
+    const quoted = await sellFirmQuote({ ...side.deps, checkSale }, named, QUOTING)
+    expect(buyers).toEqual(['sandbox-buyer'])
+    expect(firmQuoteSellSentence(ASK_ID, quoted)).toContain(
+      'to sandbox business sandbox-buyer, whose person decides this one booking while the price holds.',
+    )
+  })
 })

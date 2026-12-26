@@ -114,6 +114,7 @@ import { AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js
 import { CARDS, type ServedCard } from './mcp-cards.js'
 import { commitmentsTool } from './mcp-commitments.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
+import { type BuyRun, heldBookings } from './mcp-held.js'
 import { KEY_STAYS, type McpHost, type McpWords } from './mcp-host.js'
 import { NOT_CONNECTED } from './mcp-instructions.js'
 import { SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
@@ -150,6 +151,8 @@ import {
   readOfferInput,
   readSharedOffer,
   SELLER_DECLINE_REASONS,
+  SOLD_OUT_WHILE_DECIDING,
+  soldOut,
   unfinishedFor,
 } from './services.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
@@ -510,6 +513,7 @@ export function mcpAgentOn(host: McpHost) {
     services: () => services(),
     sendOnce,
     order,
+    buyHeld: (mine, booking) => heldTools.buy(mine, booking),
     seeThread: (orderId) => threadTools.keepSeeing(orderId),
     askLead,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
@@ -1535,6 +1539,8 @@ export function mcpAgentOn(host: McpHost) {
 
   /** Carries on the order or the thread a request asked about, or null when the folder keeps none. */
   async function carryBooking(requestId: string): Promise<ToolAnswer | null> {
+    const held = await carryHeld(requestId)
+    if (held) return held
     const item = await loadAgentItem(store)
     const domain = item && {
       chainId: item.business.chainId,
@@ -1763,15 +1769,7 @@ export function mcpAgentOn(host: McpHost) {
    * past the tool call that started it, and a later call reads how it ended. An order outlives
    * the server in the folder, where the next call picks it up again.
    */
-  const buying = new Map<
-    string,
-    {
-      ended: ServiceBuyOutcome | null
-      failed: { error: unknown } | null
-      /** The request the booking waits on, once the mandate handed it to a person. */
-      asked: AskedChange | null
-    }
-  >()
+  const buying = new Map<string, BuyRun>()
   /**
    * Stops every buy this server sees through, at its next wait. A buy checks the signal only
    * between steps, so stopping never cuts a reserve short between signing and recording it.
@@ -1847,7 +1845,7 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
-    const run: NonNullable<ReturnType<typeof buying.get>> = {
+    const run: BuyRun = {
       ended: null,
       failed: null,
       asked: null,
@@ -1865,9 +1863,28 @@ export function mcpAgentOn(host: McpHost) {
         run.failed = { error }
       },
     )
+    keepSeeing(seen)
+    return run
+  }
+
+  function keepSeeing(seen: Promise<void>) {
     seeing.add(seen)
     void seen.then(() => seeing.delete(seen))
-    return run
+  }
+
+  const heldTools = heldBookings({
+    services,
+    buying,
+    seeing: (run) => keepSeeing(run(stopping.signal)),
+    askLead,
+    ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
+    wait: options.orderWait ?? ORDER_WAIT_MS,
+  })
+
+  /** Where the booking a request asked about at a held price stands, or null when it's no such one. */
+  async function carryHeld(requestId: string): Promise<ToolAnswer | null> {
+    const at = await heldTools.carryOn(requestId)
+    return at && ('orderId' in at ? order({ order: at.orderId }) : at.answer)
   }
 
   const orderFacts = (order: ServiceOrder) => {
@@ -1968,7 +1985,7 @@ export function mcpAgentOn(host: McpHost) {
         again
           ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
           : outcome
-            ? `${outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
+            ? `${run?.held && soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
             : !open
               ? ''
               : run
@@ -2508,11 +2525,13 @@ export function mcpAgentOn(host: McpHost) {
           const { name } = await namerFrom(() =>
             sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
           )
-          return await alreadyBoughtAnswer(error, clock(), name, (at) =>
-            at.kind === 'service'
-              ? order({ order: at.orderId })
-              : threadTools.negotiate({ order: at.orderId }),
-          )
+          return await alreadyBoughtAnswer(error, clock(), name, async (at) => {
+            if (at.kind === 'thread') return threadTools.negotiate({ order: at.orderId })
+            if (at.kind === 'service') return order({ order: at.orderId })
+            const held = await carryHeld(at.orderId)
+            if (!held) throw new Error('This booking ended just now. Make the same call again.')
+            return held
+          })
         }
         // A refusal thrown with its reason code ends with what to do next about that code.
         return refusedAnswer(

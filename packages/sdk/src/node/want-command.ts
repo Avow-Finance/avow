@@ -68,7 +68,14 @@ import { alreadyBoughtLines, carriesOn, type NamedIntent, takeIntentFlags } from
 import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
-import { askedLine, orderSentence, outcomeSentence } from './services.js'
+import {
+  askedLine,
+  orderSentence,
+  outcomeSentence,
+  SOLD_OUT_WHILE_DECIDING,
+  soldOut,
+  unapprovedSentence,
+} from './services.js'
 import { withCancelLine } from './set-up.js'
 import { COMMAND_MOVES } from './thread-commands.js'
 import { threadOutcomeSentence } from './thread-tools.js'
@@ -463,7 +470,18 @@ async function carryOnEarlier(
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
   }
   const { kind, orderId } = earlier.order
-  if (kind === 'thread') {
+  if (kind === 'held') {
+    const decided = await services.carryHeldPrice(orderId, {
+      ...seeing,
+      onStep: (step) => io.out(stepLine(step)),
+    })
+    const outcome = decided.kind === 'ordered' ? decided.outcome : null
+    if (!outcome?.ok) {
+      if (decided.kind === 'unapproved') io.out(unapprovedSentence(decided.asked))
+      if (outcome) io.out(soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome))
+      return false
+    }
+  } else if (kind === 'thread') {
     const outcome = await services.negotiate({
       resume: orderId,
       ...seeing,

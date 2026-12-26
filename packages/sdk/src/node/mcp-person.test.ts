@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keychainSignatureCheck } from '@avow-finance/spec'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { type AskedChain, quotedOrder, REQUEST } from '../test/asked-order.js'
+import { type AskedChain, askingFolder, quotedOrder, REQUEST } from '../test/asked-order.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
@@ -11,7 +11,16 @@ import { fileStore, SANDBOX_DIR } from './platform.js'
 const chain = vi.hoisted((): AskedChain => ({ witness: null, onLock: null, profile: null }))
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
-  moderatoClient: () => ({ chain: { id: 42431 }, readContract: async () => LOCK }),
+  moderatoClient: () => ({
+    chain: { id: 42431 },
+    readContract: async (call: { functionName: string }) =>
+      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
+    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+  }),
+}))
+vi.mock('../lock.js', async (original) => ({
+  ...(await original<typeof import('../lock.js')>()),
+  readOpenReserves: async () => 0n,
 }))
 vi.mock('@avow-finance/spec', async (original) => ({
   ...(await original<typeof import('@avow-finance/spec')>()),
@@ -99,5 +108,77 @@ describe('an order a person decides, through the MCP server', () => {
     const after = await w.server.call('confirm_booking', { request: REQUEST })
     expect(after.structured).toMatchObject({ order: w.orderId, ended: 'accepted' })
     expect(w.seen.reserves).toHaveLength(1)
+  })
+})
+
+describe('a want a person decides while its seller holds the price', () => {
+  const WANT = {
+    what: 'Transcript',
+    quantity: 2,
+    deliver_by: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+    max_total: 200,
+    asked_in_words: '2 hours of transcript for at most $200',
+    seller: 'nobody named',
+  }
+
+  /** The server on a folder that holds the agent, with a seller that answers. */
+  async function serverWanting() {
+    const w = await askingFolder(chain)
+    w.seller.answersOrders = true
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-held-'))
+    const store = fileStore(join(dir, SANDBOX_DIR))
+    const agent = await w.store.read('agent')
+    if (agent === null) throw new Error('no agent')
+    await store.write('agent', agent)
+    const start = () => mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: 1_000 })
+    return { ...w, start, server: start() }
+  }
+
+  it('answers with the link at once, orders nothing, then books by itself', async () => {
+    const w = await serverWanting()
+    const told = await w.server.call('want', WANT)
+    expect(told.isError, told.text).toBe(false)
+    expect(told.text).toContain(
+      'Send your person this link, where they approve with their passkey: ',
+    )
+    expect(told.text).toContain('The seller holds its price until then, and holds no stock.')
+    expect(told.structured).toMatchObject({
+      status: 'needs_administrator',
+      approval: { request: REQUEST, state: 'waiting' },
+    })
+    expect(w.seen.orders).toEqual([])
+    // The same want again hears of the same request, and nobody is asked twice.
+    const again = await w.server.call('want', WANT)
+    expect(again.structured).toMatchObject({ approval: { request: REQUEST } })
+    expect(w.seen.holds).toHaveLength(1)
+    w.decide('approved')
+    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    const after = await w.server.call('confirm_booking', { request: REQUEST })
+    expect(after.structured).toMatchObject({ ended: 'accepted' })
+    expect(w.seen.asks).toHaveLength(1)
+    expect(w.seen.orders).toHaveLength(1)
+  })
+
+  it('says the seller sold out while they decided, and that nothing was reserved', async () => {
+    const w = await serverWanting()
+    w.seller.soldOut = true
+    await w.server.call('want', WANT)
+    w.decide('approved')
+    const after = await w.server.call('confirm_booking', { request: REQUEST })
+    expect(after.text).toContain(
+      'Not booked. The seller sold out while your person was deciding, and nothing was reserved.',
+    )
+    expect(w.seen.reserves).toEqual([])
+  })
+
+  it('books what they approved while no server ran', async () => {
+    const w = await serverWanting()
+    await w.server.call('want', WANT)
+    await w.server.stop()
+    w.decide('approved')
+    const after = await w.start().call('confirm_booking', { request: REQUEST })
+    expect(after.structured).toMatchObject({ ended: 'accepted' })
+    expect(w.seen.reserves).toHaveLength(1)
+    expect(w.seen.asks).toHaveLength(1)
   })
 })

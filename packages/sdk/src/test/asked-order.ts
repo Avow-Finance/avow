@@ -3,9 +3,12 @@ import {
   bookingApprovalExpiry,
   bookingApprovalOf,
   dollars,
+  FIRM_QUOTE_BUYER_HEADER,
+  firmQuoteAskStandingJson,
   MANDATE_VERSIONS_HEADER,
   MESSAGE_VERSIONS,
   parseApprovalRequest,
+  parseOfferSearch,
   parseServiceOrder,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
@@ -17,6 +20,7 @@ import { sandboxServices } from '../sandbox/services.js'
 import { loadAgentItem } from '../sandbox/store.js'
 import { loadSupplierItem } from '../sandbox/supplier-key.js'
 import { folderWithAgent, json, noPurchaseRoute, wire } from './agent-folder.js'
+import { searchAnswer } from './offer-search.js'
 import { deployment, domain, LOCK } from './sandbox-business.js'
 
 /**
@@ -56,11 +60,28 @@ const draft = {
   },
 } as const
 
+export const QUOTE_ASK = 'd0'.repeat(16)
+
 /** Two units at $50, whose $50 reserve is above the $40 the buyer's agent may reserve by itself. */
 export async function quotedOrder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
   /** Which bookings it asks about: above a $40 reserve, none, or above a price, for an order at $100. */
+  rule: 'above' | 'never' | { askAbove: bigint } = 'above',
+) {
+  const w = await askingFolder(chain, caps, rule)
+  const placed = await w.buying.order({ offer: w.version, quantity: 2 })
+  await w.sellerQuotes()
+  return { ...w, orderId: placed.orderId, commitmentId: placed.commitmentId }
+}
+
+/**
+ * The same buyer and seller before anything was ordered. The seller answers a firm quote ask by its
+ * own rule unless `holds` is false, and quotes each order as it comes, or says it sold out.
+ */
+export async function askingFolder(
+  chain: AskedChain,
+  caps?: { perCommitment: bigint; atOnce: bigint },
   rule: 'above' | 'never' | { askAbove: bigint } = 'above',
 ) {
   const buyer = await folderWithAgent(BUYER, {
@@ -91,7 +112,16 @@ export async function quotedOrder(
     reports: 0,
     /** The mandate versions the seller said it reads when it quoted. */
     sellerReads: null as string | null,
+    /** The firm quote asks sent, the ones withdrawn, and the orders. */
+    holds: [] as Record<string, unknown>[],
+    letGo: [] as string[],
+    orders: [] as Record<string, unknown>[],
+    /** The header each read of the seller's firm quote inbox said it reads a buyer's business with. */
+    inboxReads: [] as (string | null)[],
   }
+  /** What the seller does with a firm quote ask and an order while nobody else answers it. */
+  const sellerAct = { tampers: false, holds: true, answersOrders: false, soldOut: false }
+  let held: Record<string, unknown> | null = null
   /** What Avow holds as the basis of an ask, and why it refuses one, when it does. */
   const avow = {
     mandate: item.mandateHash as Hex,
@@ -103,7 +133,7 @@ export async function quotedOrder(
     /** Whether Avow finds a reserve on the lock to take a report of. */
     finds: true,
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
-    reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread',
+    reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread' | 'too_late',
   }
   let request: Record<string, unknown> = {}
   let quote: unknown = null
@@ -150,8 +180,55 @@ export async function quotedOrder(
       ? JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw as Uint8Array))
       : {}
     if (path === SANDBOX_PATHS.serviceOrders) {
+      if (request.orderId !== body.orderId) seen.orders.push(body)
       request = body
+      if (sellerAct.soldOut) status = 'declined'
+      else if (sellerAct.answersOrders && status === 'requested') await sellerQuotes()
       return json(order())
+    }
+    if (path === SANDBOX_PATHS.supplier(SELLER)) {
+      const { payee, signingKey } = chain.profile as Record<string, string>
+      return json({ businessId: SELLER, account: payee, payee, signingKey })
+    }
+    if (path === SANDBOX_PATHS.offerSearch) {
+      const search = parseOfferSearch(body)
+      if (!search.ok) throw new Error('the search parses')
+      return json(searchAnswer(search.value, item.mandateHash, [version]))
+    }
+    if (path === SANDBOX_PATHS.firmQuoteInbox) {
+      seen.inboxReads.push(new Headers(init?.headers).get(FIRM_QUOTE_BUYER_HEADER))
+      return json({ asks: [] })
+    }
+    if (path === SANDBOX_PATHS.firmQuoteAsks) {
+      seen.holds.push(body)
+      if (!sellerAct.holds) {
+        return json({ error: { reason: 'firm_quote.unavailable', message: 'Not opted in' } }, 409)
+      }
+      const now = BigInt(Math.floor(Date.now() / 1000))
+      held = {
+        id: QUOTE_ASK,
+        buyerKey: Account.fromSecp256k1(item.agentKey, { access: item.business.account })
+          .accessKeyAddress,
+        seller: SELLER,
+        buyer: BUYER,
+        ask: body,
+        expiresAt: (now + 120n).toString(),
+        answer: { kind: 'waiting' },
+      }
+      await selling.sellFirmQuote(firmQuoteAskStandingJson.parse(held), { firmQuotes: true })
+      return json(held, 201)
+    }
+    if (path === SANDBOX_PATHS.firmQuoteAnswer(QUOTE_ASK) && held) {
+      // A price nobody signed for, as anyone between the two could write.
+      if (sellerAct.tampers && body.quote) body.quote.message.unitPrice = '1000000'
+      held.answer = body.quote
+        ? { kind: 'quoted', quote: body.quote }
+        : { kind: 'declined', reason: body.decline }
+      return json(held)
+    }
+    if (path === SANDBOX_PATHS.firmQuoteWithdrawal(QUOTE_ASK) && held) {
+      seen.letGo.push(QUOTE_ASK)
+      return json({ ...held, answer: { kind: 'withdrawn' } })
     }
     if (path.endsWith('/quote')) {
       seen.sellerReads = new Headers(init?.headers).get(MANDATE_VERSIONS_HEADER)
@@ -161,6 +238,9 @@ export async function quotedOrder(
     }
     if (path === API_PATHS.reserveApprovals) {
       seen.reserves.push(body)
+      if (avow.reserve === 'too_late') {
+        return json({ ok: false, decisionId: 'dec_1', reason: 'approval.human_invalid' })
+      }
       if (avow.reserve === 'human_required') {
         return json({ ok: false, decisionId: 'dec_1', reason: 'approval.human_required' })
       }
@@ -220,23 +300,27 @@ export async function quotedOrder(
       return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
     }
     if (path.startsWith(SANDBOX_PATHS.serviceOrders)) return json(order())
-    return json({ error: { reason: 'request.invalid', message: `No route ${path}` } }, 404)
+    return json({ error: { reason: 'request.invalid', message: `No such route: ${path}` } }, 404)
   }) as typeof globalThis.fetch
 
   const buying = await sandboxServices({ store: buyer.store, fetch })
   const selling = await sandboxServices({ store: seller.store, fetch })
   const { version } = await selling.publish(draft)
-  const placed = await buying.order({ offer: version, quantity: 2 })
-  const waiting = parseServiceOrder(order())
-  if (!waiting) throw new Error("the mailbox's order didn't parse")
-  await selling.sell(waiting)
+  /** The seller's agent quotes the order the mailbox holds, by its own rule. */
+  async function sellerQuotes() {
+    const waiting = parseServiceOrder(order())
+    if (!waiting) throw new Error("the mailbox's order didn't parse")
+    await selling.sell(waiting)
+  }
 
   return {
     buying,
+    selling,
     store: buyer.store,
     fetch,
-    orderId: placed.orderId,
-    commitmentId: placed.commitmentId,
+    version,
+    sellerQuotes,
+    seller: sellerAct,
     item,
     seen,
     avow,

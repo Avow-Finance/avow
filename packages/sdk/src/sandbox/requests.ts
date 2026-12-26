@@ -3,6 +3,7 @@ import {
   type ApprovalRequest,
   type AvowDomain,
   BOOKING_APPROVAL_WORDS,
+  type BookingTerms,
   enforceableTerms,
   formatPeriod,
   formatUsd,
@@ -17,6 +18,7 @@ import {
   mandateChangeTermsJson,
   type PricePeriodLimit,
   parseApprovalRequest,
+  type QuotedBooking,
   quotedText,
   type RaisableLimit,
   SANDBOX_PATHS,
@@ -112,6 +114,18 @@ export function bookingAsk(p: PreparedBooking): ApprovalAsk {
     agreement: toWire(p.agreement) as Record<string, unknown>,
   }
 }
+
+/**
+ * The ask to approve one booking at a price its seller holds while the person decides: the exact
+ * booking, with the seller's firm quote for it beside the terms. The seller signs its agreement once
+ * the agent orders with the approval.
+ */
+export const heldBookingAsk = (terms: BookingTerms, quote: QuotedBooking): ApprovalAsk => ({
+  kind: 'booking',
+  terms,
+  reason: 'booking_needs_person',
+  quote,
+})
 
 /**
  * The ask for a seller's mandate with exactly these terms: the signing key it would bind and every

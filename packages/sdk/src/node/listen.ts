@@ -416,7 +416,8 @@ export interface ListenDeps {
   now?: () => Date
   /**
    * How the selling agent bargains, which the developer sets. Only `firmQuotes: true` has it answer
-   * firm quote asks from buying agents whose person has no business yet.
+   * firm quote asks, from buying agents whose person has no business yet and from businesses whose
+   * person has a booking to approve.
    */
   policy?: BargainPolicy
 }
@@ -782,7 +783,11 @@ const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
  */
 export function firmQuoteSellSentence(askId: string, step: FirmQuoteSellStep): string | null {
   if (step.step === 'quoted') {
-    return `Firm quote ask ${askId}: quoted ${formatUsd(step.total)} for ${step.quote.message.quantity} units to an agent with no business yet. It's no sale and holds none of today's capacity.`
+    const to =
+      step.buyer === null
+        ? 'an agent with no business yet'
+        : `sandbox business ${step.buyer}, whose person decides this one booking while the price holds`
+    return `Firm quote ask ${askId}: quoted ${formatUsd(step.total)} for ${step.quote.message.quantity} units to ${to}. It's no sale and holds none of today's capacity.`
   }
   if (step.step === 'declined') return `Firm quote ask ${askId}: declined as ${step.reason}.`
   return null
@@ -799,7 +804,7 @@ export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string 
   }
   const kept = step.standing.kept?.message
   if (kept?.answers && step.standing.answers) {
-    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks from agents whose person has no business yet here, and the agent answers each by its bargaining rule."
+    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks here, from agents whose person has no business yet and from businesses whose person has a booking to approve. The agent answers each by its bargaining rule, and holds the price for such a business up to ten minutes."
   }
   if (kept?.answers) {
     return "Avow keeps this agent's signed opt-in but routes no firm quote asks here, since its signing key isn't the business's registered key or is revoked."
