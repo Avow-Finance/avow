@@ -178,6 +178,7 @@ import {
 } from './told.js'
 import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
 import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
+import { bargainSecret } from './want-opening.js'
 import { loadWantPreference } from './want-pick.js'
 import {
   commitmentOfThread,
@@ -2378,6 +2379,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     ceilings: () => readSetupCeilings(deployment, context.send),
     agentKey: async () => (await buyerAgent()).mandate.message.agentKey,
     preference: () => loadWantPreference(store),
+    bargainSecret: () => bargainSecret(store),
     // The folder's mandate is the one the key was put on with, first in its chain.
     beganAsBudget: async () => isSetupBudgetMandate((await buyerAgent()).mandate.message),
     // Read from the folder, since the agent's own mandate is the newest, which may have replaced it.
@@ -2484,6 +2486,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         acceptProposal: moves.acceptProposal,
         withdrawThread,
         now: systemClock,
+        secret: () => bargainSecret(store),
       },
       {
         offer: choice.candidate.version,

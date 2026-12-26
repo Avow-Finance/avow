@@ -25,7 +25,7 @@ import {
   servicePrice,
   setupReasonJson,
 } from '@avow-finance/spec'
-import type { Address } from 'viem'
+import type { Address, Hex } from 'viem'
 import type { ServicePreflight } from './agent.js'
 import { type CancellationTerms, cancellationTermsOf } from './cancellation.js'
 import { type LiftingChange, liftingChange } from './lifting-change.js'
@@ -36,13 +36,15 @@ import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import { fromDollars, toDollars } from './terms.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 import { timeUnitOf } from './want-numbers.js'
-import { budgetVersion, openingPrice, opensPrice } from './want-opening.js'
+import { bargainPrices, budgetVersion, opensPrice } from './want-opening.js'
 import { pickOf, type WantPick, type WantPickedHow } from './want-pick.js'
 import { readAskedQuantity, soldByOf, WantWordsRefused } from './want-quantity.js'
 import {
   type SeenSeller,
+  type SettledByRules,
   sellerFitsNothing,
   sellerWordsProblem,
+  settledByRules,
   settleSeller,
   type UnseenSellers,
 } from './want-seller.js'
@@ -208,6 +210,8 @@ export interface WantRead {
   testSellers?: boolean
   /** How many offers fitted, those past the ones it checked included. */
   fits?: number
+  /** Set when the name the person gave could be others' too, and the agent's rules settled it. */
+  settled?: SettledByRules
 }
 
 /** What a want found before anything is sent. */
@@ -333,6 +337,8 @@ export interface WantDeps {
   ceilings: () => Promise<SetupCeilings>
   /** The agent's key, as its mandate names it. */
   agentKey: () => Promise<Address>
+  /** The folder's own secret, which draws where the agent opens a bargain. */
+  bargainSecret: () => Promise<Hex>
   /**
    * The way to pick between sellers the person set once, which a want reads only while the agent
    * acts under a weekly budget. Left out, none was set.
@@ -498,6 +504,8 @@ export async function discoverForWant(
   candidates: WantCandidate[]
   listed: boolean
   testSellers: boolean
+  /** How the agent's rules settled the seller's name, when others go by one like it. */
+  settled: SettledByRules | null
   /** The test sellers as the sandbox listed them, which a want's tender reads its tender offers from. */
   sellers: SandboxTestSellers
 }> {
@@ -573,16 +581,17 @@ export async function discoverForWant(
   // A fit sold by another unit of time than the one `what` names would count the quantity in it,
   // so 192 of "H100 hour" would book 192 days of an "H100 day", and is left out.
   const ranked = rankOffers([...byId.values()]).filter((c) => {
-    if (named !== null && c.version.supplier !== named.businessId) return false
+    if (named !== null && c.version.supplier !== named.seller.businessId) return false
     const sold = timeUnitOf(c.version.item.name)
     return unit === null || sold === null || sold === unit
   })
-  if (named !== null && ranked.length === 0) throw sellerFitsNothing(want, named)
+  if (named !== null && ranked.length === 0) throw sellerFitsNothing(want, named.seller)
   return {
     candidates:
       want.words === undefined || timed ? ranked : accountedFits(want, want.words, ranked),
     listed: found.ok,
     testSellers: sellers.listed,
+    settled: named !== null && named.copies > 0 ? settledByRules(named) : null,
     sellers,
   }
 }
@@ -659,8 +668,14 @@ export function wantChange(
  */
 export async function chooseForWant(deps: WantDeps, want: Want): Promise<WantChoice> {
   const found = await discoverForWant(deps, want, deps.clock())
-  const { listed, testSellers, candidates } = found
-  return { listed, testSellers, fits: candidates.length, ...(await chooseAmong(deps, want, found)) }
+  const { listed, testSellers, candidates, settled } = found
+  return {
+    listed,
+    testSellers,
+    fits: candidates.length,
+    ...(settled === null ? {} : { settled }),
+    ...(await chooseAmong(deps, want, found)),
+  }
 }
 
 /** `chooseForWant` once the offers that fit were read. */
@@ -682,7 +697,9 @@ async function chooseAmong(
   for (const candidate of found.candidates.slice(0, WANT_CHECKS_MAX)) {
     const builtAt = deps.clock()
     // A fit to bargain for is checked at the agent's opening, the terms it would sign first.
-    const opening = candidate.bargain ? openingPrice(candidate.version, want) : null
+    const opening = candidate.bargain
+      ? bargainPrices(candidate.version, want, await deps.bargainSecret()).opening
+      : null
     const offer =
       opening === null
         ? candidate.version

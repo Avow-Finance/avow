@@ -1,4 +1,6 @@
 import { proposedVersion, type ServiceOfferVersion } from '@avow-finance/spec'
+import { encodeAbiParameters, type Hex, hexToBigInt, keccak256, slice, toHex } from 'viem'
+import { inTurn, readJson, type SandboxStore, write } from './store.js'
 import type { Want } from './want.js'
 
 /**
@@ -7,8 +9,18 @@ import type { Want } from './want.js'
  * down to the listing's `priceStep`, so a total a person reads is never over the budget.
  */
 
-/** The share of the listed unit price the agent opens at, in basis points. */
+/**
+ * The most of the budget's unit price the agent opens a thread at, in basis points, and the share of
+ * the listing it asks a firm quote at.
+ */
 export const OPENING_BPS = 8_000n
+
+/** The least of the budget's unit price the agent opens a thread at, in basis points. */
+export const OPENING_LEAST_BPS = 7_500n
+
+/** The least and the most of the budget's unit price the agent's last counter-offer names. */
+export const LAST_LEAST_BPS = 9_400n
+export const LAST_MOST_BPS = 9_900n
 
 const CENT = 10_000n
 
@@ -41,12 +53,69 @@ export const budgetUnitPrice = (
   want: Pick<Want, 'maxTotal' | 'quantity'>,
 ): bigint => downTo(want.maxTotal / BigInt(want.quantity), priceStep(v.unitPrice))
 
-/** The unit price the agent opens at: `OPENING_BPS` of the listing, never above the budget's. */
+/**
+ * The unit price the agent asks a firm quote at before its person has a business: `OPENING_BPS` of
+ * the listing, never above the budget's. A thread opens at `bargainPrices` instead.
+ */
 export const openingPrice = (v: ServiceOfferVersion, want: Want): bigint =>
   atMost(
     downTo((v.unitPrice * OPENING_BPS) / 10_000n, priceStep(v.unitPrice)),
     budgetUnitPrice(v, want),
   )
+
+/** The prices a buying agent names by itself in a thread, from its first offer to its last. */
+export interface BargainPrices {
+  opening: bigint
+  /** Its last counter-offer. It accepts up to the budget's own unit price and never names it. */
+  last: bigint
+}
+
+/**
+ * Where the agent opens a thread and where it stops raising, both under the budget's unit price. A
+ * seller knows this rule, so an opening at a fixed share of the budget would hand it the budget.
+ * Each share is drawn within its band from `secret`, 32 random bytes only the buyer's folder holds,
+ * and the want's budget and units. The same want draws the same prices every time and with every
+ * seller, so asking again, listing again or comparing notes shows nothing more. The bands are
+ * public, so an opening still says the budget to within about 7%.
+ */
+export function bargainPrices(
+  v: Pick<ServiceOfferVersion, 'unitPrice'>,
+  want: Pick<Want, 'maxTotal' | 'quantity'>,
+  secret: Hex,
+): BargainPrices {
+  const budget = budgetUnitPrice(v, want)
+  const step = priceStep(v.unitPrice)
+  const drawn = keccak256(
+    encodeAbiParameters(
+      [{ type: 'bytes32' }, { type: 'uint256' }, { type: 'uint256' }],
+      [secret, want.maxTotal, BigInt(want.quantity)],
+    ),
+  )
+  const within = (least: bigint, most: bigint, at: number) => {
+    const draw = hexToBigInt(slice(drawn, at, at + 4))
+    const share = (least << 32n) + (most - least) * draw
+    const price = downTo((budget * share) / (10_000n << 32n), step)
+    // A budget of a step or two rounds to nothing, which no thread takes.
+    return price > 0n ? price : atMost(step, budget)
+  }
+  return {
+    opening: within(OPENING_LEAST_BPS, OPENING_BPS, 0),
+    last: within(LAST_LEAST_BPS, LAST_MOST_BPS, 4),
+  }
+}
+
+const SECRET = /^0x[0-9a-f]{64}$/
+
+/** The folder's own secret for `bargainPrices`, made the first time a want bargains. */
+export const bargainSecret = (store: SandboxStore): Promise<Hex> =>
+  inTurn(store, async () => {
+    const text = await store.read('bargaining')
+    const kept = text === null ? null : readJson(text, 'bargaining').draw
+    if (typeof kept === 'string' && SECRET.test(kept)) return kept as Hex
+    const draw = toHex(crypto.getRandomValues(new Uint8Array(32)))
+    await write(store, 'bargaining', { draw })
+    return draw
+  })
 
 /**
  * The offer at the budget's unit price, the most the agent agrees to when it bargains. A setup is
