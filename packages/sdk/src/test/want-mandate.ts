@@ -149,6 +149,7 @@ export function mandateDeps(o: {
     mandate: async () => o.mandate,
     ceilings: async () => o.ceilings ?? NO_SETUP_CEILINGS,
     agentKey: async () => AGENT_KEY,
+    bargainSecret: async () => `0x${'5e'.repeat(32)}`,
     keyEnds: async () => o.keyEnds ?? o.mandate.expiry,
     beganAsOneBooking: async () => isSetupBookingMandate(o.mandate),
     check: async (asked): Promise<ServicePreflight> => {

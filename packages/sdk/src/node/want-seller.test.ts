@@ -225,7 +225,11 @@ describe('one sentence that names its seller', () => {
     const told = await m.want()
     expect(told.isError, told.text).toBe(false)
     expect(told.text).toContain('sandbox business "Practice GPU Co"')
-    expect(told.text).toContain('Agreed at $349.44, within your $350 budget.')
+    // The seller counters at $1.801, the price it takes, or halfway down to it from its listing.
+    const agreed = Number(told.structured.price)
+    expect(agreed).toBeGreaterThanOrEqual((Number(ACCEPT_AT) * 192) / 1_000_000)
+    expect(agreed).toBeLessThanOrEqual(350)
+    expect(told.text).toMatch(/Agreed at \$[\d.]+, within your \$350 budget\./)
     // The first read after the reserve is slow, so the want stops waiting before the run ends. The
     // answer still says the reserve landed and gives the receipt.
     expect(m.held()).toBe(1)
@@ -234,19 +238,23 @@ describe('one sentence that names its seller', () => {
     expect(told.text).not.toContain('stands agreed')
     expect(told.structured).toMatchObject({
       status: 'booked',
-      price: 349.44,
       chosen: { supplier: PRACTICE, testBusiness: false, asked: 422.4 },
     })
     expect(m.sent).toEqual([PRACTICE])
     expect(commits).toHaveBeenCalledTimes(1)
-    expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(1_820_000n * 192n)
-    // The buyer reads the moves and never the seller's lowest price or the price it takes at once.
+    expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(
+      BigInt(Math.round(agreed * 1_000_000)),
+    )
+    // The buyer never hears the seller's lowest price, and the seller never hears the budget.
     const heard = JSON.stringify([told, wire(m.mailbox.order())])
-    for (const secret of [FLOOR, ACCEPT_AT]) {
-      expect(heard).not.toContain(String(secret))
-      expect(heard).not.toContain(String(Number(secret) / 1_000_000))
-      expect(heard).not.toContain(String((Number(secret) * 192) / 1_000_000))
-    }
+    expect(heard).not.toContain(String(FLOOR))
+    expect(heard).not.toContain(String(Number(FLOOR) / 1_000_000))
+    const offers = m.mailbox
+      .order()
+      ?.thread.moves.filter((x) => x.move.side === 'buyer' && x.move.kind !== 'accept')
+      .map((x) => x.move.unitPrice)
+    expect(offers?.length).toBeGreaterThan(0)
+    for (const offer of offers ?? []) expect(offer).toBeLessThan(1_820_000n)
   })
 
   it('shows a buyer that bargains to the end the price the seller takes, and not its lowest', async () => {
@@ -264,10 +272,26 @@ describe('one sentence that names its seller', () => {
     expect(heard).not.toMatch(/313\.8|1\.63/)
   })
 
-  it('books nothing and lists both when another business goes by the same name', async () => {
+  it('books the one the rules name when a copy goes by its name, and says which it is', async () => {
     const m = await market({
       listed: [h100(PRACTICE, 2.2), h100(TWIN, 1, false)],
       suppliers: [PRACTICE],
+    })
+    const told = await m.want()
+    expect(told.text).toContain(
+      `The seller is "Practice GPU Co", business ID ${PRACTICE}, which your rules name. 1 other business goes by that name`,
+    )
+    expect(told.structured).toMatchObject({
+      status: 'booked',
+      settled: { businessId: PRACTICE, copies: 1 },
+    })
+    expect(m.sent).toEqual([PRACTICE])
+  })
+
+  it('books nothing and lists both when the rules name neither of two with one name', async () => {
+    const m = await market({
+      listed: [h100(PRACTICE, 2.2), h100(TWIN, 1, false)],
+      suppliers: [HARBOUR],
     })
     const told = await m.want()
     expect(told).toMatchObject({
@@ -276,20 +300,23 @@ describe('one sentence that names its seller', () => {
         status: 'restate',
         reason: 'want.seller_unclear',
         sellers: [
-          { seller: PRACTICE, allowed: true },
           { seller: TWIN, allowed: false },
+          { seller: PRACTICE, allowed: false },
         ],
       },
     })
-    expect(told.text).toContain(`business ID ${PRACTICE}, in your rules`)
+    expect(told.text).toContain(`business ID ${PRACTICE}, not in your rules`)
     expect(told.text).toContain(`business ID ${TWIN}, not in your rules`)
     expect(m.sent).toEqual([])
     const chosen = await m.want({
       seller: PRACTICE,
       asked_in_words: `8 H100s for 24 hours tomorrow under $350 from ${PRACTICE}`,
     })
-    expect(chosen.structured).toMatchObject({ chosen: { supplier: PRACTICE } })
-    expect(m.sent).toEqual([PRACTICE])
+    expect(chosen.structured).toMatchObject({
+      status: 'needs_approval',
+      request: { add_suppliers: [PRACTICE] },
+    })
+    expect(m.sent).toEqual([])
   })
 
   it("says a seller the rules don't name, with the request that asks for it, and books nobody else", async () => {

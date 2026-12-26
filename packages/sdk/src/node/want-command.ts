@@ -37,6 +37,7 @@ import { sandboxTestBusinesses } from '../sandbox/test-sellers.js'
 import { type Want, wantReceipt } from '../sandbox/want.js'
 import { type WantWithdrawal, withdrawnWords, withWords } from '../sandbox/want-options.js'
 import type { WantPick } from '../sandbox/want-pick.js'
+import { settledSentence } from '../sandbox/want-seller.js'
 import {
   type BookedWant,
   carriedBookings,
@@ -721,6 +722,7 @@ async function runRead(
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onChoice: (choice) => {
         sayReading(choice.candidate.version.item.name)
+        if (choice.settled) io.out(settledSentence(choice.settled))
         io.out(
           choice.kind === 'bargain'
             ? `Bargaining. ${bargainStartWords(choice, want)}`

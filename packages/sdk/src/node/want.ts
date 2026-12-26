@@ -34,6 +34,7 @@ import {
   wantReceipt,
 } from '../sandbox/want.js'
 import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
+import { settledSentence } from '../sandbox/want-seller.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
 import {
   type Acceptance,
@@ -777,7 +778,10 @@ export function wantOutcomeLines(
   want: Want,
   now: bigint,
 ): string[] {
-  if (outcome.kind !== 'booked') return unsentLines(outcome, want)
+  if (outcome.kind !== 'booked') {
+    const said = outcome.settled ? [settledSentence(outcome.settled)] : []
+    return [...said, ...unsentLines(outcome, want)]
+  }
   const { choice } = outcome
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)

@@ -17,11 +17,14 @@ import { type WantWordsProblem, WantWordsRefused } from './want-quantity.js'
  * that business's own words, two businesses can hold the same one, and one can be written to pass
  * for another, so a name alone never picks between them:
  *
- * - The want goes on only when one seller has the name exactly, but for case, spacing, commas,
- *   full stops and apostrophes, and no other seller's name could be meant by the same words.
- * - When another could be, or none has it exactly and one comes close, the want is refused with who
- *   they are and their business IDs, so the agent asks its person. The ID they choose names one
- *   business and settles it.
+ * - A seller is taken only when it has the name exactly, but for case, spacing, commas, full stops
+ *   and apostrophes.
+ * - When no other seller's name could be meant by the same words, that settles it.
+ * - When others could, the seller the agent's mandate names settles it, since its person chose that
+ *   business by its ID. It has to be the only one of them the mandate names, and the want's answer
+ *   says which business it took. One whose name only comes close is never taken for it.
+ * - Otherwise the want is refused with who they are and their business IDs, so the agent asks its
+ *   person. The ID they choose names one business and settles it.
  * - When nobody comes close, or the seller sells nothing that fits, the want is refused, and no
  *   other seller is looked at in its place.
  *
@@ -41,7 +44,8 @@ export interface SeenSeller {
 
 /** Which seller a person's words name, among the ones seen. */
 export type NamedSeller =
-  | { kind: 'one'; seller: SeenSeller }
+  /** `copies` is how many others go by the same name or one like it, none in the agent's rules. */
+  | { kind: 'one'; seller: SeenSeller; copies: number }
   /** More than one could be meant, or none has the name exactly and these come close. */
   | { kind: 'unclear'; exact: number; couldBe: SeenSeller[] }
   | { kind: 'none' }
@@ -166,10 +170,17 @@ function closeness(said: string, name: string): 'could' | 'shorter' | null {
   return within(b, a) || heldIn(y, x) ? 'shorter' : null
 }
 
-/** Which of `sellers` the words `said` name, by the rules above. A business ID names one alone. */
-export function sellerNamed(said: string, sellers: readonly SeenSeller[]): NamedSeller {
+/**
+ * Which of `sellers` the words `said` name, by the rules above. A business ID names one alone.
+ * `rules` is the business IDs the agent's mandate names, when it was read.
+ */
+export function sellerNamed(
+  said: string,
+  sellers: readonly SeenSeller[],
+  rules: readonly string[] | null,
+): NamedSeller {
   const byId = sellers.find((s) => s.businessId === said.trim())
-  if (byId) return { kind: 'one', seller: byId }
+  if (byId) return { kind: 'one', seller: byId, copies: 0 }
   const wanted = exactly(said)
   if (wanted === '') return { kind: 'none' }
   const exact = sellers.filter((s) => namesOf(s).some((n) => exactly(n) === wanted))
@@ -178,8 +189,12 @@ export function sellerNamed(said: string, sellers: readonly SeenSeller[]): Named
     .map((s) => ({ s, close: namesOf(s).map((n) => closeness(said, n)) }))
   const could = others.filter((o) => o.close.includes('could')).map((o) => o.s)
   const [first] = exact
-  if (first && exact.length + could.length === 1) return { kind: 'one', seller: first }
   const couldBe = [...exact, ...could]
+  if (first && couldBe.length === 1) return { kind: 'one', seller: first, copies: 0 }
+  const [inRules, ...moreInRules] = couldBe.filter((s) => rules?.includes(s.businessId))
+  if (inRules && moreInRules.length === 0 && exact.includes(inRules)) {
+    return { kind: 'one', seller: inRules, copies: couldBe.length - 1 }
+  }
   // A name that says less than the person did can only be a guess at who they meant.
   if (!first) couldBe.push(...others.filter((o) => o.close.includes('shorter')).map((o) => o.s))
   const listed = [...new Set(couldBe)]
@@ -272,6 +287,39 @@ const sellerChoice = (s: SeenSeller): string =>
   s.testBusiness
     ? `${s.name}, business ID ${s.businessId}`
     : `sandbox business ${quotedText(s.name)}, which no check has verified, business ID ${s.businessId}`
+
+/** A seller the agent's rules picked out of several with one name, as an answer says it. */
+export interface SettledByRules {
+  businessId: string
+  name: string
+  testBusiness: boolean
+  /** How many other sellers go by that name or one like it. */
+  copies: number
+}
+
+export const settledByRules = ({
+  seller: { businessId, name, testBusiness },
+  copies,
+}: Extract<NamedSeller, { kind: 'one' }>): SettledByRules => ({
+  businessId,
+  name,
+  testBusiness,
+  copies,
+})
+
+/** Enough of a business ID to tell it from another by eye, cut as the console cuts one. */
+export const partOfId = (id: string): string =>
+  id.length > 22 ? `${id.slice(0, 14)}…${id.slice(-4)}` : id
+
+/** Which business a want took the person's words to mean, when others go by a name like it. */
+export function settledSentence(s: SettledByRules): string {
+  const who = s.testBusiness ? s.name : quotedText(s.name)
+  const others =
+    s.copies === 1
+      ? "1 other business goes by that name or one like it, and your rules don't name it"
+      : `${s.copies} other businesses go by that name or one like it, and your rules name none of them`
+  return `The seller is ${who}, business ID ${partOfId(s.businessId)}, which your rules name. ${others}.`
+}
 
 /** The most sellers a question lists. */
 const ASKED_MAX = 5
@@ -371,12 +419,12 @@ export function settleSeller(
   sellers: readonly SeenSeller[],
   named: readonly string[] | null,
   unseen: UnseenSellers | null,
-): SeenSeller {
-  const found = sellerNamed(said, sellers)
+): Extract<NamedSeller, { kind: 'one' }> {
+  const found = sellerNamed(said, sellers, named)
   const cut = unseen?.kind === 'cut'
   if (found.kind === 'one') {
     const { businessId } = found.seller
-    if (!cut || businessId === said.trim() || named?.includes(businessId)) return found.seller
+    if (!cut || businessId === said.trim() || named?.includes(businessId)) return found
     throw unclear(said, { kind: 'unclear', exact: 1, couldBe: [found.seller] }, named, cut)
   }
   if (found.kind === 'unclear') throw unclear(said, found, named, cut)

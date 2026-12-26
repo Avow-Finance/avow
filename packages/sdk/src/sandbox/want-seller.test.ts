@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { type SeenSeller, sellerNamed, sellerSaidIn, sellerWordsProblem } from './want-seller.js'
+import {
+  type SeenSeller,
+  sellerNamed,
+  sellerSaidIn,
+  sellerWordsProblem,
+  settledSentence,
+} from './want-seller.js'
 
 const seller = (businessId: string, name: string, testBusiness = false): SeenSeller => ({
   businessId,
@@ -13,7 +19,7 @@ const tinderbrook = seller('sandbox-03', 'Tinderbrook Compute (test business)', 
 
 /** The seller settled on, the ones a question would list, or none. */
 const found = (said: string, ...sellers: SeenSeller[]) => {
-  const n = sellerNamed(said, sellers)
+  const n = sellerNamed(said, sellers, null)
   if (n.kind === 'one') return n.seller.businessId
   return n.kind === 'none' ? 'none' : n.couldBe.map((s) => s.businessId)
 }
@@ -87,6 +93,43 @@ describe('the seller a person named', () => {
     expect(found('Northwind', practice, other, tinderbrook)).toBe('none')
     expect(found('Co', practice, other)).toBe('none')
     expect(found('...', practice, other)).toBe('none')
+  })
+})
+
+describe("a name the agent's rules settle", () => {
+  const twin = seller('sandbox-09', 'practice gpu co')
+  const lookalike = seller('sandbox-10', 'Practiсe GPU Co')
+  const all = [lookalike, twin, practice, other]
+  const named = (...rules: string[]) => sellerNamed('Practice GPU Co', all, rules)
+
+  it('is the one of them the rules name, however many copies they do not', () => {
+    expect(named('sandbox-01', 'sandbox-02')).toEqual({ kind: 'one', seller: practice, copies: 2 })
+  })
+
+  it('is asked about when the rules name none of them, or more than one', () => {
+    for (const rules of [
+      ['sandbox-02'],
+      ['sandbox-01', 'sandbox-09'],
+      ['sandbox-01', 'sandbox-10'],
+    ]) {
+      expect(named(...rules).kind, rules.join()).toBe('unclear')
+    }
+  })
+
+  it('never takes a seller whose name only comes close, even one the rules name', () => {
+    expect(named('sandbox-10').kind).toBe('unclear')
+    expect(sellerNamed('Practice GPU Co', [lookalike, other], ['sandbox-10']).kind).toBe('unclear')
+  })
+
+  it('says which business it took by its name and part of its ID', () => {
+    const businessId = `sandbox-${'7a'.repeat(18)}b3c4`
+    const settled = { businessId, name: 'Practice GPU Co', testBusiness: false }
+    expect(settledSentence({ ...settled, copies: 1 })).toBe(
+      'The seller is "Practice GPU Co", business ID sandbox-7a7a7a…b3c4, which your rules name. 1 other business goes by that name or one like it, and your rules don\'t name it.',
+    )
+    expect(settledSentence({ ...settled, copies: 2 })).toContain(
+      '2 other businesses go by that name or one like it, and your rules name none of them.',
+    )
   })
 })
 
