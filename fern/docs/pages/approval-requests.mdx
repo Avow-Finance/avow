@@ -154,7 +154,7 @@ The administrator approves by having the root key sign the `HumanApproval` that 
 - **Nothing else has to be called.** The MCP server's `order`, `want` and `negotiate` answer with the link at once and keep waiting in the background. The command line prints the link and waits.
 - **The order is kept.** Stop the agent while it waits, and carrying the order on finds the same request. `confirm_booking` with the request's id does that too.
 - **The seller's quote sets the time.** A quote at the listed price stands for two minutes and a bargained one for five at most, and the approval lapses with it. An ask nobody answers in time books nothing.
-- **A want asks last.** It books a fit that needs nobody before it asks about one that does, even at a higher price.
+- **A want follows its person's words.** Told to take the cheapest or the soonest, it asks about that one when a person has to approve it. Told nothing, it books the best fit that needs nobody, and its answer names each better one it passed over with its price.
 - **A decline ends the order** with nothing reserved, and `outcome.asked` says where the request ended.
 
 ## The record

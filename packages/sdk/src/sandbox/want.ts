@@ -614,10 +614,15 @@ async function chooseAmong(
     passedOver.push(passed)
     termsOf.set(passed, terms)
   }
-  // A person is asked only when nothing books without one, and never by a key set up for the one
-  // booking its person already approved.
-  const asks = passes.length === 0 && handed.size > 0 && !(await deps.beganAsOneBooking?.())
-  if (asks) passes.push(...handed.values())
+  // A person who said how to pick meant every fit their limits allow, so those they'd decide are
+  // ranked too. With no pick, one is asked about only when nothing books without them. A key set up
+  // for the one booking its person already approved asks for no other.
+  const asks = handed.size > 0 && !(await deps.beganAsOneBooking?.())
+  if (asks && (how !== null || passes.length === 0)) {
+    const place = (p: Passing) => found.candidates.indexOf(p.candidate)
+    passes.push(...handed.values())
+    passes.sort((a, b) => place(a) - place(b))
+  }
   if (passes.length > 0) {
     const chosen =
       how === null
@@ -628,13 +633,15 @@ async function chooseAmong(
           }))
     const agentKey = await deps.agentKey()
     const { candidate, terms, builtAt, opening, authorized } = chosen
+    const asked = [...handed.values()].includes(chosen)
     // Fits the check refused before the one chosen, in the order they were checked.
     const refusedFirst = passedOver.filter(
       (p) =>
-        !(asks && handed.has(p)) &&
+        // One the pick ranked is behind the chosen fit, or is it.
+        !(handed.has(p) && passes.includes(handed.get(p) as Passing)) &&
         found.candidates.indexOf(p.candidate) < found.candidates.indexOf(candidate),
     )
-    const person = asks ? { needsAdministrator: true as const } : {}
+    const person = asked ? { needsAdministrator: true as const } : {}
     const picked =
       how === null
         ? null

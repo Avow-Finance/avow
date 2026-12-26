@@ -1,5 +1,6 @@
 import { dollars, type Mandate } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
+import { passedOverWords } from '../node/want.js'
 import {
   BRAMBLECOTE,
   budgetMandate,
@@ -10,6 +11,7 @@ import {
   TINDERBROOK,
   want,
 } from '../test/want-mandate.js'
+import { wantChosenWords } from './choice-words.js'
 import { chooseForWant } from './want.js'
 
 /** Books by itself while a booking reserves at most `amount`, and asks a person above it. */
@@ -50,6 +52,60 @@ describe('a want whose booking a person decides', () => {
     expect(choice.needsAdministrator).toBeUndefined()
     expect(choice.candidate.version.supplier).toBe(TINDERBROOK)
     expect(choice.passedOver.map((p) => p.refusal.code)).toEqual(['approval.human_required'])
+  })
+
+  /** The $60 fit takes a $30 reserve, which a person decides, and the $70 one takes $7. */
+  const cheaperNeedsYes = {
+    mandate: asksAbove(dollars(20)),
+    open: 0n,
+    sellers: [
+      seller(BRAMBLECOTE, 'Bramblecote Data'),
+      seller(TINDERBROOK, 'Tinderbrook Compute', {
+        unitPrice: dollars(70),
+        rules: {
+          ...extract.rules,
+          leadTime: extract.rules.leadTime / 2n,
+          lateCancellationBps: 1_000,
+          noShowBps: 1_000,
+        },
+      }),
+    ],
+  }
+
+  it('asks about the cheapest when the person said cheapest, and never books a dearer one', async () => {
+    const { deps } = mandateDeps(cheaperNeedsYes)
+    const choice = await chooseForWant(deps, { ...want, pick: 'cheapest' })
+    if (choice.kind !== 'book') throw new Error(`it books, not ${choice.kind}`)
+    expect(choice.needsAdministrator).toBe(true)
+    expect(choice.candidate.version.supplier).toBe(BRAMBLECOTE)
+    expect(choice.picked?.behind.map((c) => c.version.supplier)).toEqual([TINDERBROOK])
+    expect(choice.passedOver).toEqual([])
+  })
+
+  it('books by itself when the one their words pick needs nobody', async () => {
+    const { deps } = mandateDeps(cheaperNeedsYes)
+    const choice = await chooseForWant(deps, { ...want, pick: 'soonest' })
+    if (choice.kind !== 'book') throw new Error(`it books, not ${choice.kind}`)
+    expect(choice.needsAdministrator).toBeUndefined()
+    expect(choice.candidate.version.supplier).toBe(TINDERBROOK)
+    // The cheaper one is named once, as a fit the pick ranked behind.
+    expect(choice.picked?.behind.map((c) => c.version.supplier)).toEqual([BRAMBLECOTE])
+    expect(choice.passedOver).toEqual([])
+  })
+
+  it('says what it passed over and its price when the person said nothing of how to pick', async () => {
+    const { deps } = mandateDeps(cheaperNeedsYes)
+    const choice = await chooseForWant(deps, want)
+    if (choice.kind !== 'book') throw new Error(`it books, not ${choice.kind}`)
+    expect(choice.candidate.version.supplier).toBe(TINDERBROOK)
+    const said = passedOverWords(choice.passedOver).join(' ')
+    expect(said).toBe(
+      `This agent passed over Bramblecote Data (test business) (${BRAMBLECOTE}) at $60, which only your person can approve, and booked one it may book by itself.`,
+    )
+    // The reason kept for the receipt says so too, and claims no limit refused it.
+    expect(wantChosenWords(choice, want)).toBe(
+      'This agent took the best offer it may book by itself, by lowest total price and then earliest delivery. It passed over "Bramblecote Data" (test business) at $60, which only you can approve.',
+    )
   })
 
   it('never asks past a limit, which only a change to the mandate lifts', async () => {
