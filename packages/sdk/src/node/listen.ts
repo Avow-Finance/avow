@@ -769,7 +769,11 @@ const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
  */
 export function firmQuoteSellSentence(askId: string, step: FirmQuoteSellStep): string | null {
   if (step.step === 'quoted') {
-    return `Firm quote ask ${askId}: quoted ${formatUsd(step.total)} for ${step.quote.message.quantity} units to an agent with no business yet. It's no sale and holds none of today's capacity.`
+    const to =
+      step.buyer === null
+        ? 'an agent with no business yet'
+        : `sandbox business ${step.buyer}, whose person decides this one booking while the price holds`
+    return `Firm quote ask ${askId}: quoted ${formatUsd(step.total)} for ${step.quote.message.quantity} units to ${to}. It's no sale and holds none of today's capacity.`
   }
   if (step.step === 'declined') return `Firm quote ask ${askId}: declined as ${step.reason}.`
   return null

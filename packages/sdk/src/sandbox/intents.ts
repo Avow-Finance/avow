@@ -34,6 +34,7 @@ import {
 import type { LockedBacking } from '@avow-finance/verifier'
 import { type Hex, toHex } from 'viem'
 import { AvowApiError, type AvowRequest, routeAbsent } from '../http.js'
+import { heldBooking } from './held-bookings.js'
 import { isSeconds } from './service-quoted.js'
 import { receiptUrl } from './session.js'
 import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
@@ -117,7 +118,8 @@ export interface EarlierPurchase {
 }
 
 export interface IntentOrder {
-  kind: 'service' | 'thread'
+  /** `held` is a booking the administrator decides, by its request's id, before any order exists. */
+  kind: 'service' | 'thread' | 'held'
   orderId: string
 }
 
@@ -156,6 +158,9 @@ export function earlierSentence(
     case 'awaiting_seller':
       return `${did('ordered')}, and it waits for the seller to accept.${receipt}`
     case 'under_way':
+      if (p.order?.kind === 'held') {
+        return `${did('asked for')}, and it waits on your administrator with nothing reserved yet.`
+      }
       return `${did('ordered')}, and it's still under way with nothing reserved yet.`
     case 'unsettled':
       return `${did('ordered')}, and its reserve may still land. Ask again in three minutes to hear where it got to.`
@@ -325,6 +330,9 @@ function readReceipt(v: unknown): IntentReceipt | null {
     : null
 }
 
+const orderKind = (kind: unknown): IntentOrder['kind'] =>
+  kind === 'thread' || kind === 'held' ? kind : 'service'
+
 function readIntent(v: unknown): KeptIntent | null {
   if (!isRecord(v) || !isPurchaseId(v.purchaseId) || !isHash(v.commitmentId)) return null
   if (!isSeconds(v.openedAt) || !isSeconds(v.expiresAt)) return null
@@ -343,7 +351,7 @@ function readIntent(v: unknown): KeptIntent | null {
     match: by === 'id' ? { by } : { by: 'ask', after: isPurchaseId(after) ? after : null },
     order:
       order && typeof order.orderId === 'string' && order.kind !== undefined
-        ? { kind: order.kind === 'thread' ? 'thread' : 'service', orderId: order.orderId }
+        ? { kind: orderKind(order.kind), orderId: order.orderId }
         : null,
     acceptBy: isSeconds(v.acceptBy) ? BigInt(v.acceptBy) : null,
     receipt: readReceipt(v.receipt),
@@ -432,6 +440,8 @@ const LIVE_ORDERS: ReadonlySet<string> = new Set([
 export const orderLiveAt =
   ({ asAgent, domain, now }: Pick<IntentDeskDeps, 'asAgent' | 'domain' | 'now'>) =>
   async ({ kind, orderId }: IntentOrder): Promise<boolean | null> => {
+    // A booking a person still decides was never an order, so only the folder knows of it.
+    if (kind === 'held') return null
     const read = <T>(path: string, status: (json: unknown) => T | null) =>
       asAgent<T>({
         domain,
@@ -461,6 +471,7 @@ export const orderLiveAt =
  * on its way from another run, and carrying it on sends the same one again unchanged.
  */
 async function keepsOrder(store: SandboxStore, { kind, orderId }: IntentOrder): Promise<boolean> {
+  if (kind === 'held') return (await heldBooking(store, orderId))?.ended === false
   const item = kind === 'thread' ? 'threads' : 'services'
   const text = await store.read(item)
   if (!text) return false
@@ -792,6 +803,7 @@ export function intentDesk(deps: IntentDeskDeps) {
   async function ownPurchase(
     intent: BuyingIntent,
     keys: PurchaseKeys,
+    commitmentId?: Hex,
   ): Promise<string | undefined> {
     const id = intent.purchase ?? intent.newPurchase
     if (id === undefined) return undefined
@@ -806,7 +818,9 @@ export function intentDesk(deps: IntentDeskDeps) {
         `Purchase ${id} was for something else, so nothing was sent. Leave its id out to buy this.`,
       )
     }
-    if (found.at && stops(found.at)) throw await already(found.at, found.keys)
+    // The order for a booking a person approved carries on the very attempt they were asked about.
+    const itself = found.at?.commitmentId.toLowerCase() === commitmentId?.toLowerCase()
+    if (found.at && !itself && stops(found.at)) throw await already(found.at, found.keys)
     return id
   }
 
@@ -850,7 +864,7 @@ export function intentDesk(deps: IntentDeskDeps) {
     const now = deps.now()
     const ask = fullAsk(a.ask, intent)
     const keys = purchaseKeys(ask)
-    const own = carriesOn ?? (await ownPurchase(intent, keys))
+    const own = carriesOn ?? (await ownPurchase(intent, keys, a.commitmentId))
     let after: string | null = null
     if (own === undefined) {
       const found = await inFolder(keys, intent.another, true)
@@ -941,6 +955,10 @@ export function intentDesk(deps: IntentDeskDeps) {
     if (i && i.expiresAt > deps.now()) await register(i)
   }
 
+  /** Names the request a booking waits on, so the same ask made meanwhile finds it. */
+  const waitsOn = (commitmentId: Hex, requestId: string) =>
+    update(commitmentId, (i) => ({ ...i, order: { kind: 'held', orderId: requestId } }))
+
   /** Keeps what a receipt shows, before the reserve is asked for, so a run that stops can tell it. */
   const agreed = (
     commitmentId: Hex,
@@ -1020,6 +1038,7 @@ export function intentDesk(deps: IntentDeskDeps) {
     before,
     begin,
     resume,
+    waitsOn,
     agreed,
     funded,
     accepted,

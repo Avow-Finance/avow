@@ -83,7 +83,9 @@ describe('an order the mandate hands to a person', () => {
 
     expect(w.seen.asks).toHaveLength(1)
     const ask = parseApprovalAsk(w.seen.asks[0])
-    if (!ask.ok || ask.value.kind !== 'booking') throw new Error('no booking ask')
+    if (!ask.ok || ask.value.kind !== 'booking' || !('agreement' in ask.value)) {
+      throw new Error('no ask with an agreement')
+    }
     expect(ask.value.terms).toMatchObject({
       supplier: SELLER,
       commitmentId: w.commitmentId,

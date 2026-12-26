@@ -26,6 +26,7 @@ import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { OFFER_ID_PROPERTY } from './offer-by-id.js'
 import {
+  APPROVAL_RAN_OUT,
   askAgainWords,
   awaitingPersonSentence,
   personFacts,
@@ -232,7 +233,12 @@ export function refused(error: unknown): ToolAnswer | null {
  * thread goes on, and for one that booked.
  */
 export const threadRefusal = (outcome: ThreadBuyOutcome): string | null =>
-  outcome.ok || outcome.turn === 'buyer' || outcome.asked ? null : outcome.reason
+  outcome.ok ||
+  outcome.turn === 'buyer' ||
+  outcome.asked ||
+  outcome.reason === 'approval.human_invalid'
+    ? null
+    : outcome.reason
 
 /** A proposal's terms in words: the units, the unit price and the lead time. */
 function termsWords(move: Pick<NegotiationMove, 'quantity' | 'unitPrice' | 'leadTime'>): string {
@@ -300,6 +306,7 @@ export function threadOutcomeSentence(
   if (outcome.reason === 'acceptance.missed') {
     return "The seller didn't accept on your lock in time, so the reserve goes back to your business."
   }
+  if (outcome.reason === 'approval.human_invalid') return APPROVAL_RAN_OUT
   if (outcome.reason === 'order.expired') {
     return 'The thread ran out of time with no answer, and nothing was reserved.'
   }

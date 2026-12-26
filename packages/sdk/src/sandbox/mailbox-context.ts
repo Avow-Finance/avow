@@ -1,5 +1,7 @@
 import {
   buyerStoppedSentence,
+  FIRM_QUOTE_BUYER_HEADER,
+  FIRM_QUOTE_BUYER_READ,
   type JobBuyer,
   type MandateChain,
   type SandboxDeployment,
@@ -282,6 +284,9 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         key: signingRequestKey(signing),
         retryFor: 120n,
         fetch: send,
+        // This SDK reads the buying business a firm quote ask can name, which Avow gives only to
+        // a seller that says so.
+        headers: { [FIRM_QUOTE_BUYER_HEADER]: FIRM_QUOTE_BUYER_READ },
       })
     : null
   const needSupplier = () => {

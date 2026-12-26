@@ -11,6 +11,7 @@ import {
 import { canonicalJson } from './canonical.js'
 import { type AvowDomain, domain, mandateHash } from './eip712.js'
 import { BUSINESS_ID } from './fields.js'
+import { heldPriceLapse, quotedBookingJson } from './firm-quote.js'
 import { address, bytes32, hexBytes, objectJson, u64, u256 } from './json-fields.js'
 import {
   applyMandateChange,
@@ -327,11 +328,13 @@ const KIND_FIELDS = {
   },
 } as const
 
-/**
- * What an agent sends to ask for a change to authority it holds, or for authority to sell. Avow
- * reads the basis itself.
- */
-export const approvalAskJson = z.discriminatedUnion('kind', [
+const bookingAskFields = {
+  kind: z.literal('booking'),
+  terms: KIND_FIELDS.booking.terms,
+  reason: z.enum(reasonsFor('booking')),
+}
+
+const agreedAskJson = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('raise_limit'),
     terms: KIND_FIELDS.raise_limit.terms,
@@ -363,9 +366,7 @@ export const approvalAskJson = z.discriminatedUnion('kind', [
     reason: z.enum(reasonsFor('sale')),
   }),
   z.strictObject({
-    kind: z.literal('booking'),
-    terms: KIND_FIELDS.booking.terms,
-    reason: z.enum(reasonsFor('booking')),
+    ...bookingAskFields,
     /**
      * The terms agreement both sides signed for this booking, which Avow checks against the terms
      * before it keeps the ask. Avow keeps only the terms, and the agent sends the agreement again
@@ -374,6 +375,23 @@ export const approvalAskJson = z.discriminatedUnion('kind', [
     agreement: objectJson.describe('The terms agreement both sides signed, as a SignedAgreement'),
   }),
 ])
+
+/** An ask to approve one booking at a price its seller holds, in place of an agreement. */
+const heldBookingAskJson = z.strictObject({
+  ...bookingAskFields,
+  /**
+   * The seller's firm quote for exactly this booking, which Avow kept as its answer to this agent's
+   * ask. The terms' `agreementExpiry` is then the quote's own, the person decides by
+   * `heldPriceLapse`, and the seller signs its agreement once the agent orders with the approval.
+   */
+  quote: quotedBookingJson,
+})
+
+/**
+ * What an agent sends to ask for a change to authority it holds, or for authority to sell. Avow
+ * reads the basis itself. A booking's ask carries an agreement or a firm quote, and never both.
+ */
+export const approvalAskJson = z.union([agreedAskJson, heldBookingAskJson])
 export type ApprovalAsk = z.infer<typeof approvalAskJson>
 
 export function parseApprovalAsk(json: unknown): Parsed<ApprovalAsk> {
@@ -964,7 +982,10 @@ export function approvalExpiresAt(
 ): bigint {
   const waits = now + APPROVAL_LIFETIMES[ask.kind]
   if (ask.kind !== 'booking') return waits
-  const lapse = bookingApprovalLapse(ask.terms)
+  // A price the seller holds is asked about until a little before its end, so an approval given at
+  // the last moment still has time to order and fund the booking.
+  const lapse =
+    'quote' in ask ? heldPriceLapse(ask.quote.signed.message) : bookingApprovalLapse(ask.terms)
   return lapse < waits ? lapse : waits
 }
 

@@ -38,6 +38,10 @@ if (outcome.kind === 'booked') {
   // The best fit listed over the budget and opened its price. negotiate-a-deal prints every move.
   console.log(`The agent bargained, and the thread stands ${outcome.outcome.order.status}.`)
   if (!outcome.outcome.ok) process.exitCode = 1
+} else if (outcome.kind === 'unapproved') {
+  // The mandate hands this booking to your person, who declined it or left it to lapse.
+  console.log('Your person didn\'t approve this booking, so nothing was ordered.')
+  process.exitCode = 1
 } else {
   // Nothing was sent. The mandate refused every fit, or no offer fits the four fields.
   const refused =
