@@ -21,8 +21,8 @@ import { MESSAGE_VERSIONS } from './version.js'
  * A seller's firm quote: one answer, signed by the seller's signing key, to a buying agent whose
  * person has no business yet. A buying agent whose mandate hands one booking to a person asks the
  * same way, so the seller's price stands while they decide. The buyer's agent fixes the units, the
- * moment the terms are built, the commitment id and the salt, and asks once at a price of its own. The seller's agent answers
- * with the price its bargaining rule picks, and signs the terms hash those terms build at that
+ * moment the terms are built, the commitment id and the salt, and asks at a price of its own. The
+ * seller's agent answers with the price its bargaining rule picks, and signs the terms hash those terms build at that
  * price under the buyer's salt. A setup that approves one booking can then carry the quote, so the
  * person's approval and the seller's quote sign the same terms hash.
  *

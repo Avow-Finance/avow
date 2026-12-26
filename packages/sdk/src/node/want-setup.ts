@@ -257,6 +257,29 @@ function paymentWords(c: WantCandidate, priced: OfferQuote | null): string {
 /** The quote of the one booking a setup approves, at its listing or at a seller's firm quote. */
 const bookedQuote = (booked: BookedWant): OfferQuote => offerQuote(booked.offer, booked.quantity)
 
+/** What came of a second ask that brought no quote over the budget, said after the first's quote. */
+const AGAIN_CAME: Record<Exclude<FirmQuoteNote['outcome'], 'agreed' | 'over_budget'>, string> = {
+  declined: 'its agent declined',
+  no_answer: 'had no answer in time',
+  ask_refused: 'Avow refused that ask',
+  refused: "its answer didn't check",
+  not_answering: 'it no longer answers such asks',
+  unavailable: "Avow couldn't carry that ask",
+}
+
+/** The seller's quote over the budget, said beside the ask it answered when the agent asked twice. */
+function overBudgetWords(
+  { quoted, again }: Extract<FirmQuoteNote, { outcome: 'over_budget' }>,
+  want: Pick<Want, 'maxTotal'>,
+): string {
+  const over = `and its agent quoted ${formatUsd(quoted)}, over your ${formatUsd(want.maxTotal)} budget`
+  if (!again || again.outcome === 'agreed') return over
+  const once = `once more at ${formatUsd(again.asked)}`
+  return again.outcome === 'over_budget'
+    ? `then ${once}, ${over}`
+    : `${over}, then ${once}, and ${AGAIN_CAME[again.outcome]}`
+}
+
 /**
  * Why asking the seller for a firm quote agreed no price, in a sentence for the person, so the setup
  * approves no booking. An agreed price has no line here, since the deal's own line says it.
@@ -283,9 +306,7 @@ export function firmQuoteLines(
         `${asked}, and Avow refused the ask before ${seller} saw it, with ${note.reason} (${describeReason(note.reason).replace(/\.$/, '')}), ${after}`,
       ]
     case 'over_budget':
-      return [
-        `${asked}, and its agent quoted ${formatUsd(note.quoted)}, over your ${formatUsd(want.maxTotal)} budget, ${after}`,
-      ]
+      return [`${asked}, ${overBudgetWords(note, want)}, ${after}`]
     case 'refused':
       return [`${asked}, and its answer didn't check, ${after}`]
     case 'not_answering':
@@ -662,6 +683,12 @@ function proposedFacts(
       ? {
           outcome: choice.firmQuote.outcome,
           opening: dollars(choice.firmQuote.opening),
+          ...(choice.firmQuote.again === undefined
+            ? {}
+            : {
+                again: dollars(choice.firmQuote.again.asked),
+                againOutcome: choice.firmQuote.again.outcome,
+              }),
           ...(choice.firmQuote.outcome === 'agreed' && choice.booked
             ? {
                 agreed: dollars(choice.firmQuote.agreed),

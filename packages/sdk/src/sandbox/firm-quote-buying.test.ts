@@ -141,7 +141,10 @@ describe("how a buying agent reads Avow's refusal of a firm quote ask", () => {
 
 describe('how a buying agent reads what comes back', () => {
   it('reads an ask still waiting when it stops waiting as no answer', async () => {
-    expect(await askerOver({ asked: waiting }).ask(ASK)).toEqual({ kind: 'no_answer' })
+    expect(await askerOver({ asked: waiting }).ask(ASK)).toEqual({
+      kind: 'no_answer',
+      askId: ASK_ID,
+    })
   })
 
   it('reads an ask that lapsed unanswered as no answer', async () => {
