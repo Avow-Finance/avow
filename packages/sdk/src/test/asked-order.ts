@@ -28,6 +28,8 @@ import { deployment, domain, LOCK } from './sandbox-business.js'
 export interface AskedChain {
   witness: Hex | null
   onLock: { state: string } | null
+  /** Whether the lock's events say the seller never accepted a reserve it gave back. */
+  neverAccepted?: boolean
   profile: unknown
   /** The finalized block's time, in unix seconds. */
   finalized?: bigint
@@ -85,6 +87,8 @@ export async function quotedOrder(
   const seen = {
     asks: [] as unknown[],
     reserves: [] as Record<string, unknown>[],
+    /** How many reports of a reserve Avow was sent. */
+    reports: 0,
     /** The mandate versions the seller said it reads when it quoted. */
     sellerReads: null as string | null,
   }
@@ -96,6 +100,8 @@ export async function quotedOrder(
     askAgainAt: null as bigint | null,
     /** Whether Avow refuses a report of the reserve, past the seller's own deadline. */
     reportsLate: false,
+    /** Whether Avow finds a reserve on the lock to take a report of. */
+    finds: true,
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
     reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread',
   }
@@ -175,6 +181,8 @@ export async function quotedOrder(
       return json({ ok: false, decisionId: 'dec_1', reason: 'message.replayed' })
     }
     if (path.endsWith('/reserved')) {
+      seen.reports++
+      if (!avow.finds) return json({ error: { reason: 'order.unknown', message: 'None' } }, 404)
       if (avow.reportsLate) {
         return json(
           { error: { reason: 'authorization.accept_by_passed', message: 'Too late' } },

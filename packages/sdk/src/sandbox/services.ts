@@ -105,7 +105,7 @@ import {
   listenFor,
   type MailboxOptions,
   mailboxContext,
-  reportedTooLate,
+  reportFunded,
   systemClock,
 } from './mailbox-context.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
@@ -1781,12 +1781,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     })
     if (!reserved.ok) return { ...reserved, order: current }
     const { fundedIn } = reserved
-    const reported = await context
-      .reportReserved(SANDBOX_PATHS.serviceReserved(mine.orderId), fundedIn, orderReader, p.signal)
-      .catch((error: unknown) => {
-        if (reportedTooLate(error)) return null
-        throw error
-      })
+    const reported = await reportFunded(context, {
+      commitmentId: mine.commitmentId,
+      builtAt: mine.builtAt,
+      fundedIn,
+      path: SANDBOX_PATHS.serviceReserved(mine.orderId),
+      read: orderReader,
+      ...(p.signal ? { signal: p.signal } : {}),
+    })
     if (!reported) return { ok: false, reason: 'acceptance.missed', order: current }
     p.onStep?.({ step: 'reserved', fundedIn })
     return { order: reported }
@@ -2706,13 +2708,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     mayStillLand,
     intents,
     reserve,
-    reportReserved: (orderId, fundedIn, signal) =>
-      context.reportReserved(
-        SANDBOX_PATHS.threadReserved(orderId),
-        fundedIn,
-        threadMoveReader,
-        signal,
-      ),
+    reportReserved: (orderId, of) =>
+      reportFunded(context, {
+        ...of,
+        path: SANDBOX_PATHS.threadReserved(orderId),
+        read: threadMoveReader,
+      }),
     now: systemClock,
   })
 
