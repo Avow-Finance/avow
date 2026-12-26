@@ -144,7 +144,12 @@ export function bookingTools(deps: {
     const { request, zone } = readServiceRequest(args, clock())
     const builtAt = clock()
     const agent = await open('check')
-    const checked = await agent.checkOrder({ offer, quantity: request.quantity, builtAt })
+    const checked = await agent.checkOrder({
+      offer,
+      quantity: request.quantity,
+      builtAt,
+      forPerson: true,
+    })
     const { terms } = checked
     if (!terms) {
       throw new RangeError(
@@ -165,7 +170,12 @@ export function bookingTools(deps: {
       request,
       offer,
       builtAt,
-      quotes: [{ ...quote, preflight: { passes: true } }],
+      quotes: [
+        {
+          ...quote,
+          preflight: { passes: true, needsAdministrator: checked.needsAdministrator === true },
+        },
+      ],
     })
     return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
   }
@@ -244,6 +254,7 @@ export function bookingTools(deps: {
       offer: p.offer,
       quantity: p.request.quantity,
       builtAt: p.builtAt,
+      forPerson: true,
     })
     if (!again.passes) return refuse(again)
     const sdk = (code: ReasonCode) => refuse({ code, layer: 'sdk', amounts: null })
