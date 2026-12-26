@@ -8,6 +8,7 @@ import {
   wantUnderWay,
 } from '../sandbox/kept-want.js'
 import { type OrderClaim, type TakenAs, WantTaken } from '../sandbox/order-claim.js'
+import type { AskedChange } from '../sandbox/requests.js'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { WANT_BY_WORDS } from '../sandbox/time-words.js'
@@ -18,7 +19,7 @@ import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { INTENT_PROPERTIES, type NamedIntent } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
-import { orderSentence } from './services.js'
+import { awaitingPersonSentence, orderSentence, personFacts } from './services.js'
 import { refused as threadRefused } from './thread-tools.js'
 import type { ToolAnswer } from './tool-answer.js'
 import { bookedLines, sellerWords, unsentLines, wantFacts, wantRefusal } from './want.js'
@@ -117,6 +118,10 @@ export function wantBooking(o: {
   ) => Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
   /** Carries an order on as the `order` tool does. */
   order: (args: { order: string }) => Promise<ToolAnswer>
+  /** Keeps seeing a thread through once a want stops waiting on it. */
+  seeThread: (orderId: string) => Promise<void>
+  /** How an answer about a booking just put to a person opens, with its link. */
+  askLead: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
   pollEvery?: number
   /** How long a want waits on a bargain before it answers, in milliseconds. */
   wantBargainWait?: number
@@ -199,12 +204,17 @@ export function wantBooking(o: {
       }
     }
     // Carried on as `order` carries on any order, which keeps seeing it through while it runs.
-    await order({ order: sent.orderId })
+    const carried = await order({ order: sent.orderId })
     const now = await mine.read(sent.orderId)
     trace?.followed({ commitmentId: now.commitmentId })
     const open = now.status === 'requested' || now.status === 'quoted'
     // One moment for the text and the structured answer, so both read the deadline the same way.
     const at = clock()
+    const { approval } = carried.structured
+    // A person decides this one, and the order's answer opens with their link.
+    if (approval !== undefined && !wantReceipt(now)) {
+      return { ...carried, structured: { ...wantFacts(choice, now, at), approval } }
+    }
     return {
       text: (wantReceipt(now)
         ? bookedLines(choice, now, at, read.offsetMinutes)
@@ -241,6 +251,7 @@ export function wantBooking(o: {
     const stop = new AbortController()
     let orderId: string | null = null
     let reserved = false
+    let asked: AskedChange | null = null
     const every = o.pollEvery ? { pollEvery: o.pollEvery } : {}
     const run = mine
       .bargain(choice, read, {
@@ -255,6 +266,7 @@ export function wantBooking(o: {
           if (step.step === 'opened') trace?.followed(commitmentOfThread(step.order))
           if (step.step === 'opened' || step.step === 'agreed') orderId = step.order.orderId
           if (step.step === 'reserved') reserved = true
+          if (step.step === 'asked') asked = step.asked
         },
       })
       .then(
@@ -266,7 +278,7 @@ export function wantBooking(o: {
       ended = r
     })
     const started = Date.now()
-    while (!ended && !reserved && Date.now() - started < WANT_BARGAIN_WAIT) {
+    while (!ended && !reserved && !asked && Date.now() - started < WANT_BARGAIN_WAIT) {
       await new Promise((done) => setTimeout(done, 250).unref())
     }
     const now = clock
@@ -299,6 +311,26 @@ export function wantBooking(o: {
       }
     }
     const { order } = await mine.readThread(id)
+    const waiting = asked as AskedChange | null
+    if (waiting) {
+      // The thread is carried on past this answer, so the agent books once the person approves.
+      const { lead, opened } = await o.askLead(waiting)
+      await o.seeThread(id)
+      return {
+        text: [
+          `${lead}\n\n`,
+          bargainStartWords(choice, read),
+          ...bargainingLines(choice, order, read),
+          awaitingPersonSentence(waiting),
+          `Call negotiate with order ${id} to read where it got to.`,
+        ].join(' '),
+        structured: {
+          ...bargainFacts(choice, order, read, now()),
+          approval: { ...personFacts(waiting), opened },
+        },
+        isError: false,
+      }
+    }
     return {
       text: [
         bargainStartWords(choice, read),

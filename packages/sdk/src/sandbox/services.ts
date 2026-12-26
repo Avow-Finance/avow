@@ -75,6 +75,7 @@ import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
+import { type AskSeeing, bookingAsks, type Reserved } from './booking-asks.js'
 import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
@@ -244,12 +245,20 @@ export type ServiceBuyStep =
    * the same units of the same offer version again, as a new order built now, for the purchase its
    * first order `purchase` names.
    */
+  /** The mandate hands the quoted booking to a person, who is asked, and `buy` waits on them. */
+  | { step: 'asked'; asked: AskedChange }
   | { step: 'ordered_again'; order: ServiceOrder; replaces: string; purchase: string }
 
 /** How buying a service ended. */
 export type ServiceBuyOutcome =
   | { ok: true; order: ServiceOrder }
-  | { ok: false; reason: ReasonCode | 'order.expired' | 'acceptance.missed'; order: ServiceOrder }
+  | {
+      ok: false
+      reason: ReasonCode | 'order.expired' | 'acceptance.missed'
+      order: ServiceOrder
+      /** The request the administrator declined or left to lapse, when the mandate handed them it. */
+      asked?: AskedChange
+    }
   | UnansweredLapse
 
 /**
@@ -689,6 +698,12 @@ export interface SandboxServices {
    * order, with at least a minute left, and each is reported as an `ordered_again` step. An order
    * built at a given moment is never sent again. An order it resumed isn't sent again here, and
    * ends with `againFor` and `orderAgainBefore` while its purchase can still be sent again.
+   *
+   * When every limit passes and the mandate hands the booking to a person, it asks the business's
+   * administrator about exactly the quoted booking, reports the request as an `asked` step and
+   * waits while the seller's quote stands. It funds that one booking once they approve it, and
+   * ends with nothing reserved when they decline it or it lapses. Stopped while it waits, it
+   * leaves the order to resume.
    *
    * The same thing bought twice within an hour is one purchase: it throws `AlreadyBought` as `order`
    * does. A reserve Avow approved that may still land throws `PurchaseUnsettled`, and the order is
@@ -1723,8 +1738,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       supplier: mine.offer.supplier,
       quote,
       ...(p.humanApproval ? { humanApproval: p.humanApproval } : {}),
+      onAsked: (asked) => p.onStep?.({ step: 'asked', asked }),
+      ...(p.pollEvery === undefined ? {} : { pollEvery: p.pollEvery }),
+      ...(p.signal ? { signal: p.signal } : {}),
     })
-    if (!reserved.ok) return { ok: false, reason: reserved.reason, order: current }
+    if (!reserved.ok) return { ...reserved, order: current }
     const { fundedIn } = reserved
     const reported = await context.reportReserved(
       SANDBOX_PATHS.serviceReserved(mine.orderId),
@@ -1740,13 +1758,17 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
    * Funds a quote the buyer checked, under the agent's mandate, and adds the commitment to the ones
    * this agent made. A reserve already on the lock, from a run that stopped after funding, is taken
    * as it is and never funded twice. A service order's quote and an agreed thread both fund here.
+   * A booking the mandate hands to a person is put to the administrator, and funded once they
+   * approve it.
    */
-  async function reserve(o: {
-    commitmentId: Hex
-    supplier: string
-    quote: ServiceQuote
-    humanApproval?: Signed<HumanApproval>
-  }): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }> {
+  async function reserve(
+    o: {
+      commitmentId: Hex
+      supplier: string
+      quote: ServiceQuote
+      humanApproval?: Signed<HumanApproval>
+    } & AskSeeing,
+  ): Promise<Reserved> {
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null
     const { acceptBy } = quote.terms.remedies
@@ -1763,17 +1785,38 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     acting.catch(() => {})
     profile.catch(() => {})
     if (!(await context.held(commitmentId))) {
-      const result = await context.commit(
-        {
-          supplier: await profile,
-          terms: quote.terms,
-          salt: quote.salt,
-          agreement: quote.agreement,
-          supplierSignature: quote.supplierSignature,
-          ...(o.humanApproval ? { humanApproval: o.humanApproval } : {}),
-        },
+      const unapproved = (asked: AskedChange) =>
+        ({ ok: false, reason: 'approval.human_required', asked }) as const
+      // An ask an earlier run made is carried on, so nobody is asked twice about one booking.
+      const earlier = o.humanApproval ? null : await asks.decided(commitmentId, o)
+      if (earlier && !earlier.humanApproval) return unapproved(earlier.asked)
+      const humanApproval = o.humanApproval ?? earlier?.humanApproval
+      const signed = {
+        supplier: await profile,
+        terms: quote.terms,
+        salt: quote.salt,
+        agreement: quote.agreement,
+        supplierSignature: quote.supplierSignature,
+      }
+      let result = await context.commit(
+        { ...signed, ...(humanApproval ? { humanApproval } : {}) },
         acting,
       )
+      // Every limit passed, and the mandate hands this one booking to a person.
+      const handed =
+        !result.ok && result.reason === 'approval.human_required' && result.layer === 'sdk'
+      if (handed && !humanApproval) {
+        const refused = await asks.ask(signed, acting)
+        if (refused) return refused
+        const answer = await asks.decided(commitmentId, o)
+        if (!answer?.humanApproval) {
+          return answer
+            ? unapproved(answer.asked)
+            : { ok: false, reason: 'approval.human_required' }
+        }
+        // Checked again from the start, under the mandate as it stands once they approved.
+        result = await context.commit({ ...signed, humanApproval: answer.humanApproval })
+      }
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null
       } else if (!(await context.held(commitmentId))) {
@@ -1794,6 +1837,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     await record(commitmentId, supplier, quote, fundedIn)
     return { ok: true, fundedIn }
   }
+
+  const asks = bookingAsks({ context, store, domain, now: systemClock })
 
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
   const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote, fundedIn: Hex | null) =>
@@ -2272,7 +2317,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         ...(o.screenUrl === undefined ? {} : { screenUrl: o.screenUrl }),
         fetch: context.send,
       }),
-    check: checkBuyer,
+    check: (o) => checkBuyer({ ...o, forPerson: true }),
     mandate: async () => (await buyerAgent()).mandate.message,
     ceilings: () => readSetupCeilings(deployment, context.send),
     agentKey: async () => (await buyerAgent()).mandate.message.agentKey,
@@ -2339,7 +2384,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       }
       // A want already bought runs no tender. One this folder posted before is carried on above.
       await intents.before({ words: w.what, quantity: w.quantity }, { ...intent, ...saidOf(w) })
-      const plan = await planWantTender(wantDeps, w)
+      // An award passes over a bid the mandate hands to a person, so no such seller is invited.
+      const plan = await planWantTender({ ...wantDeps, check: checkBuyer }, w)
       if (!plan) {
         if (earlier) await saveWantTender(store, null)
         return null

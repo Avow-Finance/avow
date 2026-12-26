@@ -10,6 +10,7 @@ import {
   describeReason,
   formatPeriod,
   formatUsd,
+  GPU_RESERVATION,
   isApprovalRequestId,
   isJobOfferVersion,
   isOrderId,
@@ -68,6 +69,7 @@ import {
   type SandboxServices,
   SellAskWaiting,
   type ServiceBuyOutcome,
+  type ServiceBuyStep,
   sandboxServices,
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
@@ -126,6 +128,7 @@ import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
 import { readSearchInput, searchSentences } from './offer-search.js'
 import { NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
 import {
+  awaitingPersonSentence,
   bookingSentence,
   declineSentence,
   declineWaiting,
@@ -135,6 +138,7 @@ import {
   orderSentence,
   outcomeRefusal,
   outcomeSentence,
+  personFacts,
   readOfferInput,
   readSharedOffer,
   SELLER_DECLINE_REASONS,
@@ -498,6 +502,8 @@ export function mcpAgentOn(host: McpHost) {
     services: () => services(),
     sendOnce,
     order,
+    seeThread: (orderId) => threadTools.keepSeeing(orderId),
+    askLead,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
     ...(options.wantBargainWait === undefined ? {} : { wantBargainWait: options.wantBargainWait }),
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -1026,7 +1032,12 @@ export function mcpAgentOn(host: McpHost) {
     // One sale changes no limit, so none of the words about a change landing fit it.
     if (request.kind === 'sale') return saleSentence(request.status.state, link)
     if (request.kind === 'booking')
-      return bookingRequestSentence(request.id, request.status.state, link)
+      return bookingRequestSentence(
+        request.id,
+        request.status.state,
+        link,
+        request.terms.terms.template !== GPU_RESERVATION,
+      )
     switch (s.state) {
       case 'waiting':
         return `It waits for your business's administrator until ${new Date(Number(request.expiresAt) * 1000).toISOString()}. Send your person this link to decide it with their passkey: ${link}. Keep within your current limits until it's active.`
@@ -1082,20 +1093,26 @@ export function mcpAgentOn(host: McpHost) {
     id: string,
     state: ApprovalRequest['status']['state'],
     link: string,
+    /** Whether it's an order from a seller's agent, which this server funds by itself. */
+    ordered: boolean,
   ): string {
     switch (state) {
       case 'waiting':
         return `It waits for your business's administrator. Send your person this link to review it on Avow, where they approve or decline it with their passkey: ${link}. Nothing is booked until it's approved.`
       case 'approved':
+        if (ordered)
+          return `Your administrator approved this one booking, and none of your limits changed. Your agent books it by itself while this server runs. Call confirm_booking with request ${id} to hear where it got to, or to carry it on.`
         return `Your administrator approved this one booking, and none of your limits changed. Call confirm_booking with request ${id} to book it. The approval lasts an hour at most.`
       case 'active':
         return 'This booking was funded on its approval, which is now used up.'
       case 'declined':
         return 'Your business declined this booking, so nothing was booked.'
       case 'expired':
-        return 'It lapsed, so nothing was booked. Call book again for a new card.'
+        return ordered
+          ? 'It lapsed, so nothing was booked.'
+          : 'It lapsed, so nothing was booked. Call book again for a new card.'
       case 'stale':
-        return "Your agent's mandate changed since it asked, so this approval can never be used. Call book again for a new card."
+        return `Your agent's mandate changed since it asked, so this approval can never be used.${ordered ? '' : ' Call book again for a new card.'}`
       case 'executing':
       case 'failed':
         throw new RangeError('a request for one booking has no change to land')
@@ -1476,9 +1493,32 @@ export function mcpAgentOn(host: McpHost) {
         : { orderId: sent.orderId }
     },
     carryOn: (orderId) => order({ order: orderId }),
+    carryBooking,
     screen,
     askLead,
   })
+
+  /** Carries on the order or the thread a request asked about, or null when the folder keeps none. */
+  async function carryBooking(requestId: string): Promise<ToolAnswer | null> {
+    const { request } = await agentRequest(requestId, {
+      store,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    })
+    if (request.kind !== 'booking' || request.terms.terms.template === GPU_RESERVATION) return null
+    const id = request.terms.commitmentId.toLowerCase()
+    const mine = await services()
+    const sent = (await mine.unfinished()).find((r) => r.commitmentId.toLowerCase() === id)
+    if (sent) return order({ order: sent.orderId })
+    const thread = (await mine.threads()).find(
+      (r) => r.proposal.move.commitmentId.toLowerCase() === id,
+    )
+    if (thread) return threadTools.negotiate({ order: thread.orderId })
+    return {
+      text: `The order this request asked about is over, so there's nothing to carry on. Call commitments to hear what this agent booked.`,
+      structured: { status: 'ended', request: requestId },
+      isError: false,
+    }
+  }
 
   const shared = (version: OfferVersion) => ({
     id: offerIdOf(version),
@@ -1687,7 +1727,12 @@ export function mcpAgentOn(host: McpHost) {
    */
   const buying = new Map<
     string,
-    { ended: ServiceBuyOutcome | null; failed: { error: unknown } | null }
+    {
+      ended: ServiceBuyOutcome | null
+      failed: { error: unknown } | null
+      /** The request the booking waits on, once the mandate handed it to a person. */
+      asked: AskedChange | null
+    }
   >()
   /**
    * Stops every buy this server sees through, at its next wait. A buy checks the signal only
@@ -1764,10 +1809,17 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
-    const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
+    const run: NonNullable<ReturnType<typeof buying.get>> = {
+      ended: null,
+      failed: null,
+      asked: null,
+    }
+    const onStep = (step: ServiceBuyStep) => {
+      run.asked = step.step === 'asked' ? step.asked : null
+    }
     buying.set(orderId, run)
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    const seen = mine.buy({ resume: orderId, ...every, signal: stopping.signal }).then(
+    const seen = mine.buy({ resume: orderId, ...every, onStep, signal: stopping.signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -1845,7 +1897,10 @@ export function mcpAgentOn(host: McpHost) {
     if (run) {
       const started = Date.now()
       const wait = options.orderWait ?? ORDER_WAIT_MS
-      while (!run.ended && !run.failed && Date.now() - started < wait) {
+      // The person has to hear of a new ask at once, and a later call waits on their answer.
+      const told = run.asked?.request.id
+      const news = () => run.asked !== null && run.asked.request.id !== told
+      while (!run.ended && !run.failed && !news() && Date.now() - started < wait) {
         await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
       }
     }
@@ -1860,13 +1915,17 @@ export function mcpAgentOn(host: McpHost) {
     const now = outcome ? outcome.order : await mine.read(orderId)
     const link = orderLink(now)
     const open = now.status !== 'accepted' && now.status !== 'expired'
+    const asked = outcome ? null : (run?.asked ?? null)
+    const led = asked && (await askLead(asked))
     const again = outcome && canOrderAgain(outcome) ? outcome : null
     // A lapsed order from a card isn't sent again, since its deadlines are the person's.
     const fromCard =
       outcome && !again && now.status === 'expired' && (await mine.purchaseOf(orderId))?.fixed
     const answer: ToolAnswer = {
       text: [
+        ...(led ? [`${led.lead}\n\n`] : []),
         ...said,
+        ...(asked ? [awaitingPersonSentence(asked)] : []),
         orderSentence(now),
         again
           ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
@@ -1887,6 +1946,7 @@ export function mcpAgentOn(host: McpHost) {
         againFor: again ? again.againFor : null,
         orderAgainBefore: again ? Number(again.orderAgainBefore) : null,
         seeingThrough: run !== null && outcome === null,
+        ...(asked ? { approval: { ...personFacts(asked), opened: led?.opened ?? false } } : {}),
         link,
       },
       isError: false,
@@ -2130,6 +2190,7 @@ export function mcpAgentOn(host: McpHost) {
 
   const threadTools = threadMoveTools(services, {
     readOffer: readSharedOffer,
+    askLead,
     wait: options.orderWait ?? ORDER_WAIT_MS,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
   })

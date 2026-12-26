@@ -5,7 +5,7 @@ import {
   parseSupplierProfile,
   parseTerms,
 } from '@avow-finance/spec'
-import { isHex } from 'viem'
+import { type Hex, isHex } from 'viem'
 import type { PreparedBooking } from '../agent.js'
 import { inTurn, isRecord, readJson, type SandboxStore, write } from './store.js'
 
@@ -79,6 +79,20 @@ export async function waitingBooking(
 ): Promise<PreparedBooking | null> {
   const found = (await load(store, domain)).find((b) => b.requestId === requestId)
   return found?.prepared ?? null
+}
+
+/** The request that asks about a commitment, or null when the folder keeps none for it. */
+export async function requestForBooking(
+  store: SandboxStore,
+  domain: AvowDomain,
+  commitmentId: Hex,
+): Promise<string | null> {
+  const id = commitmentId.toLowerCase()
+  // The newest comes last, so an ask made again after a mandate changed is the one read.
+  const found = (await load(store, domain)).findLast(
+    (b) => b.prepared.agreement.message.commitmentId.toLowerCase() === id,
+  )
+  return found?.requestId ?? null
 }
 
 /** Drops the booking a request asks about, once Avow has been asked to fund it. */

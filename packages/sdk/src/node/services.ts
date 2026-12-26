@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  type ApprovalRequest,
   type CommitmentReference,
   DECLINE_RETRY_MAX,
   DECLINE_RULES,
@@ -38,6 +39,7 @@ import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
+import type { AskedChange } from '../sandbox/requests.js'
 import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
   canOrderAgain,
@@ -444,6 +446,7 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
     return `The supplier hasn't answered yet, and nothing was reserved. You can send the same order again for purchase ${outcome.againFor} before ${isoAt(outcome.orderAgainBefore)}.`
   }
   if (outcome.ok) return 'The supplier accepted, so the commitment stands.'
+  if (outcome.asked) return unapprovedSentence(outcome.asked)
   if (outcome.order.status === 'declined') {
     return `The supplier declined the order, and nothing was reserved. ${declineSentence(outcome.order.decline)}`
   }
@@ -458,13 +461,44 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
     : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.`
 }
 
+/** What a booking's request came to, for one the administrator can't approve any more. */
+const NOT_APPROVED: Partial<Record<ApprovalRequest['status']['state'], string>> = {
+  declined: 'Your person declined this booking',
+  expired: 'Nobody approved this booking in time',
+  stale: "Your agent's mandate changed after it asked about this booking",
+}
+
+/** Why a booking put to a person ended with nothing reserved, for an order or a thread alike. */
+export const unapprovedSentence = ({ request }: AskedChange): string =>
+  `${NOT_APPROVED[request.status.state] ?? "The approval doesn't cover this booking any more"}, so nothing was reserved. Ask your person before you try again.`
+
+/**
+ * What a booking says while a person decides it, for an order or a thread alike. An approval books
+ * this one booking and changes no limit, and the agent funds it by itself once it comes.
+ */
+export const awaitingPersonSentence = ({ request }: AskedChange): string =>
+  `Nothing is booked yet. Your person decides this one booking, since your agent's mandate asks them before a booking like it, and it lapses at ${isoAt(request.expiresAt)}. Your agent books it by itself once they approve, and none of its limits change.`
+
+/** What a terminal prints once a booking is put to a person, while the command waits on them. */
+export const askedLine = (asked: AskedChange): string =>
+  `${awaitingPersonSentence(asked)} They approve or decline it with their passkey here, and the link grants nothing by itself: ${asked.link}`
+
+/** A booking's request as an answer's JSON carries it, while it waits and after. */
+export const personFacts = ({ request, link }: AskedChange) => ({
+  request: request.id,
+  state: request.status.state,
+  link,
+  expiresAt: Number(request.expiresAt),
+})
+
 /**
  * The reason code a buy that ended without a commitment names for its buyer: the supplier's reason
  * for a decline, or the code the order stopped with. Null when the buy went through, when the
  * buyer withdrew it, and when the supplier only hasn't answered yet.
  */
 export function outcomeRefusal(outcome: ServiceBuyOutcome): string | null {
-  if (outcome.ok || canOrderAgain(outcome)) return null
+  // A booking a person didn't approve says its whole next step itself.
+  if (outcome.ok || canOrderAgain(outcome) || outcome.asked) return null
   if (outcome.order.status === 'declined') return outcome.order.decline.reason
   return outcome.order.status === 'withdrawn' ? null : outcome.reason
 }
@@ -783,6 +817,7 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
       if (step.step === 'ordered') console.log(orderSentence(step.order))
       else if (step.step === 'ordered_again') console.log(orderedAgainSentence(step))
       else if (step.step === 'quoted') console.log('Quoted. Checking the terms against the order.')
+      else if (step.step === 'asked') console.log(askedLine(step.asked))
       else if (step.step === 'reserved') console.log('Funded. Waiting for the supplier to accept.')
       else console.log('Accepted.')
     },
