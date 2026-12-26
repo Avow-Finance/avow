@@ -8,6 +8,7 @@ import {
   THREAD_SECONDS,
   type ThreadOrder,
 } from '@avow-finance/spec'
+import type { JsonFacts } from '../json-facts.js'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import type { SandboxServices } from '../sandbox/services.js'
@@ -307,6 +308,12 @@ type Run = {
   done: Promise<void>
 }
 
+/** What `report` answers: the text whole, and the same as facts. */
+export interface ThreadReport {
+  text: string
+  facts: JsonFacts
+}
+
 export function threadMoveTools(
   services: () => Promise<SandboxServices>,
   options: {
@@ -315,6 +322,11 @@ export function threadMoveTools(
     /** How long a tool waits on a thread before it answers, in milliseconds. */
     wait?: number
     pollEvery?: number
+    /**
+     * A funded thread as a chat's report and its facts, or null where it can't be told, so the plain
+     * sentence stands. `rest` is what the model hears after the person's lines.
+     */
+    report?: (order: ThreadOrder, rest: readonly string[]) => Promise<ThreadReport | null>
     /**
      * Whether a buyer's thread is seen through past the call that moved it. The MCP server does,
      * and a terminal command, which exits once it answers, doesn't.
@@ -345,6 +357,13 @@ export function threadMoveTools(
     return run
   }
 
+  /** The report of a thread whose reserve is on the lock, with how it got to its terms after it. */
+  async function reportOf(order: ThreadOrder, said: readonly string[]) {
+    if (order.status !== 'reserved' && order.status !== 'accepted') return null
+    const history = threadHistory(order)
+    return (await options.report?.(order, [...said, ...(history ? [history] : [])])) ?? null
+  }
+
   /** Waits a while on a run, then answers with how it ended or where the thread stands. */
   async function answerFor(
     mine: SandboxServices,
@@ -366,9 +385,14 @@ export function threadMoveTools(
     const outcome = run.ended
     if (outcome) {
       runs.delete(orderId)
+      // A thread that stopped after it was funded for another reason says that reason instead.
+      const told =
+        outcome.ok || (outcome.turn === null && outcome.reason === 'acceptance.missed')
+          ? await reportOf(outcome.order, said)
+          : null
       return refusedAnswer(
         {
-          text: [...said, threadOutcomeSentence(outcome)].join(' '),
+          text: told?.text ?? [...said, threadOutcomeSentence(outcome)].join(' '),
           structured: {
             order: orderId,
             status: outcome.order.status,
@@ -377,6 +401,7 @@ export function threadMoveTools(
             moves: outcome.order.thread.moves.length,
             seeingThrough: false,
             thread: threadFacts(outcome.order, mine.businessId),
+            ...told?.facts,
             ...(outcome.ok
               ? {
                   commitmentId: outcome.order.thread.moves[0]?.move.commitmentId,
@@ -390,12 +415,10 @@ export function threadMoveTools(
       )
     }
     const { order, problem } = await mine.readThread(orderId)
+    const onwards = `This server keeps seeing it through while it runs. Call negotiate with order ${orderId} to read where it got to.`
+    const told = problem ? null : await reportOf(order, [...said, onwards])
     return {
-      text: [
-        ...said,
-        stands(order),
-        `This server keeps seeing it through while it runs. Call negotiate with order ${orderId} to read where it got to.`,
-      ].join(' '),
+      text: told?.text ?? [...said, stands(order), onwards].join(' '),
       structured: {
         order: orderId,
         status: order.status,
@@ -404,6 +427,7 @@ export function threadMoveTools(
         moves: order.thread.moves.length,
         seeingThrough: true,
         thread: problem ? null : threadFacts(order, mine.businessId),
+        ...told?.facts,
       },
       isError: false,
     }

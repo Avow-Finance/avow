@@ -265,11 +265,15 @@ describe('a booking made from what a person typed', () => {
       const card = (await agent.call('book', asked)).structured as Card
       const done = await agent.call('confirm_booking', { pending: card.pending, choice: 2 })
       expect(done.structured).toMatchObject({ status: 'committed', choice: 2, offer: 'h100-firm' })
-      // One line says what was reserved and with whom, then the receipt and the way to stop.
-      expect(done.text).toMatch(
-        /^\$192 reserved with Avow's demo GPU supplier \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=test Anyone with the link can open it, /,
+      // The lines every booking takes, with the links by name, then the rest for the model.
+      const [lead, what, held, links, rest] = done.text.split('\n\n')
+      expect(lead).toMatch(
+        /^\*\*Not booked yet\.\*\* \$192 is held with Avow's demo GPU supplier \(test business\)\. The seller has until .+ to accept\.$/,
       )
-      expect(done.text).toContain(`Stop new commitments: ${funded.stop} Only your person can`)
+      expect(what).toMatch(/^4 H100 for [\d.]+ hours, \$[\d.]+\. It starts at 6:00 pm .+\(UTC\+9\)\.$/)
+      expect(held).toMatch(/^\$192 is held until /)
+      expect(links).toBe(`[Receipt](${funded.receipt}) · [Stop this agent](${funded.stop})`)
+      expect(rest).toContain('Booked option 2 as your person confirmed.')
       expect(done.structured).toMatchObject({
         reserved: 192,
         acceptance: 'awaited',

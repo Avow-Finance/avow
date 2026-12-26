@@ -115,6 +115,8 @@ async function market(o: { listed?: OfferVersion[]; suppliers?: string[] } = {})
     /** Changes Avow's answer on its way, or leaves it. */
     tamper: (answer: ReturnType<typeof wire>) => answer,
     unavailable: false,
+    /** Whether Avow gives the seller's name, which it doesn't past its limit. */
+    nameHeldBack: false,
   }
   const sent: { path: string; body: Record<string, unknown> }[] = []
   const searches: Record<string, unknown>[] = []
@@ -145,7 +147,8 @@ async function market(o: { listed?: OfferVersion[]; suppliers?: string[] } = {})
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.offerSearch) return search(body)
     if (path.startsWith('/v1/sandbox/suppliers/')) {
-      return json({ businessId: SELLER, account: LOCK, payee: LOCK, signingKey: LOCK })
+      const name = state.nameHeldBack ? { nameHeldBack: true } : { name: SELLER_NAME }
+      return json({ businessId: SELLER, account: LOCK, payee: LOCK, signingKey: LOCK, ...name })
     }
     if (path === SANDBOX_PATHS.serviceOrders || path === SANDBOX_PATHS.threadOrders) {
       sent.push({ path, body })
@@ -220,7 +223,16 @@ describe('bargaining from the text of each answer alone', () => {
 
     await selling.acceptProposal(order)
     const booked = await say('negotiate', { order })
-    expect(booked).toMatch(/^Booked\. The seller accepted on your lock/)
+    // The person's lines, the same as every booking's, then the bargain and the rest for the model.
+    const [lead, what, held, links, rest] = booked.split('\n\n')
+    expect(lead).toBe(
+      '**Booked with sandbox business "Practice GPU Co", which no check has verified.**',
+    )
+    expect(what).toMatch(/^192 units of "H100 hour", \$326\.40, down from \$384\. Delivery is by /)
+    expect(held).toMatch(/^\$65\.28 is held until .+ You can cancel free in Avow's console until /)
+    expect(links).toMatch(/^\[Receipt\]\(https:\S+\) · \[Stop this agent\]\(https:\S+\)$/)
+    expect(rest).toContain(`The seller's business ID is ${SELLER}.`)
+    expect(rest).toMatch(/You proposed 192 at \$1\.60 a unit/)
     expect(commits).toHaveBeenCalledTimes(1)
     expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(1_700_000n * 192n)
     expect(mailbox.order()?.status).toBe('accepted')
@@ -316,6 +328,19 @@ describe('bargaining from the text of each answer alone', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('names the seller by its business ID where Avow holds its name back', async () => {
+    const { agent, selling, state } = await market()
+    state.nameHeldBack = true
+    await selling.publish(h100)
+    const opened = await agent.call('negotiate', { offer: toWire(h100), quantity: 192 })
+    await selling.acceptProposal(String(opened.structured.order))
+    const booked = await agent.call('negotiate', { order: opened.structured.order })
+    expect(booked.text).toMatch(
+      /^\*\*Booked with sandbox business sandbox-practice, which no check has verified\.\*\*\n\n/,
+    )
+    expect(booked.structured).toMatchObject({ acceptance: 'accepted', reserved: 76.8 })
   })
 
   it('gives check and order the same offer as handing it over whole', async () => {

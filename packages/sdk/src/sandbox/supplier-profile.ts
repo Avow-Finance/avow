@@ -1,4 +1,9 @@
-import { parseSupplierProfile, SANDBOX_PATHS, type SupplierProfile } from '@avow-finance/spec'
+import {
+  parseSupplierProfile,
+  SANDBOX_PATHS,
+  type SupplierProfile,
+  shownBusinessName,
+} from '@avow-finance/spec'
 
 /**
  * A sandbox supplier's profile as Avow publishes it, or null when Avow answers that it has no
@@ -19,4 +24,28 @@ export async function sandboxSupplierProfile(
     throw new Error(`Avow couldn't say whether it knows the supplier ${businessId}`)
   }
   return profile.value
+}
+
+/**
+ * The name a sandbox seller registered with Avow, as plain text, or null when Avow gives none. Avow
+ * leaves it out for a business that only buys, and past a limit on how many names it gives a client
+ * a minute. The name is that business's own words, so it only ever labels a business already chosen
+ * by its id, and any failure reads as no name.
+ */
+export async function sandboxSupplierName(
+  apiUrl: string,
+  businessId: string,
+  send: typeof fetch,
+): Promise<string | null> {
+  try {
+    const answer = await send(`${apiUrl}${SANDBOX_PATHS.supplier(businessId)}`, {
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!answer.ok) return null
+    const profile = (await answer.json()) as Partial<Record<'businessId' | 'name', unknown>> | null
+    const name = profile?.businessId === businessId ? profile.name : undefined
+    return typeof name === 'string' ? shownBusinessName(name) || null : null
+  } catch {
+    return null
+  }
 }

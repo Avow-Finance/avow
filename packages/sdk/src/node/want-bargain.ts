@@ -4,7 +4,7 @@ import { threadAgreement } from '../sandbox/thread-agreement.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
 import { termsReceipt } from '../sandbox/want.js'
 import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sandbox/want-bargain.js'
-import { bookedChat } from './booked-chat.js'
+import { bookedChat, boughtService } from './booked-chat.js'
 import { acceptanceAt, type BookedHead, bookedHeadLines } from './booked-report.js'
 import { STRANGERS_WORDS } from './offer-search.js'
 import { threadReceipt } from './services.js'
@@ -119,9 +119,9 @@ export function bargainedChat(
   if (!receipt || !head) return null
   return bookedChat({
     head,
-    receipt,
-    want,
-    listed: choice.candidate.quote.total,
+    bought: boughtService(receipt, choice.candidate.quote.total, want),
+    cancellation: receipt.cancellation,
+    acceptBy: receipt.acceptBy,
     now,
     offsetMinutes: want.offsetMinutes,
     picked: rankedWords(choice.picked),

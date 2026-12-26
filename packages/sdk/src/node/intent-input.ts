@@ -122,7 +122,7 @@ export async function alreadyBoughtAnswer(
   const at = await carryOn(earlier.order)
   return {
     ...at,
-    text: `${said} It carries on from there, and nothing new was sent. ${at.text}`,
+    text: `${said} It carries on from there, and nothing new was sent.\n\n${at.text}`,
     structured: { ...at.structured, ...facts },
   }
 }

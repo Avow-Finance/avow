@@ -22,7 +22,8 @@ import {
 } from '../sandbox/agent.js'
 import { AlreadyBought, PurchaseUnknown } from '../sandbox/intents.js'
 import { changeWords } from '../sandbox/requests.js'
-import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
+import { offsetsOf } from '../sandbox/time-words.js'
+import { bookedHeadFacts, commitmentHead } from './booked-report.js'
 import { readConfirm, readGpuRequest, readServiceRequest } from './booking-input.js'
 import {
   awaitingSentence,
@@ -37,6 +38,7 @@ import {
   refuserOf,
   retryFacts,
 } from './booking-words.js'
+import { gpuChat } from './gpu-chat.js'
 import { type NamedIntent, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { type Claim, pendingBookings } from './pending-bookings.js'
@@ -258,7 +260,11 @@ export function bookingTools(deps: {
     const answer = await deps.carryOn(sent.orderId)
     return {
       ...answer,
-      text: `Ordered as your person confirmed. ${answer.text}`,
+      // A funded order's text opens with the lines for the person, so this comes after them.
+      text:
+        'acceptance' in answer.structured
+          ? `${answer.text} Ordered as your person confirmed.`
+          : `Ordered as your person confirmed. ${answer.text}`,
       structured: { ...answer.structured, pending: p.id },
     }
   }
@@ -282,7 +288,7 @@ export function bookingTools(deps: {
         c,
         { terms: quote.terms, supplier: quote.supplier },
         `Booked option ${choice} as your person confirmed`,
-        startAt,
+        p.zone,
         extra,
       )
     } catch (error) {
@@ -322,9 +328,8 @@ export function bookingTools(deps: {
       if (terms.template !== GPU_RESERVATION)
         throw new Error('A booking that waited was no GPU booking')
       // The folder keeps no zone with the booking, so the start is said in UTC alone.
-      const startAt = momentOf(terms.subject.windowStart, 'UTC')
       const booking = { terms, supplier: c.commitment.supplier.businessId }
-      return await committed(c, booking, 'Booked as your administrator approved', startAt, {
+      return await committed(c, booking, 'Booked as your administrator approved', 'UTC', {
         request: requestId,
       })
     } catch (error) {
@@ -350,22 +355,26 @@ export function bookingTools(deps: {
     c: SandboxCommitment,
     booking: { terms: GpuReservationTerms; supplier: string },
     lead: string,
-    startAt: ReturnType<typeof momentOf>,
+    zone: string,
     extra: JsonFacts,
   ): Promise<ToolAnswer> {
-    const { resource } = booking.terms.subject
     const { supplier } = booking
     const checks = await c.verify()
     const passed = checks.filter((k) => k.passed).length
+    const startAt = momentOf(booking.terms.subject.windowStart, zone)
     // The supplier accepts later, before the window opens, so the report says it's awaited.
     const head = commitmentHead(c, 'awaited')
     return {
-      text: [
-        ...bookedHeadLines(head),
-        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
-        `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
-        `Anyone can check the commitment against the chain at ${c.link}`,
-      ].join(' '),
+      text: gpuChat({
+        head,
+        terms: booking.terms,
+        now: clock(),
+        offsetMinutes: offsetsOf(zone)(booking.terms.subject.windowStart),
+        rest: [
+          `${lead}.`,
+          `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
+        ],
+      }),
       structured: {
         status: 'committed',
         supplier,

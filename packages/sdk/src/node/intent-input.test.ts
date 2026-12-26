@@ -81,7 +81,7 @@ describe('what a tool answers for a purchase already made', () => {
       named,
       carryOn,
     )
-    expect(answer.text).toContain('nothing new was sent. Order efef')
+    expect(answer.text).toContain('nothing new was sent.\n\nOrder efef')
     expect(answer.structured).toMatchObject({
       order: order.orderId,
       alreadyBought: { purchase: ID },

@@ -33,6 +33,7 @@ import {
   sellerMandateTermsJson,
   serviceOfferQuote,
   TEST_BUSINESS_LABEL,
+  type ThreadOrder,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -48,8 +49,10 @@ import {
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
+import { stopLink } from '../sandbox/connect.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
+import { mandateLimitsOf } from '../sandbox/mandate-limits.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
   type AskedChange,
@@ -73,11 +76,14 @@ import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/sh
 import type { SandboxSupplier } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { offsetsOf } from '../sandbox/time-words.js'
+import { wantReceipt } from '../sandbox/want.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { askedRequests, keepAsked } from './asked-requests.js'
-import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
+import { bookedChat, boughtService } from './booked-chat.js'
+import { acceptanceAt, bookedHeadFacts, commitmentHead } from './booked-report.js'
 import { namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
 import { retryFacts } from './booking-words.js'
@@ -86,6 +92,7 @@ import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
 import { eventSentence } from './event-words.js'
+import { gpuChat } from './gpu-chat.js'
 import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
 import {
   askLines,
@@ -124,6 +131,7 @@ import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
 import { readSearchInput, STRANGERS_WORDS, searchSentences } from './offer-search.js'
 import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
+import { sellerNamed } from './seller-named.js'
 import {
   bookingSentence,
   declineSentence,
@@ -131,17 +139,24 @@ import {
   type OfferInput,
   offerSentences,
   orderLink,
+  orderReceipt,
   orderSentence,
   outcomeRefusal,
   outcomeSentence,
   readOfferInput,
   readSharedOffer,
   SELLER_DECLINE_REASONS,
+  threadReceipt,
   unfinishedFor,
 } from './services.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
 import { threadFacts, threadMoves, threadStanding } from './thread-facts.js'
-import { sellerThreadLines, sellThreadTool, threadMoveTools } from './thread-tools.js'
+import {
+  sellerThreadLines,
+  sellThreadTool,
+  type ThreadReport,
+  threadMoveTools,
+} from './thread-tools.js'
 import { sendable, type ToolAnswer, usd } from './tool-answer.js'
 import { listedTool } from './tool-description.js'
 import {
@@ -161,6 +176,7 @@ import {
   toolsIn,
   WANT_NEEDS_NO_SET,
 } from './tool-sets.js'
+import { bargainReceipt } from './want-bargain.js'
 import { folderNamesDemoGpu, onceConnected, WANT_FIRST } from './want-first.js'
 import { wantSetupTool } from './want-setup.js'
 import { wantTenderTool, withTenderDeferred, withTenderPick } from './want-tender.js'
@@ -876,18 +892,17 @@ export function mcpAgentOn(host: McpHost) {
         accepted === true ? 'accepted' : accepted === false ? 'missed' : 'awaited',
       )
       return {
-        text: [
-          ...bookedHeadLines(head),
-          `It holds ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} with ${supplier}.`,
-          accepted === true
-            ? 'The supplier checked the commitment and accepted it on the lock.'
-            : accepted === false
-              ? "The supplier didn't accept it in time, so the reserve goes back to the business."
-              : "The supplier hasn't accepted it yet, and the commitments tool shows when it does.",
-          `On this machine the open verifier passed ${passed} of ${checks.length} checks.`,
-          `Your agent has ${usd(c.left)} left of its ${usd(agent.authority)} held at once.`,
-          `Anyone can check the commitment against the chain at ${c.link}`,
-        ].join(' '),
+        text: gpuChat({
+          head,
+          terms: c.commitment.terms,
+          now: clock(),
+          offsetMinutes: offsetNow(),
+          rest: [
+            ...(accepted === null ? ['The commitments tool shows when the supplier accepts.'] : []),
+            `On this machine the open verifier passed ${passed} of ${checks.length} checks.`,
+            `Your agent has ${usd(c.left)} left of its ${usd(agent.authority)} held at once.`,
+          ],
+        }),
         structured: {
           status: 'committed',
           reserve: c.amount,
@@ -1863,23 +1878,40 @@ export function mcpAgentOn(host: McpHost) {
     // A lapsed order from a card isn't sent again, since its deadlines are the person's.
     const fromCard =
       outcome && !again && now.status === 'expired' && (await mine.purchaseOf(orderId))?.fixed
+    const seeing = `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
+    // An order that stopped after it was funded for another reason says that reason instead.
+    const told =
+      !outcome || outcome.ok || (!again && outcome.reason === 'acceptance.missed')
+        ? await orderReport(now, [
+            ...said,
+            ...(outcome
+              ? []
+              : [
+                  run
+                    ? seeing
+                    : 'It says where the order got to, and commitments reads the lock now.',
+                ]),
+          ])
+        : null
     const answer: ToolAnswer = {
-      text: [
-        ...said,
-        orderSentence(now),
-        again
-          ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
-          : outcome
-            ? `${outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
-            : !open
-              ? ''
-              : run
-                ? `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
-                : "This agent isn't seeing that order through, so this is only where it stands.",
-        link ? `Anyone can check the commitment at ${link}` : '',
-      ]
-        .filter(Boolean)
-        .join(' '),
+      text:
+        told?.text ??
+        [
+          ...said,
+          orderSentence(now),
+          again
+            ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
+            : outcome
+              ? `${outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
+              : !open
+                ? ''
+                : run
+                  ? seeing
+                  : "This agent isn't seeing that order through, so this is only where it stands.",
+          link ? `Anyone can check the commitment at ${link}` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       structured: {
         ...orderFacts(now),
         ended: outcome ? (outcome.ok ? 'accepted' : outcome.reason) : null,
@@ -1887,6 +1919,7 @@ export function mcpAgentOn(host: McpHost) {
         orderAgainBefore: again ? Number(again.orderAgainBefore) : null,
         seeingThrough: run !== null && outcome === null,
         link,
+        ...told?.facts,
       },
       isError: false,
     }
@@ -2127,7 +2160,59 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
+  /** The offset the person's clock shows now, where this server knows their zone. */
+  const offsetNow = (): number | undefined => {
+    const zone = options.zone?.() ?? null
+    return zone === null ? undefined : offsetsOf(zone)(clock())
+  }
+
+  /**
+   * A funded service order, sent at the listed price or bargained for, as a chat's report and its
+   * facts. Null before its reserve is on the lock, once delivery is past, since what the lock holds
+   * may have changed by then, and where the agent can't be opened, so the plain sentence stands.
+   */
+  async function orderReport(
+    order: ServiceOrder | ThreadOrder,
+    rest: readonly string[],
+  ): Promise<ThreadReport | null> {
+    const now = clock()
+    const bargained = 'thread' in order
+    const r = bargained ? bargainReceipt(order, now) : wantReceipt(order)
+    const receipt = bargained ? threadReceipt(order) : orderReceipt(order)
+    if (!r || !receipt || now >= r.deliverBy) return null
+    const offer = bargained ? order.thread.base : order.offer
+    const agent = await open(null).catch(() => null)
+    if (!agent) return null
+    const mandate = agent.mandate.message
+    const mine = await services()
+    const { seller, words } = await sellerNamed(offer.supplier, {
+      tests: () => sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
+      name: (id) => mine.supplierName(id),
+    })
+    const head = {
+      reserved: r.reserve,
+      seller,
+      acceptance: acceptanceAt(order, now),
+      receipt,
+      stop: stopLink(mandate.agentKey),
+      authorized: mandateLimitsOf(mandate),
+    }
+    return {
+      text: bookedChat({
+        head,
+        bought: boughtService(r, serviceOfferQuote(offer, r.quantity).total),
+        cancellation: r.cancellation,
+        acceptBy: r.acceptBy,
+        now,
+        offsetMinutes: offsetNow(),
+        rest: [`The seller's business ID is ${offer.supplier}.`, ...rest, ...words],
+      }),
+      facts: bookedHeadFacts(head),
+    }
+  }
+
   const threadTools = threadMoveTools(services, {
+    report: orderReport,
     readOffer: readSharedOffer,
     wait: options.orderWait ?? ORDER_WAIT_MS,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),

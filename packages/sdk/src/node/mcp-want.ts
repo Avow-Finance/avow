@@ -15,7 +15,7 @@ import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.
 import { WANT_PICKS } from '../sandbox/want-pick.js'
 import { commitmentOfThread, type WantTrace } from '../sandbox/want-report.js'
 import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/want-setup.js'
-import { bookedChat } from './booked-chat.js'
+import { bookedChat, boughtService } from './booked-chat.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { INTENT_PROPERTIES, type NamedIntent } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
@@ -227,9 +227,9 @@ export function wantBooking(o: {
         receipt && head
           ? bookedChat({
               head,
-              receipt,
-              want: read,
-              listed: choice.candidate.quote.total,
+              bought: boughtService(receipt, choice.candidate.quote.total, read),
+              cancellation: receipt.cancellation,
+              acceptBy: receipt.acceptBy,
               now: at,
               offsetMinutes: read.offsetMinutes,
               picked: rankedWords(choice.picked),
@@ -390,7 +390,7 @@ export function wantBooking(o: {
     const told = await o.order({ order: orderId })
     return {
       ...told,
-      text: `${lead} ${told.text} For something new, call want with every field.`,
+      text: `${lead}\n\n${told.text} For something new, call want with every field.`,
       structured: { ...told.structured, status: 'already_ordered', order: orderId },
     }
   }

@@ -80,7 +80,7 @@ import {
   withdrawChoice,
 } from '../sandbox/want-setup.js'
 import { UNNAMED_AGENT } from './agent-name.js'
-import { bookedChat } from './booked-chat.js'
+import { bookedChat, boughtService } from './booked-chat.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import { type NamedIntent, readIntentArgs } from './intent-input.js'
@@ -577,9 +577,9 @@ export function approvedBookingAnswer(
     text: asked
       ? bookedChat({
           head,
-          receipt: r,
-          want: asked,
-          listed: setupOptionFacts(b).listedTotal,
+          bought: boughtService(r, setupOptionFacts(b).listedTotal, asked),
+          cancellation: r.cancellation,
+          acceptBy: r.acceptBy,
           now,
           offsetMinutes,
           picked: passedOver ? [passedOver] : [],

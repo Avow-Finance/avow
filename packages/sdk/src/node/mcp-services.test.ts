@@ -953,6 +953,39 @@ describe("the MCP server's tools for services", () => {
       ),
     ).toBeNull()
 
+    // The buyer's agent reads the same order once it's funded and accepted, in the lines every
+    // booking takes. Before the seller accepts it never says booked, and later it says less.
+    const reserve = {
+      fundedIn: `0x${'33'.repeat(32)}`,
+      amount: String(quote.terms.backing.amount),
+      acceptBy: String(quote.terms.remedies.acceptBy),
+    }
+    const kept = { quote: wire(quote), reserve }
+    let state = held(request, 'accepted', { ...kept, acceptedIn: `0x${'44'.repeat(32)}` })
+    const account = '0x00000000000000000000000000000000000000c3'
+    const reads = avow((path) => {
+      if (path === SANDBOX_PATHS.serviceOrder(request.orderId)) return json(state)
+      return path === SANDBOX_PATHS.supplier(SELLER)
+        ? json({ businessId: SELLER, account, payee: account, signingKey: account, name: 'Words Co' })
+        : null
+    })
+    let now = BigInt(builtAt) + 60n
+    const buyer = mcpAgent(await folder(BUYER), { fetch: reads.fetch, now: () => now })
+    const booked = await buyer.call('order', { order: request.orderId })
+    const lines = booked.text.split('\n\n')
+    expect(lines).toHaveLength(5)
+    expect(lines[0]).toBe('**Booked with sandbox business "Words Co", which no check has verified.**')
+    expect(lines[1]).toMatch(/^2 units of "Transcript", \$100\. Delivery is by .+ tomorrow \(UTC\)\.$/)
+    expect(lines[2]).toMatch(/^\$50 is held until .+ up to \$50\.$/)
+    expect(lines[4]).toContain('commitments reads the lock now')
+    expect(booked.structured).toMatchObject({ acceptance: 'accepted', reserved: 50, supplier: SELLER })
+    state = held(request, 'reserved', { ...kept, acceptedIn: null })
+    const awaited = await buyer.call('order', { order: request.orderId })
+    expect(awaited.text).toMatch(/^\*\*Not booked yet\.\*\* \$50 is held with /)
+    now = quote.terms.subject.delivery.by
+    const later = await buyer.call('order', { order: request.orderId })
+    expect(later.text).toMatch(/^Order abab/)
+
     // The same item at a price the buyer wrote is an offer this business never published.
     inbox = [
       held(

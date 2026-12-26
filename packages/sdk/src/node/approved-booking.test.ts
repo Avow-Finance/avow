@@ -162,7 +162,7 @@ describe("the report of a setup's one approved booking", () => {
     // It never says booked while the seller hasn't accepted, nor once it missed its deadline.
     expect(chat(reserved, NOW)[0]).toMatch(
       new RegExp(
-        `^\\*\\*Not booked yet\\.\\*\\* \\$76\\.80 is held with .+, who has until ${time} to accept\\.$`,
+        `^\\*\\*Not booked yet\\.\\*\\* \\$76\\.80 is held with .+\\. The seller has until ${time} to accept\\.$`,
       ),
     )
     const late = chat(reserved, NOW + 301n)

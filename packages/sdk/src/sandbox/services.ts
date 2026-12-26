@@ -158,6 +158,7 @@ import {
   whileSending,
   write,
 } from './store.js'
+import { sandboxSupplierName } from './supplier-profile.js'
 import { sandboxTestSellers } from './test-sellers.js'
 import {
   type ProposedTerms,
@@ -850,6 +851,11 @@ export interface SandboxServices {
     onStep?: (step: ThreadSellStep) => void,
     policy?: BargainPolicy,
   ): Promise<void>
+  /**
+   * The name a seller registered with Avow, in that business's own words, or null when Avow gives
+   * none, as it does past a limit on names a minute. It proves nothing about who the business is.
+   */
+  supplierName(businessId: string): Promise<string | null>
   /**
    * Reads the thread inbox every few seconds and takes each thread's next step with `sellThread`,
    * until the signal stops it. Nothing wakes this when it isn't running.
@@ -2900,6 +2906,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     listen,
     threadInbox,
     sellThread: sellingThreads.sellThread,
+    supplierName: (businessId) => sandboxSupplierName(deployment.apiUrl, businessId, context.send),
     listenThreads,
     firmQuoteInbox,
     untilNews,
