@@ -555,7 +555,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'approval.human_required': {
     area: 'mandate',
     happened:
-      "The mandate hands this reserve to the business's administrator, so the agent can't fund it by itself.",
+      "The mandate hands this booking to the business's administrator, for its price or its reserve, so the agent can't fund it by itself.",
     next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. For an order of a service, `order`, `want` and `negotiate` ask about the one booking the seller's agent quoted and book it once they approve. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms.",
   },
   'approval.human_invalid': {
@@ -770,6 +770,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'booking',
     happened: 'Avow has no profile for this supplier.',
     next: "Check the supplier's business ID, which `test_sellers` and a search's results give. A new supplier registers with Avow before anyone books with it.",
+  },
+  'supplier.mandate_unread': {
+    area: 'booking',
+    happened:
+      "Avow can't tell yet whether this supplier can read your rules, so nothing was booked or reserved. The supplier did nothing wrong.",
+    next: "Choose a supplier that quotes through Avow, or Avow's demo GPU supplier. Asking again about this one gets the same answer while your mandate asks above a price.",
   },
   'supplier.not_named': {
     area: 'booking',

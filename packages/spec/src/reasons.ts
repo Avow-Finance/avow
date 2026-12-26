@@ -126,7 +126,7 @@ export const REASON_CODES = {
     "The new mandate doesn't name the agent's current mandate as the one it replaces, or one in the agent's chain of mandates doesn't name the one before it",
   'mandate.change_pending':
     "The agent's limits just changed, and Avow approves under the new ones once every approval given under the old ones has expired, which takes at most a few minutes, so send it again then",
-  'approval.human_required': 'The mandate asks the administrator to approve this reserve',
+  'approval.human_required': 'The mandate asks the administrator to approve this booking',
   'slice.invalid':
     "The slice isn't well formed: its limits conflict, or it names a worker's key that is the issuer's or the account's, or a signer that is neither",
   'slice.widens':
@@ -201,6 +201,8 @@ export const REASON_CODES = {
     "Paying for the transaction would take one of Avow's relay budgets past the gas it allows in 24 hours",
   'business.unknown': 'Avow has no record of this business',
   'supplier.unknown': 'Avow has no profile for this supplier',
+  'supplier.mandate_unread':
+    "Avow can't tell yet whether this supplier can read the buyer's mandate, so nothing was booked",
   'supplier.not_named':
     "The business's lock doesn't name this supplier, and isn't open to suppliers the registry lists",
   'supplier.removed': 'The business removed this supplier from its lock',

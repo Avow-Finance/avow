@@ -9,6 +9,7 @@ import {
   type MandateProof,
   mandateVersion,
   type PricePeriodLimit,
+  reserveRuleBeside,
   type SandboxDeployment,
   type SupplierProfile,
 } from '@avow-finance/spec'
@@ -75,6 +76,13 @@ export function sandboxMandate(m: {
    * only once every limit has passed, so it widens nothing.
    */
   approvalRule?: ApprovalRule
+  /**
+   * The price above which one booking goes to the administrator's passkey, beside `approvalRule`,
+   * whose amount is the reserve. With no rule given, the reserve asks above the same amount, and a
+   * mandate whose rule is looser than that is refused. Only the SDK and Avow hold the agent to it.
+   * Left out, no price is asked about.
+   */
+  approvalAbovePrice?: bigint
 }): FirstMandate {
   return {
     mandateId: toHex(crypto.getRandomValues(new Uint8Array(32))),
@@ -97,7 +105,12 @@ export function sandboxMandate(m: {
         ? { token: m.token, amount: m.dailyLimit ?? SANDBOX_DAILY_LIMIT, period: DAY }
         : { token: m.token, amount: m.oneTimeLimit, period: 0n },
     ],
-    approvalRule: m.approvalRule ?? { kind: 'never' },
+    approvalRule:
+      m.approvalRule ??
+      (m.approvalAbovePrice === undefined
+        ? { kind: 'never' }
+        : reserveRuleBeside(m.approvalAbovePrice)),
+    ...(m.approvalAbovePrice === undefined ? {} : { approvalAbovePrice: m.approvalAbovePrice }),
     expiry: m.expiry,
     nonce: 1n,
   }

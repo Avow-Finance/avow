@@ -6899,6 +6899,10 @@
                           }
                         ]
                       },
+                      "approvalAbovePrice": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
                       "expiry": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
@@ -7137,6 +7141,10 @@
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
                           "pricePeriodLimit": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "approvalAbovePrice": {
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
@@ -7522,6 +7530,10 @@
                           }
                         ]
                       },
+                      "approvalAbovePrice": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
                       "expiry": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
@@ -7760,6 +7772,10 @@
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
                           "pricePeriodLimit": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
+                          "approvalAbovePrice": {
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
@@ -8082,6 +8098,10 @@
                           }
                         ]
                       },
+                      "approvalAbovePrice": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]*)$"
+                      },
                       "expiry": {
                         "type": "string",
                         "pattern": "^(0|[1-9][0-9]*)$"
@@ -8323,6 +8343,10 @@
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                           },
+                          "approvalAbovePrice": {
+                            "type": "string",
+                            "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                          },
                           "expiry": {
                             "type": "string",
                             "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
@@ -8367,6 +8391,15 @@
                   "seller"
                 ],
                 "additionalProperties": false
+              },
+              "readsMandateVersions": {
+                "minItems": 1,
+                "maxItems": 32,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]?$"
+                }
               },
               "booking": {
                 "type": "object",
@@ -10228,6 +10261,10 @@
                             }
                           ]
                         },
+                        "approvalAbovePrice": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]*)$"
+                        },
                         "expiry": {
                           "type": "string",
                           "pattern": "^(0|[1-9][0-9]*)$"
@@ -10266,6 +10303,10 @@
                           "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                         },
                         "pricePeriodLimit": {
+                          "type": "string",
+                          "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                        },
+                        "approvalAbovePrice": {
                           "type": "string",
                           "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                         },
@@ -10607,6 +10648,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -11231,6 +11273,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -11849,6 +11892,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -12463,6 +12507,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -12897,6 +12942,38 @@
                     ],
                     "additionalProperties": false
                   },
+                  "approvalAbovePrice": {
+                    "type": "object",
+                    "properties": {
+                      "from": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "to": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "to"
+                    ],
+                    "additionalProperties": false
+                  },
                   "expiry": {
                     "type": "object",
                     "properties": {
@@ -12935,6 +13012,10 @@
                         "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                       },
                       "pricePeriodLimit": {
+                        "type": "string",
+                        "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                      },
+                      "approvalAbovePrice": {
                         "type": "string",
                         "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                       },
@@ -13287,6 +13368,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -13896,6 +13978,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -14678,6 +14761,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -15470,6 +15554,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -16155,6 +16240,7 @@
                           "sponsorship.budget_spent",
                           "business.unknown",
                           "supplier.unknown",
+                          "supplier.mandate_unread",
                           "supplier.not_named",
                           "supplier.removed",
                           "supplier.not_listed",
@@ -16532,6 +16618,10 @@
                               }
                             ]
                           },
+                          "approvalAbovePrice": {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
                           "expiry": {
                             "type": "string",
                             "pattern": "^(0|[1-9][0-9]*)$"
@@ -16773,6 +16863,10 @@
                                 "type": "string",
                                 "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                               },
+                              "approvalAbovePrice": {
+                                "type": "string",
+                                "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                              },
                               "expiry": {
                                 "type": "string",
                                 "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
@@ -16817,6 +16911,15 @@
                       "seller"
                     ],
                     "additionalProperties": false
+                  },
+                  "readsMandateVersions": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]?$"
+                    }
                   },
                   "booking": {
                     "type": "object",
@@ -18678,6 +18781,10 @@
                                 }
                               ]
                             },
+                            "approvalAbovePrice": {
+                              "type": "string",
+                              "pattern": "^(0|[1-9][0-9]*)$"
+                            },
                             "expiry": {
                               "type": "string",
                               "pattern": "^(0|[1-9][0-9]*)$"
@@ -18716,6 +18823,10 @@
                               "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                             },
                             "pricePeriodLimit": {
+                              "type": "string",
+                              "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                            },
+                            "approvalAbovePrice": {
                               "type": "string",
                               "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                             },
@@ -19976,6 +20087,7 @@
                   "sponsorship.budget_spent",
                   "business.unknown",
                   "supplier.unknown",
+                  "supplier.mandate_unread",
                   "supplier.not_named",
                   "supplier.removed",
                   "supplier.not_listed",
@@ -20365,6 +20477,7 @@
                   "sponsorship.budget_spent",
                   "business.unknown",
                   "supplier.unknown",
+                  "supplier.mandate_unread",
                   "supplier.not_named",
                   "supplier.removed",
                   "supplier.not_listed",
@@ -20823,6 +20936,7 @@
                   "sponsorship.budget_spent",
                   "business.unknown",
                   "supplier.unknown",
+                  "supplier.mandate_unread",
                   "supplier.not_named",
                   "supplier.removed",
                   "supplier.not_listed",
@@ -21686,6 +21800,38 @@
                     ],
                     "additionalProperties": false
                   },
+                  "approvalAbovePrice": {
+                    "type": "object",
+                    "properties": {
+                      "from": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "to": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(0|[1-9][0-9]*)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "to"
+                    ],
+                    "additionalProperties": false
+                  },
                   "expiry": {
                     "type": "object",
                     "properties": {
@@ -21724,6 +21870,10 @@
                         "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                       },
                       "pricePeriodLimit": {
+                        "type": "string",
+                        "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
+                      },
+                      "approvalAbovePrice": {
                         "type": "string",
                         "description": "A reason is 1 to 160 characters on one line, with no space at either end, nothing that reads as a double quote, and no character that hides or changes how the text around it reads"
                       },
@@ -22805,6 +22955,7 @@
                   "sponsorship.budget_spent",
                   "business.unknown",
                   "supplier.unknown",
+                  "supplier.mandate_unread",
                   "supplier.not_named",
                   "supplier.removed",
                   "supplier.not_listed",

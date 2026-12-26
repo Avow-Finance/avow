@@ -282,7 +282,12 @@ function deps(sellers: readonly Seller[], asker: FirmQuoteAsker | null): WantSet
     settlement: async () => SETTLEMENT,
     payeeOf: async () => PAYEE,
     signingKeyOf: async () => signing.address,
-    choices: async () => ({ budget: true, options: true, businessOptional: false }),
+    choices: async () => ({
+      budget: true,
+      options: true,
+      businessOptional: false,
+      askAbovePrice: false,
+    }),
     random: () => `0x${(++n).toString(16).padStart(2, '0').repeat(32)}` as Hex,
     ...(asker ? { firmQuote: async () => asker } : {}),
   }
@@ -508,7 +513,12 @@ describe("the demo's want, with no business yet", () => {
     const a = avow(DEMO)
     const older = {
       ...deps(DEMO, a.asker),
-      choices: async () => ({ budget: true, options: false, businessOptional: false }),
+      choices: async () => ({
+        budget: true,
+        options: false,
+        businessOptional: false,
+        askAbovePrice: false,
+      }),
     }
     const choice = proposed(await chooseForSetup(older, want, draft))
     expect(choice.proposal.alternatives).toBeUndefined()

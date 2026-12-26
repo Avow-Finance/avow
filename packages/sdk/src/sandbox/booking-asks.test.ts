@@ -106,6 +106,27 @@ describe('an order the mandate hands to a person', () => {
     expect(BigInt(sent.humanApproval?.message.nonce ?? '0')).toBe(BigInt(`0x${REQUEST}`))
   })
 
+  it('asks above a price, and books by itself at exactly that price', async () => {
+    // The order is priced at $100 and reserves $50.
+    const asks = await quotedOrder(undefined, { askAbove: dollars(100) - 1n })
+    const asked = await asks.buying.buy({
+      resume: asks.orderId,
+      pollEvery: 1,
+      onStep: (s) => s.step === 'asked' && asks.decide('approved'),
+    })
+    expect(asked.ok).toBe(true)
+    // The seller's agent says it reads such a mandate, or Avow would have refused its quote.
+    expect(asks.seen.sellerReads).toBe('1,2,3,4,5')
+    expect(asks.seen.asks).toHaveLength(1)
+    expect(asks.seen.reserves[0]).toHaveProperty('humanApproval')
+
+    chain.onLock = null
+    const alone = await quotedOrder(undefined, { askAbove: dollars(100) })
+    expect((await alone.buying.buy({ resume: alone.orderId, pollEvery: 1 })).ok).toBe(true)
+    expect(alone.seen.asks).toEqual([])
+    expect(alone.seen.reserves[0]).not.toHaveProperty('humanApproval')
+  })
+
   it('reserves nothing when they decline, and ends the order', async () => {
     const w = await quotedOrder()
     const outcome = await w.buying.buy({
