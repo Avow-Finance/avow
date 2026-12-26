@@ -84,8 +84,8 @@ export interface BargainPrices {
 
 /**
  * Where the agent opens, in a thread or in a firm quote ask before its person has a business, and
- * where it stops raising, both under the budget's unit price. A
- * seller knows this rule, so an opening at a fixed share of the budget would hand it the budget.
+ * where it stops raising, which a second firm quote ask names too, both under the budget's unit
+ * price. A seller knows this rule, so an opening at a fixed share of the budget would hand it the budget.
  * Each share is drawn within its band from `secret`, 32 random bytes only the buyer's folder holds,
  * and the want's budget and units. The same want draws the same prices every time and with every
  * seller, so asking again, listing again or comparing notes shows nothing more. The bands are

@@ -3,6 +3,7 @@ import {
   dollars,
   type FirmQuoteAnswerBody,
   type FirmQuoteAsk,
+  formatUsd,
   SERVICE_CATEGORY,
   type SellerMandate,
   type ServiceOfferVersion,
@@ -332,6 +333,118 @@ describe("the demo's want, with no business yet", () => {
     // Nothing is withdrawn before the person picks, since both are offered.
     expect(a.withdrawn).toEqual([])
     expect(choice.withdrawn).toEqual([])
+  })
+
+  describe('when a first quote is over the budget', () => {
+    /** Lists at $3 an hour, so half way from the agent's opening is over $2.08. */
+    const dear = (s: Seller, acceptAt: number): Seller => ({
+      ...s,
+      offer: { ...s.offer, unitPrice: usd(3) },
+      policy: { firmQuotes: true, acceptAt: usd(acceptAt) },
+    })
+    const { opening, last } = bargainPrices({ unitPrice: usd(3) }, want, SECRET)
+
+    /** Each ask and withdrawal in the order it went, with the wait each ask was given. */
+    function logged(sellers: readonly Seller[], asker: FirmQuoteAsker) {
+      const log: string[] = []
+      const waits: (number | undefined)[] = []
+      const nameOf = (id: string) => sellers.find((s) => s.id === id)?.name.split(' ')[0]
+      const of = new Map<string, string>()
+      return {
+        log,
+        waits,
+        asker: {
+          ...asker,
+          async ask(ask: FirmQuoteAsk, o?: { waitMs?: number }) {
+            const name = nameOf(ask.offer.supplier) ?? ''
+            log.push(`ask ${name}`)
+            waits.push(o?.waitMs)
+            const answer = await asker.ask(ask, o)
+            if (answer.kind === 'quoted') of.set(answer.askId ?? '', name)
+            return answer
+          },
+          async withdraw(askId: string): Promise<FirmQuoteWithdrawn> {
+            const done = (await asker.withdraw?.(askId)) ?? { kind: 'unavailable' as const }
+            log.push(`withdrawn ${of.get(askId)}`)
+            return done
+          },
+        } satisfies FirmQuoteAsker,
+      }
+    }
+
+    it('asks each such seller once more under the budget, its first quote withdrawn, side by side', async () => {
+      const sellers = [dear(tinderbrook, 1.9), dear(ashgrove, 1.9)]
+      const a = avow(sellers)
+      const l = logged(sellers, a.asker)
+      const choice = proposed(await chooseForSetup(deps(sellers, l.asker), want, draft))
+      expect(a.asked.map((x) => x.unitPrice)).toEqual([opening, opening, last, last])
+      // 94% to 99% of the budget's $2.08, which neither ask names.
+      expect(last).toBeGreaterThanOrEqual(usd(1.95))
+      expect(last).toBeLessThan(usd(2.08))
+      expect(a.most()).toBe(2)
+      for (const name of ['Tinderbrook', 'Ashgrove']) {
+        expect(l.log.filter((x) => x.endsWith(name))).toEqual([
+          `ask ${name}`,
+          `withdrawn ${name}`,
+          `ask ${name}`,
+        ])
+      }
+      expect(l.waits).toEqual([undefined, undefined, 10_000, 10_000])
+      expect(new Set(a.asked.map((x) => x.commitmentId)).size).toBe(4)
+      expect(new Set(a.asked.map((x) => x.salt)).size).toBe(4)
+      expect(choice.options.map((o) => o.facts.total)).toEqual([last * 192n, last * 192n])
+      expect(choice.firmQuote).toMatchObject({
+        outcome: 'agreed',
+        opening: opening * 192n,
+        again: last * 192n,
+      })
+      expect(choice.withdrawn.map((w) => w.outcome.kind)).toEqual(['withdrawn', 'withdrawn'])
+    })
+
+    it('asks no third time, and proposes no booking over the budget', async () => {
+      const sellers = [dear(tinderbrook, 2.2)]
+      const a = avow(sellers)
+      const choice = await chooseForSetup(deps(sellers, a.asker), want, draft)
+      if (choice.kind !== 'propose') throw new Error(`it was ${choice.kind}`)
+      expect(a.asked.map((x) => x.unitPrice)).toEqual([opening, last])
+      expect(choice.booked).toBeNull()
+      expect(choice.proposal.booking).toBeUndefined()
+      expect(choice.firmQuote).toMatchObject({ outcome: 'over_budget', again: last * 192n })
+      // Both quotes went back, so none is left standing for this key.
+      expect(new Set(a.withdrawn).size).toBe(2)
+      expect(relayLines(choice, want, SETUP)[0]).toContain(
+        ` and then once more at ${formatUsd(last * 192n)}, and its agent quoted $`,
+      )
+    })
+
+    it.each(['failed', 'unavailable'] as const)(
+      "doesn't ask again when the first quote's withdrawal is %s",
+      async (kind) => {
+        const sellers = [dear(tinderbrook, 1.9)]
+        const a = avow(sellers)
+        const asker: FirmQuoteAsker = {
+          ...a.asker,
+          withdraw: async () => (kind === 'failed' ? { kind, reason: null } : { kind }),
+        }
+        const choice = await chooseForSetup(deps(sellers, asker), want, draft)
+        expect(a.asked).toHaveLength(1)
+        expect(choice).toMatchObject({ booked: null, firmQuote: { outcome: 'over_budget' } })
+      },
+    )
+
+    it('withdraws a second ask nobody answered in time, and says the first quote', async () => {
+      const sellers = [dear(tinderbrook, 1.9)]
+      const a = avow(sellers)
+      const asker: FirmQuoteAsker = {
+        ...a.asker,
+        ask: async (ask) =>
+          a.asked.length === 0 ? a.asker.ask(ask) : { kind: 'no_answer', askId: 'ab'.repeat(16) },
+      }
+      const choice = await chooseForSetup(deps(sellers, asker), want, draft)
+      expect(a.withdrawn).toHaveLength(2)
+      expect(a.withdrawn[1]).toBe('ab'.repeat(16))
+      expect(choice).toMatchObject({ booked: null, firmQuote: { outcome: 'over_budget' } })
+    })
   })
 
   it('asks the seller the person named and no other, though another costs less', async () => {

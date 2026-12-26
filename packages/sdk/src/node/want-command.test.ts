@@ -516,8 +516,10 @@ describe('avow-sandbox want from a folder with no agent', () => {
       },
     )
     await expect(run).rejects.toThrow('stopped')
-    expect(fake.withdrawnAsks).toHaveLength(1)
-    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
+    // The first quote went back before the agent asked once more, and then the second.
+    expect(fake.quoteAsks).toHaveLength(2)
+    expect(fake.withdrawnAsks).toHaveLength(2)
+    expect(out.join('\n')).toContain("This agent withdrew 2 firm quotes it won't take.")
   })
 
   it('asks the seller for a firm quote on a bargain fit, and funds the booking at the price its agent signed', async () => {

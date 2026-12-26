@@ -13,6 +13,7 @@ import {
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { loadAgentItem } from '../sandbox/store.js'
+import { bargainPrices, bargainSecret } from '../sandbox/want-opening.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { folderWithAgent } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
@@ -982,6 +983,10 @@ describe('a want from an agent whose person has no business', () => {
     const opened = fake.quoteAsks[0]?.ask.unitPrice ?? 0n
     expect(opened).toBeGreaterThanOrEqual(1_550_000n)
     expect(opened).toBeLessThanOrEqual(1_660_000n)
+    // Drawn from the folder's own secret, so every seller hears the same price.
+    const secret = await bargainSecret(fileStore(join(dir, SANDBOX_DIR)))
+    const drawn = bargainPrices(listed, { maxTotal: 400_000_000n, quantity: 192 }, secret)
+    expect(opened).toBe(drawn.opening)
     expect(fake.asks).toHaveLength(1)
     const terms = fake.asks[0]?.terms as Record<string, Record<string, unknown>>
     const booking = terms.booking as Record<string, Record<string, Record<string, unknown>>>

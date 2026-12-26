@@ -115,10 +115,11 @@ import { setupWantReport, type WantTrace } from './want-report.js'
  *
  * When the best fit lists over the budget and opens its price, the agent can't open a thread yet,
  * since every move in a thread is signed by an enrolled key under a mandate. So it asks the seller
- * once for a firm quote, signed by the key the setup will enroll: the units, the moment it builds the
+ * for a firm quote, signed by the key the setup will enroll: the units, the moment it builds the
  * terms at, the commitment id and salt it fixes, and its opening price, below the listing as a
- * thread's opening is. The seller's agent answers once, with a quote at the price its bargaining
- * rule picks, signed over the exact terms hash, or a decline. When the quote's signature and terms
+ * thread's opening is. The seller's agent answers each ask once, and one whose first quote is over
+ * the budget is asked once more, at a thread's last price. Its answer is a quote at the price its
+ * bargaining rule picks, signed over the exact terms hash, or a decline. When its signature and terms
  * check, it's within the budget and the setup the booking needs stands at the quote's price, the
  * setup approves that one booking, carrying the quote, so the person approves the terms the seller
  * signed. A seller that hasn't opted in to answer such asks says nothing.
@@ -207,7 +208,15 @@ export type WantSetupChoice =
  * agent opened at, and what the seller quoted. A quote is said to be agreed only once its
  * signature and terms check, so no answer says a price no signed quote holds.
  */
-export type FirmQuoteNote =
+export type FirmQuoteNote = FirmQuoteCame & {
+  /**
+   * What the agent's second and last ask totalled, where the seller's first quote was over the
+   * budget. `opening` is always the first ask's. Absent when the agent asked once.
+   */
+  again?: bigint
+}
+
+type FirmQuoteCame =
   /** The seller's agent signed a quote within the budget, and the setup approves that booking. */
   | { outcome: 'agreed'; opening: bigint; agreed: bigint; unitPrice: bigint }
   /** The seller declined, with a reason its buyer may hear. */
@@ -237,7 +246,7 @@ export interface WantSetupDeps {
   /** 32 random bytes, for the booking's commitment id and salt. */
   random?: () => Hex
   /**
-   * Asks a seller once for a firm quote, signed by the key the setup enrolls. Left out, a fit the
+   * Asks a seller for a firm quote, signed by the key the setup enrolls. Left out, a fit the
    * agent bargains for asks nothing and its setup approves no booking.
    */
   firmQuote?: () => Promise<FirmQuoteAsker>
@@ -577,8 +586,8 @@ function keepingQuotes(asker: FirmQuoteAsker, held: HeldQuotes): FirmQuoteAsker 
   return {
     buyerKey: asker.buyerKey,
     factory: asker.factory,
-    async ask(ask) {
-      const answer = await asker.ask(ask)
+    async ask(ask, how) {
+      const answer = await asker.ask(ask, how)
       if (answer.kind === 'quoted' && answer.askId !== undefined) {
         held.standing.push({ askId: answer.askId, supplier: ask.offer.supplier })
       }
@@ -684,7 +693,8 @@ async function choose(
     }
     options.push(wantOption({ candidate, booked, buyer, firmQuote: null, askId: null }))
   }
-  // Every seller the agent bargains with is asked at once, each under its own commitment and salt.
+  // Every seller the agent bargains with is asked at once, each under its own commitment and salt,
+  // and one whose quote is over the budget is asked again beside the others, waiting on none of them.
   const asker = deps.firmQuote && toBargain.length > 0 ? await deps.firmQuote() : null
   const bargains = await allSettled(
     toBargain.map(async (candidate) => ({
@@ -695,6 +705,8 @@ async function choose(
     })),
   )
   const unoffered: { askId: string | null; supplier: string }[] = []
+  /** The first quotes withdrawn to ask again. */
+  const before = bargains.flatMap(({ quoted }) => quoted?.withdrawn ?? [])
   for (const { candidate, quoted } of bargains) {
     if (quoted?.booked) {
       options.push(
@@ -713,7 +725,7 @@ async function choose(
   }
   const asks = bargains.map(({ candidate, quoted }) => ({ candidate, note: quoted?.note ?? null }))
   if (options.length === 0) {
-    const withdrawn = await withdrawOptions(asker, unoffered)
+    const withdrawn = [...before, ...(await withdrawOptions(asker, unoffered))]
     const [first] = bargains
     if (!first) {
       // Every fit was passed over for a ceiling, so a problem was kept for the best of them.
@@ -757,12 +769,15 @@ async function choose(
   const others = offered.slice(1)
   // Every option the setup doesn't carry is withdrawn now, and the ones it carries once the person
   // picks.
-  const withdrawn = await withdrawOptions(asker, [
-    ...unoffered,
-    ...options
-      .filter((o) => !offered.includes(o))
-      .map((o) => ({ askId: o.askId, supplier: o.candidate.version.supplier })),
-  ])
+  const withdrawn = [
+    ...before,
+    ...(await withdrawOptions(asker, [
+      ...unoffered,
+      ...options
+        .filter((o) => !offered.includes(o))
+        .map((o) => ({ askId: o.askId, supplier: o.candidate.version.supplier })),
+    ])),
+  ]
   const budget = choices.budget
     ? await offeredBudget(deps, want, offered, {
         ceilings,
@@ -837,31 +852,84 @@ type QuotedSetup =
   | { note: FirmQuoteNote; booked: BookedWant; buyer: SetupBuyer; askId: string | null }
   | { note: FirmQuoteNote; booked?: undefined; askId: string | null }
 
+/** What asking one seller for a firm quote reads. */
+interface QuotedSetupAsk {
+  want: Want
+  candidate: WantCandidate
+  now: bigint
+  settlement: ServiceSettlement
+  ceilings: SetupCeilings
+  asked: SetupAsked
+}
+
+/** How long the agent waits on a seller's answer to its second ask, since its person waits too. */
+export const FIRM_QUOTE_AGAIN_WAIT_MS = 10_000
+
 /**
- * Asks the seller of a fit the agent bargains for once for a firm quote, and builds the setup's one
- * booking from the quote when it checks: its signature by the seller's registered signing key under
- * the factory, its terms against the booking with `firmQuoteProblem` through `setupTermsProblem`,
- * a price within the budget, and the setup the booking needs within the ceilings. Otherwise it
- * answers with what came of asking, and the want falls back to a setup that approves no booking.
+ * Asks the seller of a fit the agent bargains for where a thread opens, and once more, at the last
+ * price a thread names, when its first quote checks and is over the budget. Both prices come from
+ * `bargainPrices`, so neither names the budget. The first quote is withdrawn before the second ask
+ * goes, so the seller never holds two of them, and where Avow didn't take that withdrawal there's no
+ * second ask. There's never a third. `withdrawn` says what came of the first quote's withdrawal.
  */
 async function quotedSetup(
   deps: WantSetupDeps,
   asker: FirmQuoteAsker,
-  o: {
-    want: Want
-    candidate: WantCandidate
-    now: bigint
-    settlement: ServiceSettlement
-    ceilings: SetupCeilings
-    asked: SetupAsked
-  },
+  o: QuotedSetupAsk,
+): Promise<QuotedSetup & { withdrawn: WantWithdrawal[] }> {
+  const { want } = o
+  const base = o.candidate.version
+  // Asked where a thread opens, under the budget at any listing, so no seller is shown the budget.
+  const secret = await (deps.bargainSecret?.() ?? randomBytes())
+  const { opening, last } = bargainPrices(base, want, secret)
+  const first = await askedSetup(deps, asker, o, { unitPrice: opening })
+  const { note, askId } = first
+  // A budget of a few steps can round the last price onto the opening or the budget itself.
+  const raises = last > opening && last < budgetUnitPrice(base, want)
+  // A first ask the seller never answered is left to lapse, as it holds no quote.
+  if (note.outcome === 'no_answer') return { note, askId: null, withdrawn: [] }
+  if (note.outcome !== 'over_budget' || askId === null || !raises)
+    return { ...first, withdrawn: [] }
+  const withdrawn = await withdrawOptions(asker, [{ askId, supplier: base.supplier }])
+  if (withdrawn[0]?.outcome.kind !== 'withdrawn') return { note, askId: null, withdrawn }
+  const second = await askedSetup(
+    deps,
+    asker,
+    { ...o, now: deps.clock() },
+    { unitPrice: last, waitMs: FIRM_QUOTE_AGAIN_WAIT_MS },
+  )
+  const again = second.note.opening
+  if (second.booked) {
+    return { ...second, note: { ...second.note, opening: note.opening, again }, withdrawn }
+  }
+  // One the seller hasn't answered would keep its place, and nothing of it was ever quoted.
+  if (second.note.outcome === 'no_answer' && second.askId !== null) {
+    await withdrawOptions(asker, [{ askId: second.askId, supplier: base.supplier }])
+  }
+  const quoted = second.note.outcome === 'over_budget' ? second.note.quoted : note.quoted
+  return {
+    note: { ...note, quoted, again },
+    askId: second.note.outcome === 'no_answer' ? null : second.askId,
+    withdrawn,
+  }
+}
+
+/**
+ * Asks once at `unitPrice`, and builds the setup's one booking from the quote when it checks: its
+ * signature by the seller's registered signing key under the factory, its terms against the booking
+ * with `firmQuoteProblem` through `setupTermsProblem`, a price within the budget, and the setup the
+ * booking needs within the ceilings. Otherwise it answers with what came of asking, and the want
+ * falls back to a setup that approves no booking.
+ */
+async function askedSetup(
+  deps: WantSetupDeps,
+  asker: FirmQuoteAsker,
+  o: QuotedSetupAsk,
+  { unitPrice, waitMs }: { unitPrice: bigint; waitMs?: number },
 ): Promise<QuotedSetup> {
   const { want, candidate, now } = o
   const base = candidate.version
   const random = deps.random ?? randomBytes
-  // Asked where a thread opens, under the budget at any listing, so no seller is shown the budget.
-  const secret = await (deps.bargainSecret?.() ?? randomBytes())
-  const unitPrice = bargainPrices(base, want, secret).opening
   const opening = offerQuote(
     proposedVersion(base, { unitPrice, leadTime: base.rules.leadTime }),
     want.quantity,
@@ -875,10 +943,11 @@ async function quotedSetup(
     commitmentId: random(),
     salt: deps.random ? random() : newSalt(),
   }
-  const answer = await asker.ask(ask)
+  const answer = await asker.ask(ask, waitMs === undefined ? {} : { waitMs })
   // The seller answers after a wait, so the quote is checked on the clock as it reads now.
   const answeredAt = deps.clock()
-  const askId = answer.kind === 'quoted' ? (answer.askId ?? null) : null
+  const askId =
+    answer.kind === 'quoted' || answer.kind === 'no_answer' ? (answer.askId ?? null) : null
   if (answer.kind === 'unavailable') return { note: { outcome: 'unavailable', opening }, askId }
   if (answer.kind === 'not_answering') {
     return { note: { outcome: 'not_answering', opening }, askId }

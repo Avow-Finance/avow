@@ -18,8 +18,8 @@ import { openRequestKey } from './connect.js'
 import { pauseUnlessTold } from './told.js'
 
 /**
- * How a buying agent whose person has no business yet asks a seller once for a firm quote, and
- * hears its one answer. The ask is signed by the key the setup will enroll, under the factory,
+ * How a buying agent whose person has no business yet asks a seller for a firm quote, and hears its
+ * one answer to each ask. The ask is signed by the key the setup will enroll, under the factory,
  * since no lock is the agent's yet. Avow carries the ask to the seller and its answer back, and the
  * agent reads the answer it gets as data until it checks the quote's signature and terms itself.
  */
@@ -36,9 +36,9 @@ export type FirmQuoteOutcome =
   | { kind: 'declined'; reason: DeclineReason }
   /**
    * The seller didn't answer before the agent stopped waiting, the ask lapsed unanswered, or Avow
-   * gave no definite answer to a request.
+   * gave no definite answer to a request. `askId` names an ask that may still wait on the seller.
    */
-  | { kind: 'no_answer' }
+  | { kind: 'no_answer'; askId?: string }
   /**
    * Avow refused the ask, or a read of it, with this reason, such as an offer version it doesn't
    * list or a limit on asks, so no seller saw it.
@@ -61,7 +61,8 @@ export interface FirmQuoteAsker {
   buyerKey: Address
   /** The chain and factory a quote signs under. */
   factory: AvowDomain
-  ask(ask: FirmQuoteAsk): Promise<FirmQuoteOutcome>
+  /** Asks, and waits for the answer for `waitMs`, or as long as the asker does by itself. */
+  ask(ask: FirmQuoteAsk, o?: { waitMs?: number }): Promise<FirmQuoteOutcome>
   /**
    * Withdraws one ask this key made, with the buyer's withdrawal, so its seller's quote stops
    * standing. Left out, the asker withdraws nothing, and every ask is left to lapse.
@@ -119,12 +120,12 @@ export function sandboxFirmQuoteAsker(o: {
   // A quote signs under the factory whoever asks for it, and only the request names the lock.
   const domain = o.lock === undefined ? factory : { ...factory, verifyingContract: o.lock }
   const sleep = o.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)))
-  const waitMs = o.waitMs ?? FIRM_QUOTE_WAIT_MS
+  const longest = o.waitMs ?? FIRM_QUOTE_WAIT_MS
   const every = o.every ?? 2_000
   return {
     buyerKey: key.address,
     factory,
-    async ask(ask) {
+    async ask(ask, { waitMs = longest } = {}) {
       let standing: FirmQuoteAskStanding
       try {
         standing = await send({
@@ -174,7 +175,9 @@ export function sandboxFirmQuoteAsker(o: {
         return { kind: 'quoted', quote: answer.quote, askId: standing.id }
       }
       if (answer.kind === 'declined') return { kind: 'declined', reason: answer.reason }
-      return { kind: 'no_answer' }
+      return answer.kind === 'waiting'
+        ? { kind: 'no_answer', askId: standing.id }
+        : { kind: 'no_answer' }
     },
     async withdraw(askId) {
       try {
