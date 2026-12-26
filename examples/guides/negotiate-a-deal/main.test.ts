@@ -18,11 +18,11 @@ vi.mock('@avow-finance/sdk', async (original) => ({
 const move = (side: 'buyer' | 'supplier', kind: string, unitPrice: bigint) => ({
   move: { side, kind, unitPrice, quantity: 192, leadTime: h100.rules.leadTime },
 })
-/** The thread as the guide tells it: an opening at $1.76, a counter at $2.00, and an acceptance. */
+/** The thread as the guide tells it: an opening at $1.62, a counter at $2.00, and an acceptance. */
 const thread = {
   base: h100,
   moves: [
-    move('buyer', 'propose', 1_760_000n),
+    move('buyer', 'propose', 1_620_000n),
     move('supplier', 'counter', 2_000_000n),
     move('buyer', 'accept', 2_000_000n),
   ],
@@ -56,7 +56,7 @@ describe('the negotiate a price guide', () => {
     ])
     expect(ran.lines).toEqual([
       'Tinderbrook Compute (test business) asked $422.40.',
-      'The buyer proposed $337.92 in all.',
+      'The buyer proposed $311.04 in all.',
       'The supplier countered with $384 in all.',
       'The buyer accepted $384 in all.',
       'The seller accepted on your lock, so the commitment stands.',
