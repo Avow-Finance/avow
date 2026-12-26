@@ -34,6 +34,7 @@ import {
   setupBusinessNeeded,
   setupLinkWaitsSentence,
 } from '../sandbox/setup-request.js'
+import { setupNameWords } from '../sandbox/setup-words.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { momentWords, nearMomentWords } from '../sandbox/time-words.js'
@@ -130,7 +131,7 @@ export const WANT_SETUP_PROPERTIES = {
   business_name: {
     type: 'string',
     description:
-      "Only when your person told you it, and has no Avow business yet: the business's name exactly as they said it, on one line of plain text. Otherwise leave it out, never ask for it first and never make one up, since the setup page offers a name",
+      "Only when your person told you it, and has no Avow business yet: the business's name exactly as they said it, on one line of plain text. Otherwise leave it out, never ask for it first and never make one up, since your person can choose it on the setup page",
   },
   country: {
     type: 'string',
@@ -338,8 +339,8 @@ interface SetupLink {
 
 /** What `setupFactLines` reads of the setup, as Avow took it, so its words match the page. */
 interface SetupShown {
-  /** What the setup page calls the business. */
-  businessName: string
+  /** The name `shownSetupName` gives, or null where the person chooses it on the setup page. */
+  businessName: string | null
   /** The budget the setup offers beside its booking. */
   budget: SetupBudget | null
 }
@@ -421,7 +422,7 @@ export function setupFactLines(
 ): string[] {
   const { proposal, candidate, options, booked } = choice
   const until = momentWords(proposal.buyer.expiry, want.offsetMinutes)
-  const sets = `One approval with a new passkey sets up ${quotedText(s.businessName)} and lets ${agentAloud(proposal.label)} commit`
+  const sets = `One approval with a new passkey sets up ${setupNameWords(s.businessName)} and lets ${agentAloud(proposal.label)} commit`
   if (!booked) {
     return [
       candidateWords(candidate, want),

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { quotedText, setupBusinessName } from '@avow-finance/spec'
+import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
 import {
@@ -14,6 +14,7 @@ import {
   setupLinkWaitsSentence,
   setupMoved,
 } from '../sandbox/setup-request.js'
+import { setupNameWords, shownSetupName } from '../sandbox/setup-words.js'
 import type { SandboxStore } from '../sandbox/store.js'
 import { momentWords } from '../sandbox/time-words.js'
 import { withdrawnWords, withWords } from '../sandbox/want-options.js'
@@ -79,7 +80,7 @@ export function standingLines(s: SetupStanding, offsetMinutes?: number): string[
   if (setupMoved(r)) return [`${MOVED} Run set-up to wait for its administrator's approval.`]
   if (r.status.state === 'waiting') {
     return [
-      `The setup of ${quotedText(setupBusinessName(r))} waits for your person until ${momentWords(r.expiresAt, offsetMinutes)}.`,
+      `The setup of ${setupNameWords(shownSetupName(r))} waits for your person until ${momentWords(r.expiresAt, offsetMinutes)}.`,
       `  Pairing code  ${s.pairingCode}`,
       `  ${s.link}`,
     ]

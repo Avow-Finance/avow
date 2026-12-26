@@ -4,6 +4,7 @@ import {
   type Mandate,
   NO_SETUP_CEILINGS,
   SANDBOX_PATHS,
+  type SetupBooking,
   termsHash,
   termsRows,
   testnetDemoTerms,
@@ -554,7 +555,7 @@ describe('asking for several changes to a mandate at once', () => {
 })
 
 describe('the card of a setup', () => {
-  const setup = (business: { legalName?: string; country?: string }) =>
+  const setup = (business: { legalName?: string; country?: string }, booking?: SetupBooking) =>
     changeWords({
       id: ID,
       kind: 'setup',
@@ -562,6 +563,7 @@ describe('the card of a setup', () => {
       agentKey: `0x${'11'.repeat(20)}`,
       terms: {
         business,
+        ...(booking ? { booking } : {}),
         label: 'Research agent',
         chainId: 42431,
         buyer: {
@@ -599,7 +601,8 @@ describe('the card of a setup', () => {
   })
 
   it("never shows a name or country the person didn't give as theirs", () => {
-    const words = setup({})
+    // Only the name differs, so the booking's own terms aren't read here.
+    const words = setup({}, {} as SetupBooking)
     expect(words.title).toBe('Set up "Test business ABAB"')
     expect(words.rows.slice(0, 2)).toEqual([
       {
@@ -608,5 +611,15 @@ describe('the card of a setup', () => {
       },
       { label: 'Country', value: 'Not given, so the setup page reads it from the browser' },
     ])
+  })
+
+  it('names no business for a setup with no booking, whose person chooses the name on its page', () => {
+    const words = setup({})
+    expect(words.title).toBe('Set up a new business')
+    expect(words.rows[0]).toEqual({
+      label: "Business's name",
+      value: "Not given, so it's chosen on the setup page",
+    })
+    expect(JSON.stringify(words)).not.toContain('Test business')
   })
 })

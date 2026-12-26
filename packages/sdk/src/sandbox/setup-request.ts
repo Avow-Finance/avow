@@ -10,7 +10,6 @@ import {
   parseApprovalRequest,
   parseSetupCeilings,
   parseSetupChoices,
-  quotedText,
   type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
@@ -37,7 +36,6 @@ import {
   setupBookingAnswerJson,
   setupBookingRefreshesFit,
   setupBusinessMissing,
-  setupBusinessName,
   setupCeilingProblem,
   setupCountryProblem,
   setupHash,
@@ -62,6 +60,7 @@ import {
 } from './connect.js'
 import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
+import { setupNameWords, shownSetupName } from './setup-words.js'
 import {
   type AgentItem,
   loadAgentItem,
@@ -108,7 +107,8 @@ export const setupLink = (requestId: string, consoleUrl: string = SANDBOX_CONSOL
 export interface SetupProposal {
   /**
    * The business's name and country as the person gave them. Leave out either one they didn't give,
-   * and never fill it in: the setup page then offers a name and reads the country from the browser.
+   * and never fill it in: the person then chooses the name on the setup page. The page offers one
+   * where the setup carries a booking, and it always reads the country from the browser.
    * A deployment whose setup choices don't say `businessOptional` needs both, and so does a
    * proposal with a seller's mandate, or `setUpAvow` throws `SetupBusinessNeeded`.
    */
@@ -176,8 +176,11 @@ export type SetupEvent =
       requestId: string
       agentKey: Address
       pairingCode: string
-      /** What the setup page calls the business: the name drafted, or the page's default. */
-      businessName: string
+      /**
+       * The name drafted, or the one the setup page offers where the setup carries a booking. Null
+       * where nobody drafted one for a setup with no booking, whose person chooses it on the page.
+       */
+      businessName: string | null
       label: string
       link: string
       expiresAt: bigint
@@ -298,7 +301,9 @@ export class SetupStillOpen extends Error {
     const setup = asked
       ? `Your person's earlier ask, for ${askedReading(asked, offsetMinutes)},`
       : `An earlier setup from this agent, for ${booking ? 'one booking' : 'a budget'},`
-    const business = quotedText(setupBusinessName(request))
+    // Once it's approved, the name in force is the one the person signed, which may not be the page's.
+    const { legalName } = request.terms.business
+    const business = setupNameWords(waits ? shownSetupName(request) : (legalName ?? null))
     super(
       waits
         ? `${setup} is still open, setting up ${business}, so nothing was sent for this one. To approve that one, your person opens ${link} and checks it shows pairing code ${pairingCode}. The link grants nothing by itself. It ends at ${momentWords(request.expiresAt, offsetMinutes)} if nobody approves it.`
@@ -948,7 +953,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     requestId: request.id,
     agentKey: client.agentKey,
     pairingCode: asked.pairingCode,
-    businessName: setupBusinessName(request),
+    businessName: shownSetupName(request),
     label: request.terms.label,
     link: asked.link,
     expiresAt: request.expiresAt,

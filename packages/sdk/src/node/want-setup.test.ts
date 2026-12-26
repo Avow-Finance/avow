@@ -262,6 +262,12 @@ describe('what the model hears beside those lines', () => {
     expect(facts).toContain('move at most $1,000 a day')
     expect(facts).toContain('The agreed price is due 7 days after the delivery deadline')
   })
+
+  it('names no business where the person chooses the name on the setup page', () => {
+    const unnamed = { ...SETUP, businessName: null }
+    const facts = setupFactLines(choiceFor(listed, true, true), want, unnamed).join(' ')
+    expect(facts).toContain('sets up a new business and lets')
+  })
 })
 
 const COUNTS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight']

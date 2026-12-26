@@ -27,7 +27,7 @@ export const SETUP_INPUT_SHAPE = {
     businessName: {
       type: 'string',
       description:
-        "Only when your person told you it: the business's name exactly as they said it, on one line of plain text. Otherwise leave it out, never ask for it first and never make one up, since the setup page offers a name. A setup with a seller needs it",
+        "Only when your person told you it: the business's name exactly as they said it, on one line of plain text. Otherwise leave it out, never ask for it first and never make one up, since your person can choose it on the setup page. A setup with a seller needs it",
     },
     country: {
       type: 'string',

@@ -47,13 +47,16 @@ const input = {
 }
 
 /** Avow holding one setup that waits, as long as the test runs. */
-function waitingAvow() {
+function waitingAvow(o: { businessOptional?: true } = {}) {
   const asks: unknown[] = []
   let request: Record<string, unknown> | null = null
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
     if (path === '/config.json') {
       return json(JSON.parse(new TextDecoder().decode(encodeApiBody(deployment))))
+    }
+    if (o.businessOptional && path === SANDBOX_PATHS.setupChoices) {
+      return json({ budget: false, businessOptional: true })
     }
     if (new URL(String(input)).origin === new URL(supplier.url).origin && path === '/profile') {
       const someone = () => privateKeyToAccount(generatePrivateKey()).address
@@ -296,6 +299,21 @@ describe('the setup tools', () => {
       'setup_status',
       'cancel_setup',
     ])
+  })
+
+  it('name no business for a budget whose person gave none, and say where they choose it', async () => {
+    const { businessName: _, country: __, ...unnamed } = input
+    const avow = waitingAvow({ businessOptional: true })
+    const tools = setupTools({ store: memoryStore(), fetch: avow.fetch })
+    const started = await tools.call('set_up_avow', unnamed)
+    const read = await tools.call('setup_status', {})
+    for (const answer of [started, read]) {
+      expect(answer.structured).toMatchObject({ at: 'waiting', businessName: null })
+      expect(answer.text).toContain('Proposed setting up a new business, with this agent as')
+      expect(answer.text).toContain('Your person can choose its name on the setup page.')
+      expect(answer.text).not.toMatch(/Test business/)
+    }
+    await tools.call('cancel_setup', {})
   })
 
   it('answer with one link and the pairing code, keep waiting, and never hand out the key', async () => {
