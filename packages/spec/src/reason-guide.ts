@@ -681,6 +681,30 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       "The want gave `pick`, and the person's words in `asked_in_words` don't plainly say to pick that way, such as the cheapest or the soonest. The person won't choose between sellers for this want, as when the agent holds authority and books alone, so nothing was booked, sent or kept. Where the setup page shows the person the bookings to choose from, the want goes on without the pick, and its answer says so.",
     next: 'Leave `pick` out unless your person said how to pick, and when they did, put their own words for it in `asked_in_words`, such as "just get the cheapest".',
   },
+  'want.seller_unsaid': {
+    area: 'want',
+    happened:
+      'The want named a seller that isn\'t in the person\'s words, or the words said "from" someone and the want named no seller. Nothing was booked or sent.',
+    next: 'When your person named who to buy from, give that name as `seller` and keep it in `asked_in_words` as they said it. When they named nobody, leave `seller` out and say the request without "from".',
+  },
+  'want.seller_unclear': {
+    area: 'want',
+    happened:
+      "More than one seller could be the one the person named, or none has that name exactly and the refusal lists the closest. A name is each business's own words, and two can share one. Nothing was booked or sent.",
+    next: 'Ask your person which of the listed sellers they mean and never choose for them. Then call `want` again with that business ID as `seller`, and say from that ID in `asked_in_words`.',
+  },
+  'want.seller_unfound': {
+    area: 'want',
+    happened:
+      'The agent sees no seller by the name the person gave with anything for sale. Nothing was booked or sent, and no other seller was booked instead.',
+    next: "Check the name with your person. Without their yes, don't buy from another seller.",
+  },
+  'want.seller_no_fit': {
+    area: 'want',
+    happened:
+      'The seller the person named lists nothing that fits the units, the delivery or the total. Nothing was booked or sent, and no other seller was booked instead.',
+    next: "Tell your person what that seller lists, as the refusal says it, and ask what to change. Without their yes, don't buy from another seller.",
+  },
   'order.supplier_mismatch': {
     area: 'booking',
     happened:

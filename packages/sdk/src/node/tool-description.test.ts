@@ -191,6 +191,7 @@ describe('the texts a model reads on a first run', () => {
       'want: ask your person only for a field their sentence leaves out.',
       "want: ask your person how long or how many when you can't tell.",
       'want: ask your person for exactly the fields it names and call want again with them.',
+      'want: ask your person which, then give the business ID they chose here and in asked_in_words.',
       "set_up_avow: ask your person for the ones they haven't told you.",
       'set_up_avow: take every limit from your person or the task, never a guess.',
       'test_sellers: ask your person with request_change to name it.',

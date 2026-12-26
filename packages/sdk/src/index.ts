@@ -307,6 +307,7 @@ export {
   WantWordsRefused,
 } from './sandbox/want-quantity.js'
 export { wantReading } from './sandbox/want-reading.js'
+export type { SellerFacts } from './sandbox/want-seller.js'
 export {
   bargainSetupBuyer,
   chooseForSetup,

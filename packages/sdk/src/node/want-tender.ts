@@ -199,6 +199,7 @@ export function wantTenderTool(deps: WantTenderToolDeps) {
     quantity: args.quantity,
     deliver_by: args.deliver_by,
     max_total: args.max_total,
+    seller: args.seller,
   })
 
   async function post(args: Record<string, unknown>): Promise<ToolAnswer> {
