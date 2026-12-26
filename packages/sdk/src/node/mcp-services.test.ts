@@ -993,7 +993,7 @@ describe("the MCP server's tools for services", () => {
       reserved: 50,
       supplier: SELLER,
     })
-    state = held(request, 'reserved', { ...kept, acceptedIn: null })
+    state = held(request, 'reserved', kept)
     const awaited = await buyer.call('order', { order: request.orderId })
     expect(awaited.text).toMatch(/^\*\*Not booked yet\.\*\* \$50 is held with /)
     now = quote.terms.subject.delivery.by
