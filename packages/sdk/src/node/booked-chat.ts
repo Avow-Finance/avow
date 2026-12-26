@@ -96,7 +96,7 @@ function cancelWords(c: CancellationTerms, now: bigint, near: Near): string {
   const most = c.charges.reduce((top, { most }) => (most > top ? most : top), 0n)
   const charge = `the seller can charge up to ${usdCents(most)}`
   if (now >= c.freeCancelBy) {
-    return `Free cancelling ended at ${near(c.freeCancelBy)}${most > 0n ? `, and ${charge} if you cancel now` : ''}.`
+    return `Free cancelling is over${most > 0n ? `, and ${charge} if you cancel now` : ''}.`
   }
   return `You can cancel free in Avow's console until ${near(c.freeCancelBy)}${most > 0n ? `, and after that ${charge}` : ''}.`
 }

@@ -966,7 +966,13 @@ describe("the MCP server's tools for services", () => {
     const reads = avow((path) => {
       if (path === SANDBOX_PATHS.serviceOrder(request.orderId)) return json(state)
       return path === SANDBOX_PATHS.supplier(SELLER)
-        ? json({ businessId: SELLER, account, payee: account, signingKey: account, name: 'Words Co' })
+        ? json({
+            businessId: SELLER,
+            account,
+            payee: account,
+            signingKey: account,
+            name: 'Words Co',
+          })
         : null
     })
     let now = BigInt(builtAt) + 60n
@@ -974,11 +980,19 @@ describe("the MCP server's tools for services", () => {
     const booked = await buyer.call('order', { order: request.orderId })
     const lines = booked.text.split('\n\n')
     expect(lines).toHaveLength(5)
-    expect(lines[0]).toBe('**Booked with sandbox business "Words Co", which no check has verified.**')
-    expect(lines[1]).toMatch(/^2 units of "Transcript", \$100\. Delivery is by .+ tomorrow \(UTC\)\.$/)
-    expect(lines[2]).toMatch(/^\$50 is held until .+ up to \$50\.$/)
+    expect(lines[0]).toBe(
+      '**Booked with sandbox business "Words Co", which no check has verified.**',
+    )
+    expect(lines[1]).toMatch(
+      /^2 units of "Transcript", \$100\. Delivery is by .+ tomorrow \(UTC\)\.$/,
+    )
+    expect(lines[2]).toMatch(/^\$50 is held until .+\. Free cancelling is over, and the seller can charge up to \$50 if you cancel now\.$/)
     expect(lines[4]).toContain('commitments reads the lock now')
-    expect(booked.structured).toMatchObject({ acceptance: 'accepted', reserved: 50, supplier: SELLER })
+    expect(booked.structured).toMatchObject({
+      acceptance: 'accepted',
+      reserved: 50,
+      supplier: SELLER,
+    })
     state = held(request, 'reserved', { ...kept, acceptedIn: null })
     const awaited = await buyer.call('order', { order: request.orderId })
     expect(awaited.text).toMatch(/^\*\*Not booked yet\.\*\* \$50 is held with /)

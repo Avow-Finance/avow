@@ -270,7 +270,9 @@ describe('a booking made from what a person typed', () => {
       expect(lead).toMatch(
         /^\*\*Not booked yet\.\*\* \$192 is held with Avow's demo GPU supplier \(test business\)\. The seller has until .+ to accept\.$/,
       )
-      expect(what).toMatch(/^4 H100 for [\d.]+ hours, \$[\d.]+\. It starts at 6:00 pm .+\(UTC\+9\)\.$/)
+      expect(what).toMatch(
+        /^4 H100 for [\d.]+ hours, \$[\d.]+\. It starts at 6:00 pm .+\(UTC\+9\)\.$/,
+      )
       expect(held).toMatch(/^\$192 is held until /)
       expect(links).toBe(`[Receipt](${funded.receipt}) · [Stop this agent](${funded.stop})`)
       expect(rest).toContain('Booked option 2 as your person confirmed.')
