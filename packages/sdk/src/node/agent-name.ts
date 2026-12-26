@@ -36,10 +36,13 @@ const PASSED_ON = /^local-agent-mode-./
 export const passesOnChats = (client: string | null): boolean =>
   client !== null && PASSED_ON.test(client.trim().toLowerCase())
 
-/** The name a person knows a client by, or null for a client this doesn't know. */
+/**
+ * The name a person knows a client by, or null for a client this doesn't know. One that passes on
+ * chats goes by Claude, since the person may be on a phone or in a browser and see no Claude Desktop.
+ */
 export function knownClient(client: string | null): string | null {
   if (client === null) return null
-  if (passesOnChats(client)) return 'Claude Desktop'
+  if (passesOnChats(client)) return 'Claude'
   const key = client.trim().toLowerCase()
   return Object.hasOwn(KNOWN_CLIENTS, key) ? (KNOWN_CLIENTS[key] ?? null) : null
 }

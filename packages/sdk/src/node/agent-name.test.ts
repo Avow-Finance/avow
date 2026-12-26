@@ -7,7 +7,7 @@ describe('the name of an agent nobody named', () => {
     expect(unnamedAgentIn('claude-code')).toBe('Claude Code')
     expect(unnamedAgentIn('Visual Studio Code')).toBe('VS Code')
     expect(unnamedAgentIn('cursor-vscode')).toBe('Cursor')
-    expect(unnamedAgentIn('local-agent-mode-avow-sandbox')).toBe('Claude Desktop')
+    expect(unnamedAgentIn('local-agent-mode-avow-sandbox')).toBe('Claude')
   })
 
   it('is "your agent" for a client it does not know, a terminal, or a name off the table', () => {

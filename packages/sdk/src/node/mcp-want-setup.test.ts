@@ -357,6 +357,27 @@ describe('a want from an agent whose person has no business', () => {
     fake.end()
   })
 
+  it('asks as Claude for a chat Claude Desktop passes on, on the page and in the chat', async () => {
+    const fake = avow()
+    const agent = mcpAgent(mkdtempSync(join(tmpdir(), 'avow-mcp-want-')), {
+      fetch: fake.fetch,
+      pollEvery: 20,
+      client: () => 'local-agent-mode-avow-sandbox',
+    })
+    const asked = await agent.call('want', {
+      what: 'H100 hour',
+      quantity: 192,
+      deliver_by: by(),
+      max_total: 400,
+      asked_in_words: WORDS,
+      business_name: 'Zushi Labs',
+      country: 'JP',
+    })
+    expect(asked.isError, asked.text).toBe(false)
+    expect(fake.asks[0]?.terms).toMatchObject({ label: 'Claude' })
+    agent.stop()
+  })
+
   it('opens the page it just asked for on this computer, and books the moment the approval lands', {
     timeout: 20_000,
   }, async () => {
