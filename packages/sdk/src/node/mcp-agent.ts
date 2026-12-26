@@ -1533,6 +1533,7 @@ export function mcpAgentOn(host: McpHost) {
     },
     carryOn: (orderId) => order({ order: orderId }),
     carryBooking,
+    afterReserve,
     screen,
     askLead,
   })
@@ -1557,9 +1558,31 @@ export function mcpAgentOn(host: McpHost) {
       (r) => r.proposal.move.commitmentId.toLowerCase() === id,
     )
     if (thread) return threadTools.negotiate({ order: thread.orderId })
+    const after = await afterReserve(requestId)
+    if (after) return after
     return {
       text: `The order this request asked about is over, so there's nothing to carry on. Call commitments to hear what this agent booked.`,
       structured: { status: 'ended', request: requestId },
+      isError: false,
+    }
+  }
+
+  /**
+   * What became of a booking whose approval Avow already took for its reserve, read from the
+   * purchase and the lock, or null for a request Avow approved no reserve on. The folder lets the
+   * booking go once its order ends, so Avow's own copy of the request names it.
+   */
+  async function afterReserve(requestId: string): Promise<ToolAnswer | null> {
+    const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
+    const { request } = await agentRequest(requestId, calls)
+    if (request.kind !== 'booking' || request.status.state !== 'active') return null
+    const mine = await services()
+    const purchase = await mine.purchaseId(request.terms.commitmentId)
+    const at = purchase === null ? null : await mine.purchaseAt(purchase)
+    if (at?.standing) throw new AlreadyBought(at.standing, clock(), null)
+    return {
+      text: `Avow already approved the reserve this request asked for, so nothing new was sent. Call commitments to hear where that booking stands.`,
+      structured: { status: 'already_used', request: requestId },
       isError: false,
     }
   }

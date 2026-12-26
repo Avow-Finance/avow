@@ -196,7 +196,7 @@ If your person opens the link after a quoted booking's ten minutes, the page ask
 
 A seller answers these asks only when its developer opts in, so most sellers never answer and the agent falls back. From code, `sandboxFirmQuoteAsker` reports the same split before the setup reads it, as `quoted`, `declined`, `refused`, `unusable`, `not_answering`, `no_answer` and `unavailable`. A firm quote reserves nothing and holds none of the seller's capacity, and it stands no longer than the booking can be approved, ten minutes from when the terms were built. It is no commitment. Once the setup lands, the agent orders exactly that booking, and the seller's agent quotes the order only on a firm quote it signed and kept, with its seller's mandate checked again against the buyer it now knows.
 
-An agent that has a business asks for a firm quote only when its mandate hands the fit to a person, so the price stands while they decide. [A price held while the person decides](/docs/reference/approval-requests#a-price-held-while-the-person-decides) describes it.
+An agent that has a business asks for a firm quote only when its mandate hands the fit to a person, so the price stands while they decide. [A price held while the person decides](/docs/reference/approval-requests#a-price-held-while-the-person-decides) describes it. Testnet doesn't carry it yet.
 
 Avow takes an ask only on an offer version it lists as its item's current version for that seller, and refuses any other as `offer.unknown`, which the agent reports as `ask_refused`.
 
