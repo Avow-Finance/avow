@@ -39,6 +39,13 @@ import { timeUnitOf } from './want-numbers.js'
 import { budgetVersion, openingPrice, opensPrice } from './want-opening.js'
 import { pickOf, type WantPick, type WantPickedHow } from './want-pick.js'
 import { readAskedQuantity, soldByOf, WantWordsRefused } from './want-quantity.js'
+import {
+  type SeenSeller,
+  sellerFitsNothing,
+  sellerWordsProblem,
+  settleSeller,
+  type UnseenSellers,
+} from './want-seller.js'
 
 /**
  * A want: what a person asked their agent for in one sentence, such as "8 H100s for 24 hours by
@@ -81,6 +88,13 @@ export interface Want {
    * business offers its person the best few to pick from, unless one beats the rest on every count.
    */
   pick?: WantPick
+  /**
+   * The seller the person named, in their words, such as "Practice GPU Co", or a business ID. The
+   * want then looks at that seller's offers and no other's, once `want-seller.ts` settles which one
+   * is meant, and it's refused with `WantWordsRefused` when that can't be settled or the seller has
+   * nothing that fits.
+   */
+  seller?: string
   /**
    * Set when the person said in this want to stop picking the way they set once, so this want
    * doesn't pick by it while the folder still keeps it.
@@ -360,6 +374,24 @@ const wantSearchInput = (want: Want): OfferSearchInput => ({
   needingApproval: true,
 })
 
+/**
+ * The highest listed total a want asks Avow's directory for, in micros, a billion dollars. A
+ * search's budget only sets which listings Avow shows. It's no price the agent offers and no
+ * limit it's held to, so a want looks past its person's budget for a listing it could bargain
+ * down, and holds every listing it's shown to that budget itself.
+ */
+export const LISTED_TOTAL_MAX = 1_000_000_000_000_000n
+
+/**
+ * The search a want sends Avow's directory: the want's own in everything but how high a listing
+ * may total. Avow ranks each group by total, so whatever fits the budget still comes first, and
+ * one search finds both.
+ */
+const directorySearchInput = (want: Want): OfferSearchInput => ({
+  ...wantSearchInput(want),
+  budget: want.maxTotal > LISTED_TOTAL_MAX ? want.maxTotal : LISTED_TOTAL_MAX,
+})
+
 /** What the person asked for, as the SDK holds an order's terms to it before it sends one. */
 export const wantRequest = (want: Want): ServiceBookingRequest => ({
   template: SERVICE,
@@ -388,18 +420,78 @@ function bargainFits(search: OfferSearch, version: ServiceOfferVersion, now: big
   return offerFits(listedSearch(search, version), version, now)
 }
 
+/** The search that lists who sells anything at all, for a want that names its seller. */
+const SELLERS_SEARCH: OfferSearchInput = { budget: LISTED_TOTAL_MAX, needingApproval: true }
+
+/** Every seller the searches and the sandbox's list show, a test seller by the sandbox's name. */
+function seenSellers(
+  searches: readonly (OfferSearchOutcome | null)[],
+  tested: SandboxTestSellers,
+  testNames: ReadonlyMap<string, string>,
+): SeenSeller[] {
+  const seen = new Map<string, SeenSeller>()
+  const offers = new Set<string>()
+  for (const s of searches) {
+    if (!s?.ok) continue
+    for (const m of [...s.result.eligible.offers, ...s.result.needingApproval.offers]) {
+      const businessId = m.version.supplier
+      const testName = testNames.get(businessId)
+      const seller = seen.get(businessId) ?? {
+        businessId,
+        name: testName ?? m.supplier.name,
+        testBusiness: testName !== undefined,
+        offers: [],
+      }
+      if (!isJobOfferVersion(m.version) && !offers.has(m.id)) seller.offers.push(m.version)
+      offers.add(m.id)
+      seen.set(businessId, seller)
+    }
+  }
+  // The sandbox's own list says what its test sellers sell now, whatever the directory still holds.
+  for (const s of tested.listed ? tested.sellers : []) {
+    const { businessId, name } = s
+    seen.set(businessId, { businessId, name, testBusiness: true, offers: [...s.offers] })
+  }
+  return [...seen.values()]
+}
+
+/** What the look for sellers may have left out, or null when nothing. */
+function unseenBy(listing: OfferSearchOutcome | null): UnseenSellers | null {
+  if (listing === null) return null
+  if (!listing.ok) return { kind: 'unread', notice: listing.notice }
+  const { eligible, needingApproval } = listing.result
+  return eligible.more || needingApproval.more ? { kind: 'cut' } : null
+}
+
+/**
+ * How an offer fits a want: within its budget, or as one to bargain for. Null when it doesn't. The
+ * one rule for Avow's listings and the test sellers' offers alike.
+ */
+function fitKind(
+  search: OfferSearch,
+  version: ServiceOfferVersion,
+  now: bigint,
+): Pick<WantCandidate, 'bargain'> | null {
+  if (offerFits(search, version, now)) return {}
+  return bargainFits(search, version, now) ? { bargain: true } : null
+}
+
 /**
  * Every standing offer that fits a want at `now`, ranked by `rankOffers`, the one ranking Avow's
  * directory uses too: the lowest total price first, then the earliest delivery, then the offer's
  * id. It reads Avow's listings, those the mandate allows and those it doesn't yet, and the test
  * sellers' offers, and holds each to the same `offerFits` Avow holds a listing to. An offer both
- * list once, as a test seller's. A test seller's offer that opens its price to bargaining and fits
+ * list once, as a test seller's. Any seller's offer that opens its price to bargaining and fits
  * in everything but a listed total over the budget is a fit to bargain for, ranked at its listed
- * total. Avow's directory answers within the budget alone, so only a test seller's offer is found
- * that way.
+ * total. Any other listing over the budget is left out.
+ *
+ * A want that names its seller reads the sellers Avow lists beside, whatever they sell, so two that
+ * go by one name are told apart even when only one of them sells what fits. It then keeps the fits
+ * of the seller meant alone, or is refused with `WantWordsRefused`. `mandate` says which of the
+ * sellers a question lists the agent's rules name.
  */
 export async function discoverForWant(
-  deps: Pick<WantDeps, 'search' | 'testSellers'>,
+  deps: Pick<WantDeps, 'search' | 'testSellers'> & Partial<Pick<WantDeps, 'mandate'>>,
   want: Want,
   now: bigint,
 ): Promise<{
@@ -409,17 +501,21 @@ export async function discoverForWant(
   /** The test sellers as the sandbox listed them, which a want's tender reads its tender offers from. */
   sellers: SandboxTestSellers
 }> {
-  // A want that names its unit of time is held to its words before anything is read.
+  // A want's seller, and its quantity when it names its unit of time, are held to its words before
+  // anything is read.
+  const unsaid = sellerWordsProblem(want)
+  if (unsaid) throw new WantWordsRefused(unsaid)
   const unit = timeUnitOf(want.what)
-  const named = unit !== null
-  if (want.words !== undefined && named) {
+  const timed = unit !== null
+  if (want.words !== undefined && timed) {
     const read = readAskedQuantity(want, want.words)
     if ('problem' in read) throw new WantWordsRefused(read.problem)
   }
   const search = wantSearch(want)
-  const [found, sellers] = await Promise.all([
-    deps.search(wantSearchInput(want)),
+  const [found, sellers, listing] = await Promise.all([
+    deps.search(directorySearchInput(want)),
     deps.testSellers(),
+    want.seller === undefined ? null : deps.search(SELLERS_SEARCH),
   ])
   // A test seller's name comes from the sandbox's list, which holds each to its test business label.
   const testNames = new Map(
@@ -430,7 +526,8 @@ export async function discoverForWant(
     for (const m of [...found.result.eligible.offers, ...found.result.needingApproval.offers]) {
       if (isJobOfferVersion(m.version)) continue
       // Avow searched by its own clock, so each listing is held to the want again by this one.
-      if (!offerFits(search, m.version, now)) continue
+      const bargain = fitKind(search, m.version, now)
+      if (bargain === null) continue
       const { id, version, supplier, quote, deliverBy } = m
       const testName = testNames.get(version.supplier)
       byId.set(id, {
@@ -440,19 +537,19 @@ export async function discoverForWant(
         quote,
         deliverBy,
         testBusiness: testName !== undefined,
+        ...bargain,
       })
     }
   }
   if (sellers.listed) {
     for (const seller of sellers.sellers) {
       for (const version of seller.offers) {
-        const fits = offerFits(search, version, now)
-        const bargain = !fits && bargainFits(search, version, now)
-        if (!fits && !bargain) continue
+        const bargain = fitKind(search, version, now)
+        if (bargain === null) continue
         let m: OfferMatch
         try {
           m = offerMatch(
-            bargain ? listedSearch(search, version) : search,
+            bargain.bargain ? listedSearch(search, version) : search,
             version,
             seller.name,
             now,
@@ -460,19 +557,30 @@ export async function discoverForWant(
         } catch {
           continue
         }
-        byId.set(m.id, { ...m, version, testBusiness: true, ...(bargain ? { bargain } : {}) })
+        byId.set(m.id, { ...m, version, testBusiness: true, ...bargain })
       }
     }
   }
+  const named =
+    want.seller === undefined
+      ? null
+      : settleSeller(
+          want.seller,
+          seenSellers([found, listing], sellers, testNames),
+          (await deps.mandate?.())?.suppliers ?? null,
+          unseenBy(listing),
+        )
   // A fit sold by another unit of time than the one `what` names would count the quantity in it,
   // so 192 of "H100 hour" would book 192 days of an "H100 day", and is left out.
   const ranked = rankOffers([...byId.values()]).filter((c) => {
+    if (named !== null && c.version.supplier !== named.businessId) return false
     const sold = timeUnitOf(c.version.item.name)
     return unit === null || sold === null || sold === unit
   })
+  if (named !== null && ranked.length === 0) throw sellerFitsNothing(want, named)
   return {
     candidates:
-      want.words === undefined || named ? ranked : accountedFits(want, want.words, ranked),
+      want.words === undefined || timed ? ranked : accountedFits(want, want.words, ranked),
     listed: found.ok,
     testSellers: sellers.listed,
     sellers,

@@ -18,13 +18,14 @@ const sellerSaid = (c: WantCandidate) =>
 /** Why a want with authority chose the seller it orders from or bargains with. */
 export function wantChosenWords(
   choice: Extract<WantChoice, { kind: 'book' | 'bargain' }>,
-  want: Pick<Want, 'maxTotal'>,
+  want: Pick<Want, 'maxTotal' | 'seller'>,
 ): string {
   const { picked, passedOver } = choice
   // One within every limit that only its person can approve wasn't refused.
   const theirs = passedOver.filter((p) => p.refusal.code === 'approval.human_required')
   const refused = passedOver.length - theirs.length
   return [
+    ...(want.seller === undefined ? [] : ['You named this seller, so it looked at no other.']),
     picked
       ? toPerson(
           pickedSentence(

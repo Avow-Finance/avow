@@ -2362,6 +2362,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     intent: Omit<BuyingIntent, 'words' | 'asked'> = {},
   ): Promise<WantTenderStarted | null> =>
     whileSending(store, async () => {
+      if (w.seller !== undefined) {
+        throw new RangeError(
+          'A tender asks several sellers to bid, and this want names one. Leave the tender out to buy from that seller, or the seller out to run a tender. Nothing was posted.',
+        )
+      }
       const earlier = await loadWantTenderRecord(store)
       if (earlier && !sameWant(earlier.want, w)) {
         const which = isPosted(earlier)

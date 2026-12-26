@@ -108,6 +108,45 @@ describe('a want whose booking a person decides', () => {
     )
   })
 
+  it('asks about the seller the person named, though another needs nobody', async () => {
+    const named = {
+      ...want,
+      seller: 'Bramblecote Data',
+      words: `${want.quantity} units from Bramblecote Data`,
+    }
+    const free = seller(TINDERBROOK, 'Tinderbrook Compute', {
+      unitPrice: dollars(70),
+      rules: { ...extract.rules, lateCancellationBps: 1_000, noShowBps: 1_000 },
+    })
+    const asks = { mandate: asksAbove(dollars(20)), open: 0n }
+    const booked = mandateDeps({
+      ...asks,
+      sellers: [seller(BRAMBLECOTE, 'Bramblecote Data'), free],
+    })
+    expect(await chooseForWant(booked.deps, named)).toMatchObject({
+      kind: 'book',
+      needsAdministrator: true,
+      candidate: { version: { supplier: BRAMBLECOTE } },
+      passedOver: [],
+    })
+    // The same holds when the seller lists over the budget and is bargained with.
+    const over = mandateDeps({
+      ...asks,
+      sellers: [
+        seller(BRAMBLECOTE, 'Bramblecote Data', {
+          unitPrice: want.maxTotal * 2n,
+          negotiation: { open: ['unitPrice'], leadTime: null },
+        }),
+        free,
+      ],
+    })
+    expect(await chooseForWant(over.deps, named)).toMatchObject({
+      kind: 'bargain',
+      needsAdministrator: true,
+      candidate: { version: { supplier: BRAMBLECOTE } },
+    })
+  })
+
   it('never asks past a limit, which only a change to the mandate lifts', async () => {
     const { deps } = mandateDeps({
       mandate: asksAbove(dollars(10), { capPerCommitment: dollars(20) }),

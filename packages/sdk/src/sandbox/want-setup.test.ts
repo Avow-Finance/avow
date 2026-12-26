@@ -22,6 +22,7 @@ import {
   chooseForSetup,
   loadPendingWant,
   plannedQuote,
+  sameWant,
   savePendingWant,
   type WantSetupDeps,
   wantAsked,
@@ -388,6 +389,18 @@ describe('the want a setup was started for', () => {
     const worded = { ...want, words: '8 H100s for 24 hours by Friday' }
     await savePendingWant(store, { want: worded, offer, supplier: TINDERBROOK })
     expect((await loadPendingWant(store))?.want.words).toBe('8 H100s for 24 hours by Friday')
+  })
+
+  it('keeps the seller the person named, and is another want with another seller or none', async () => {
+    const store = memoryStore()
+    const offer = `0x${'ab'.repeat(32)}` as const
+    const named = { ...want, seller: 'Tinderbrook Compute' }
+    await savePendingWant(store, { want: named, offer, supplier: TINDERBROOK })
+    const kept = (await loadPendingWant(store))?.want as Want
+    expect(kept).toEqual(named)
+    expect(sameWant(kept, named)).toBe(true)
+    expect(sameWant(kept, want)).toBe(false)
+    expect(sameWant(kept, { ...want, seller: 'Ashgrove Cloud' })).toBe(false)
   })
 
   it('keeps the booking a setup approves, and refuses one that reads back altered', async () => {

@@ -1119,6 +1119,7 @@ export function wantSetupTool(o: {
         deliver_by: args.deliver_by,
         max_total: args.max_total,
         pick: args.pick,
+        seller: args.seller,
       }
       const given = Object.values(fields).some((v) => v !== undefined)
       // Waiting only carries a kept want on, so a want that proposes or books answers at once.
