@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dollars, TEST_BUSINESS_SUFFIX } from '@avow-finance/spec'
+import { dollars, formatUsd, TEST_BUSINESS_SUFFIX } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import { LIVE_PASSPHRASE, LIVE_SUPPLIER } from '../../../../scripts/live/shared-business.mjs'
 import { fileStore } from '../node/platform.js'
@@ -11,14 +11,14 @@ import { sandboxServices } from './services.js'
 import { prepareSandboxBusiness } from './setup.js'
 import { sandboxTestSellers } from './test-sellers.js'
 import { bargainSentences, bargainSteps } from './want-bargain.js'
-import { budgetUnitPrice, openingPrice } from './want-opening.js'
+import { bargainPrices, bargainSecret, budgetUnitPrice } from './want-opening.js'
 
 /**
  * The first buy on Moderato: "8 H100s for 24 hours, no more than $400" against Tinderbrook
  * Compute, a test business, whose H100 hour lists at $2.20, $422.40 for 192 units, and opens its
  * price to bargaining. A sandbox business of its own stands in for the person's, and its root
  * key, opened with the run's passphrase, stands in for the administrator who names Tinderbrook in the
- * agent's mandate. From there the agent acts with its own key alone: it opens at $337.92,
+ * agent's mandate. From there the agent acts with its own key alone: it opens under the budget,
  * Tinderbrook's agent, running the SDK's own selling rule on testnet, counters at $384, and the
  * agent accepts, funds a $76.80 reserve and waits for Tinderbrook to accept on the lock. It spends
  * the business's test dollars. Runs when AVOW_LIVE_TEMPO=1.
@@ -70,12 +70,14 @@ describe.skipIf(!live)('the first buy on Moderato', () => {
       if (outcome.kind !== 'bargained') throw new Error(`The want came to ${outcome.kind}`)
       const { choice } = outcome
       expect(choice.candidate.quote.total).toBe(422_400_000n)
-      expect(choice.opening).toBe(openingPrice(choice.candidate.version, want))
+      expect(choice.opening).toBe(
+        bargainPrices(choice.candidate.version, want, await bargainSecret(store)).opening,
+      )
       expect(budgetUnitPrice(choice.candidate.version, want)).toBe(2_080_000n)
       expect(outcome.outcome).toMatchObject({ ok: true })
       const steps = bargainSteps(outcome.outcome.order.thread)
       expect(steps.map((s) => [s.side, s.kind, s.total])).toEqual([
-        ['buyer', 'propose', 337_920_000n],
+        ['buyer', 'propose', choice.opening * 192n],
         ['supplier', 'counter', dollars(384)],
         ['buyer', 'accept', dollars(384)],
       ])
@@ -88,7 +90,7 @@ describe.skipIf(!live)('the first buy on Moderato', () => {
         }),
       ).toEqual([
         `${tinderbrook.name} asked $422.40, over your $400 budget.`,
-        'Your agent offered $337.92.',
+        `Your agent offered ${formatUsd(choice.opening * 192n)}.`,
         'Its agent came down to $384.',
         'Agreed at $384, within your $400 budget.',
       ])

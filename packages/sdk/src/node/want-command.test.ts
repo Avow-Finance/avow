@@ -545,9 +545,12 @@ describe('avow-sandbox want from a folder with no agent', () => {
     })
     const said = out.join('\n')
 
-    // One ask at $1.76 an hour, signed by the key the setup then asks with, before the setup.
+    // One ask, opened under the budget, signed by the key the setup then asks with, before the setup.
     expect(fake.quoteAsks).toHaveLength(1)
-    expect(fake.quoteAsks[0]?.ask.unitPrice).toBe(1_760_000n)
+    // 75% to 80% of the budget's $2.08 an hour, which no seller is shown.
+    const opened = fake.quoteAsks[0]?.ask.unitPrice ?? 0n
+    expect(opened).toBeGreaterThanOrEqual(1_550_000n)
+    expect(opened).toBeLessThanOrEqual(1_660_000n)
     const terms = fake.asks[0]?.terms as Record<string, unknown>
     const proposed = terms.booking as Record<string, string> & {
       quote: { signed: { message: Record<string, unknown> } }

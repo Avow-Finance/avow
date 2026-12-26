@@ -86,7 +86,7 @@ import { type SandboxTestSellers, sandboxTestSellers, testSellerIds } from './te
 import { isUtcOffset, momentWords } from './time-words.js'
 import { discoverForWant, WANT_CHECKS_MAX, type Want, type WantCandidate } from './want.js'
 import { plainPlural } from './want-numbers.js'
-import { budgetUnitPrice, budgetVersion, openingPrice } from './want-opening.js'
+import { bargainPrices, bargainSecret, budgetUnitPrice, budgetVersion } from './want-opening.js'
 import {
   leftStandingWords,
   offerOptions,
@@ -241,6 +241,11 @@ export interface WantSetupDeps {
    * agent bargains for asks nothing and its setup approves no booking.
    */
   firmQuote?: () => Promise<FirmQuoteAsker>
+  /**
+   * The folder's own secret for where the agent opens, as `bargainSecret` keeps it, so the same want
+   * asks every seller at the same share of its budget. Left out, one is made for this ask alone.
+   */
+  bargainSecret?: () => Promise<Hex>
   /** The signing key Avow registered for a supplier, which a firm quote has to be signed by. */
   signingKeyOf?: (supplier: string) => Promise<Address>
   /**
@@ -854,7 +859,9 @@ async function quotedSetup(
   const { want, candidate, now } = o
   const base = candidate.version
   const random = deps.random ?? randomBytes
-  const unitPrice = openingPrice(base, want)
+  // Asked where a thread opens, under the budget at any listing, so no seller is shown the budget.
+  const secret = await (deps.bargainSecret?.() ?? randomBytes())
+  const unitPrice = bargainPrices(base, want, secret).opening
   const opening = offerQuote(
     proposedVersion(base, { unitPrice, leadTime: base.rules.leadTime }),
     want.quantity,
@@ -982,6 +989,7 @@ export async function proposeForWant(
       choices: async () => o.choices ?? readSetupChoices(await deployment(), send),
       ...(store
         ? {
+            bargainSecret: () => bargainSecret(store),
             firmQuote: async () => {
               const d = await deployment()
               const keyHex = await prepareSetupKey(store, d, send)
