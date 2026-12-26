@@ -95,7 +95,7 @@ export const setupBookingLapse = (b: Pick<SetupBooking, 'terms'>): bigint =>
  * booking's reserve, so the lock holds the agent to that amount, and the mandate lasts until the
  * booking's reserve is released, since the reserve check refuses a mandate that ends before. A price
  * limit the mandate holds is at least the booking's price, so nobody approves a booking the agent
- * could never fund. The booking has to be approvable still, with time left for the supplier to
+ * could never fund, and it asks above no price, since it asks about every booking. The booking has to be approvable still, with time left for the supplier to
  * accept once it's funded.
  */
 export function setupBookingProblem(
@@ -126,6 +126,10 @@ export function setupBookingProblem(
   }
   if (b.priceLimit !== undefined && termsPrice(booking.terms) > b.priceLimit) {
     return no("The booking's price is within the buyer's mandate's price limit")
+  }
+  // Allowing one booking hands every later one to a person, so a price to ask above says nothing.
+  if (b.approvalAbovePrice !== undefined) {
+    return no('A setup with a booking names no price to ask above')
   }
   if (setupBookingLapse(booking) <= now) return no("The booking's terms can no longer be accepted")
   return null

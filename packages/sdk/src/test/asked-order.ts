@@ -57,12 +57,18 @@ const draft = {
 export async function quotedOrder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
-  rule: 'above' | 'never' = 'above',
+  /** Which bookings it asks about: above a $40 reserve, none, or above a price, for an order at $100. */
+  rule: 'above' | 'never' | { askAbove: bigint } = 'above',
 ) {
   const buyer = await folderWithAgent(BUYER, {
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
-    approvalRule: rule === 'never' ? { kind: 'never' } : { kind: 'above', amount: dollars(40) },
+    ...(typeof rule === 'object'
+      ? { askAbove: rule.askAbove }
+      : {
+          approvalRule:
+            rule === 'never' ? { kind: 'never' } : { kind: 'above', amount: dollars(40) },
+        }),
     ...(caps ? { caps } : {}),
   })
   const seller = await folderWithAgent(SELLER, {
