@@ -44,7 +44,7 @@ export const SETUP_INPUT_SHAPE = {
     name: {
       type: 'string',
       description:
-        'The name your person sees for this agent. Pick one that says what it does, such as "Research agent", and never ask for it',
+        'The name your person sees for this agent. Pick one that says what it does, such as "Research agent", and never ask for it. Left out, it goes by the client it runs in',
     },
     buyer: {
       type: 'object',
