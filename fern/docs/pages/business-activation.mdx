@@ -33,6 +33,16 @@ A field left out is absent from the terms and from their hash, so whoever reads 
 
 Two setups still need both. A setup with a seller's mandate does, as before. So does any setup on a deployment that doesn't say `businessOptional` at `GET /v1/sandbox/setup-choices`, since one from before this refuses a setup without them. The SDK reads that before it makes a key, asks a seller or sends anything. A read that fails is tried again twice, and then the setup stops with `SetupChoicesUnread`, which says the read failed and asks the person for nothing. Where the deployment needs them, `want` answers `needs_business` with the missing fields, and `setUpAvow` throws `SetupBusinessNeeded`, so the agent asks its person for those alone.
 
+### Figures the person didn't give (coming)
+
+A deployment can suggest the figures a setup starts with, so an agent whose person named none doesn't have to stop and ask. It publishes them as `suggested` at `GET /v1/sandbox/setup-choices`, in the form `suggestedLimitsJson` reads: `askAbovePrice`, the price above which a booking waits for the person, `pricePeriodLimit`, the most over a period, `days`, how long the authority runs, and `sellers`, the test sellers it starts with. Avow's testnet suggests none yet. The figures count only where the same answer says `askAbovePrice: true`, and everywhere else the agent asks its person for each limit.
+
+`suggestedBuyer` fills in what was left out and keeps every limit the person gave exactly as they gave it. Both limits on money held follow the period's amount, within the ceilings. The approved mandate asks above the same amount of money held as it does of price, so either one alone sends a booking to the person. It makes up no other figure. A person who wants to be asked only above a price the suggested period leaves no room for is asked for the period too.
+
+So `set_up_avow` called with nothing starts a setup where there's none to resume, under the name of the client the agent runs in. Where a setup waits, the same call resumes it and proposes nothing new.
+
+The SDK writes `SUGGESTED_REASON` beside each figure it filled in and refuses that line from an agent. A page labels a limit as Avow's only where `suggestedFields` names it, which checks the figure as well as the reason, so an agent that copies the line beside a figure of its own gets no label. A suggestion grants nothing, and the person changes what they want before they approve.
+
 ## Ceilings
 
 Every deployment that takes setups sets the most a setup may ask for, so an agent asked to buy $200 of compute can't casually propose $50,000 of authority. `SetupCeilings` carries them, and a setup over any one is refused as `setup.over_ceiling`, with a detail that names the ceiling it passed.

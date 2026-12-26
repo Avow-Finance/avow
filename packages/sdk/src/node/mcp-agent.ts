@@ -507,7 +507,12 @@ export function mcpAgentOn(host: McpHost) {
     unnamed,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   })
-  const setup = setupTools({ store, opener, ...(options.fetch ? { fetch: options.fetch } : {}) })
+  const setup = setupTools({
+    store,
+    opener,
+    unnamed,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  })
   const { bookWant, bookApproved, carryUnderWay } = wantBooking({
     store,
     clock,
