@@ -9,7 +9,6 @@ import {
 } from '@avow-finance/spec'
 import { loadSandboxDeployment } from './deployment.js'
 import { readSetupCeilings, SetupChoicesUnread, sandboxSetupChoices } from './setup-request.js'
-import { sandboxTestSellers, testSellerIds } from './test-sellers.js'
 
 /** What a setup starts from where its person gave no figure, with the choices it was read from. */
 export interface SetupSuggestion {
@@ -19,9 +18,8 @@ export interface SetupSuggestion {
 }
 
 /**
- * What this deployment suggests a setup starts with at `now`, or null where it suggests nothing or
- * lists no test seller to start with, so the agent asks its person for each limit there. The sellers
- * are Avow's own test sellers alone. A deployment whose choices can't be read throws
+ * What this deployment suggests a setup starts with at `now`, or null where it suggests nothing, so
+ * the agent asks its person for each limit there. A deployment whose choices can't be read throws
  * `SetupChoicesUnread`, since nothing says the person has to give a figure.
  */
 export async function readSuggestion(o: {
@@ -33,15 +31,11 @@ export async function readSuggestion(o: {
   const choices = await sandboxSetupChoices(from)
   if (choices === null) throw new SetupChoicesUnread()
   if (!choices.suggested) return null
-  const [sellers, deployment] = await Promise.all([
-    sandboxTestSellers(from).then(testSellerIds),
-    loadSandboxDeployment(o.screenUrl, o.send),
-  ])
-  if (sellers.length === 0) return null
+  const deployment = await loadSandboxDeployment(o.screenUrl, o.send)
   const ceilings = await readSetupCeilings(deployment, o.send)
   return {
     choices,
-    context: { suggested: choices.suggested, sellers, now: o.now, ceilings },
+    context: { suggested: choices.suggested, now: o.now, ceilings },
   }
 }
 
@@ -67,7 +61,7 @@ export function suggestionSentence(p: {
     isSuggestedReason(why.expiry)
       ? `stop on ${new Date(Number(buyer.expiry) * 1000).toISOString().slice(0, 10)}`
       : null,
-    isSuggestedReason(why.suppliers) ? "buy from Avow's test sellers" : null,
+    isSuggestedReason(why.suppliers) ? 'buy from the test sellers Avow starts with' : null,
   ].filter((w) => w !== null)
   const last = from.pop()
   const listed = from.length === 0 ? last : `${from.join(', ')} and ${last}`

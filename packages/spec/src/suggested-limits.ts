@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { u64, u256 } from './json-fields.js'
 import { neverAsksProblem } from './mandate.js'
-import type { SetupBuyer, SetupBuyerReasons } from './setup-proposal.js'
+import { type SetupBuyer, type SetupBuyerReasons, setupBuyerJson } from './setup-proposal.js'
 import type { SetupCeilings } from './setup-request.js'
 import { DAY, endOfUtcDay } from './utc-day.js'
 
@@ -22,6 +22,11 @@ export interface SuggestedLimits {
   readonly pricePeriodLimit: { readonly amount: bigint; readonly period: bigint }
   /** How many days the agent's authority runs, to the end of the last one in UTC. */
   readonly days: bigint
+  /**
+   * The sellers it starts with, by business id, which the deployment picks from its own test sellers.
+   * They're the ones its setup page starts ticked, so the agent and the page start the same way.
+   */
+  readonly sellers: readonly string[]
 }
 
 const aboveZero = (v: bigint) => v > 0n
@@ -36,6 +41,7 @@ export const suggestedLimitsJson = z
     askAbovePrice: u256.refine(aboveZero),
     pricePeriodLimit: z.object({ amount: u256, period: u64.refine(aboveZero) }),
     days: u64.refine(aboveZero),
+    sellers: setupBuyerJson.shape.suppliers,
   })
   .refine(
     (s) => neverAsksProblem({ approvalAbovePrice: s.askAbovePrice, ...s }) === null,
@@ -69,11 +75,9 @@ const least = (a: bigint, ...others: (bigint | null | undefined)[]) =>
   others.reduce<bigint>((m, v) => (v !== null && v !== undefined && v < m ? v : m), a)
 const most = (a: bigint, b: bigint) => (a > b ? a : b)
 
-/** What a suggestion is read against: the deployment's figures, sellers and ceilings, and the time. */
+/** What a suggestion is read against: the deployment's figures and ceilings, and the time. */
 export interface SuggestionContext {
   suggested: SuggestedLimits
-  /** The sellers to start with when the person named none, the deployment's test sellers. */
-  sellers: readonly string[]
   now: bigint
   ceilings: SetupCeilings
 }
@@ -102,7 +106,7 @@ export function suggestedBuyer(given: GivenLimits, c: SuggestionContext): SetupB
     given.capPerCommitment ??
     least(pricePeriodLimit.amount, given.capOpenReserves, ceilings.capPerCommitment)
   return {
-    suppliers: [...(given.suppliers ?? c.sellers)],
+    suppliers: [...(given.suppliers ?? s.sellers)],
     ...(given.categories ? { categories: [...given.categories] } : {}),
     capPerCommitment,
     capOpenReserves:

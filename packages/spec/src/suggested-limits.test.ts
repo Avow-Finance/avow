@@ -23,16 +23,17 @@ const suggested: SuggestedLimits = {
   askAbovePrice: dollars(400),
   pricePeriodLimit: { amount: dollars(1200), period: 7n * DAY },
   days: 30n,
+  sellers: ['sandbox-one', 'sandbox-two'],
 }
+const { sellers } = suggested
 const now = 1_798_300_000n
-const sellers = ['sandbox-one', 'sandbox-two']
 const ceilings: SetupCeilings = {
   ...NO_SETUP_CEILINGS,
   capPerCommitment: dollars(3000),
   capOpenReserves: dollars(10_000),
   lifetime: 90n * DAY,
 }
-const c = { suggested, sellers, now, ceilings }
+const c = { suggested, now, ceilings }
 const at = { agentKey: `0x${'a'.repeat(40)}` as const, now, ceilings }
 const filled = (given: GivenLimits) => suggestedBuyer(given, c)
 const stands = (given: GivenLimits) => setupTermsProblem({ buyer: filled(given), seller: null }, at)
@@ -176,6 +177,8 @@ describe('the suggestion beside the setup choices', () => {
       null,
       'yes',
       { ...wire, days: 30 },
+      { ...wire, sellers: [] },
+      { ...wire, sellers: undefined },
       { ...wire, askAbovePrice: '0' },
       { ...wire, askAbovePrice: dollars(1200).toString() },
     ]) {

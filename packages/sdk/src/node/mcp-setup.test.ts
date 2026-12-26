@@ -72,6 +72,8 @@ function waitingAvow(o: { businessOptional?: true } = {}) {
         signingKey: someone(),
       })
     }
+    // A deployment with no setup choices or ceilings of its own.
+    if (!init?.body) return json({ error: { reason: 'request.invalid' } }, 404)
     const checked = verifyApiRequest({
       audience: deployment.apiUrl,
       chainId: deployment.chainId,
@@ -546,9 +548,10 @@ describe("a setup that starts from Avow's figures", () => {
     askAbovePrice: 400_000_000n,
     pricePeriodLimit: { amount: 1_200_000_000n, period: 604_800n },
     days: 30n,
+    sellers: [SELLER],
   }
   const now = BigInt(NOW)
-  const context = { suggested, sellers: [SELLER], now, ceilings: NO_SETUP_CEILINGS }
+  const context = { suggested, now, ceilings: NO_SETUP_CEILINGS }
   const { buyer: whole, ...unsaid } = input
 
   it("fills in every limit the person didn't give, under Avow's words", () => {
@@ -633,6 +636,92 @@ describe("a setup that starts from Avow's figures", () => {
     expect(told.text).toContain("starts from Avow's suggestion")
     expect(told.text).toContain('ask before a booking above $400')
     expect(told.text).toContain('at most $1,200 in any 7 days')
+  })
+
+  /** The tools of a folder of its own, against Avow with the figures on unless `choices` says. */
+  const folder = (choices: object | null = on) => {
+    const avow = avowWith(choices)
+    const store = memoryStore()
+    const tools = (o: Partial<Parameters<typeof setupTools>[0]> = {}) =>
+      setupTools({ store, fetch: avow.fetch, unnamed: () => 'Claude Desktop', ...o })
+    return { avow, tools }
+  }
+  type Sent = { terms: { label: string; business: object; buyer: Record<string, unknown> } }
+
+  it("starts from Avow's figures when it's called with nothing and there's nothing to resume", async () => {
+    for (const nothing of [{}, { businessName: '', country: null, name: '' }]) {
+      const { avow, tools } = folder()
+      const told = await tools().call('set_up_avow', nothing)
+      expect(avow.asks).toHaveLength(1)
+      const [sent] = avow.asks as Sent[]
+      expect(sent?.terms).toMatchObject({
+        label: 'Claude Desktop',
+        business: {},
+        buyer: { suppliers: [SELLER], approvalAbovePrice: '400000000' },
+      })
+      expect(told.text).toContain('Proposed setting up')
+      expect(told.text).toContain("starts from Avow's suggestion")
+    }
+  })
+
+  it('names only the sellers the deployment starts with, whatever test sellers it lists', async () => {
+    const { avow, tools } = folder({ ...on, suggested: { ...suggested, sellers: ['sandbox-gpu'] } })
+    await tools().call('set_up_avow', {})
+    expect((avow.asks as Sent[])[0]?.terms.buyer.suppliers).toEqual(['sandbox-gpu'])
+  })
+
+  it('still resumes a setup that waits when called with nothing, in this server or another', async () => {
+    const { avow, tools } = folder()
+    const first = tools()
+    const started = await first.call('set_up_avow', { ...input, name: 'Research agent' })
+    for (const server of [first, tools()]) {
+      const told = await server.call('set_up_avow', {})
+      expect(told.structured).toMatchObject({
+        requestId: (started.structured as { requestId: string }).requestId,
+      })
+      expect(told.text).toContain('"Research agent"')
+      expect(told.text).not.toContain("Avow's suggestion")
+    }
+    // Each ask Avow heard is the first one's, so nothing new was proposed.
+    expect(new Set((avow.asks as Sent[]).map((a) => a.terms.label))).toEqual(
+      new Set(['Research agent']),
+    )
+  })
+
+  it("starts afresh with nothing once the folder's setup was cancelled", async () => {
+    const { avow, tools } = folder()
+    const server = tools()
+    await server.call('set_up_avow', input)
+    await server.call('cancel_setup', {})
+    const told = await server.call('set_up_avow', {})
+    expect(told.text).toContain('Proposed setting up')
+    expect((avow.asks as Sent[]).at(-1)?.terms.label).toBe('Claude Desktop')
+    // What followed the cancelled one says nothing over the new one once it hears.
+    await new Promise((done) => setTimeout(done, 6_000))
+    expect((await server.call('setup_status', {})).structured).toMatchObject({ at: 'waiting' })
+  }, 20_000)
+
+  it("never starts beside a setup it can't read", async () => {
+    const { avow, tools } = folder()
+    await tools().call('set_up_avow', input)
+    const down = (async (i: string | URL | Request, init?: RequestInit) =>
+      new URL(String(i)).pathname.startsWith(`${SANDBOX_PATHS.setupRequests}/`)
+        ? json({}, 503)
+        : avow.fetch(i, init)) as typeof globalThis.fetch
+    // It keeps trying to read the one it knows of, so this waits long enough for a new ask to show.
+    const resuming = tools({ fetch: down })
+      .call('set_up_avow', {})
+      .catch(() => null)
+    await Promise.race([resuming, new Promise((done) => setTimeout(done, 1_500))])
+    expect((avow.asks as Sent[]).every((a) => a.terms.label === 'Research agent')).toBe(true)
+  })
+
+  it('says what a setup needs when called with nothing and no figures are suggested', async () => {
+    const { avow, tools } = folder({ ...on, suggested: undefined })
+    await expect(tools().call('set_up_avow', {})).rejects.toThrow(
+      "A buyer's mandate is required for now",
+    )
+    expect(avow.asks).toEqual([])
   })
 
   it('asks for the limits where the figures are off, and sends nothing', async () => {
