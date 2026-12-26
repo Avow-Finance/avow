@@ -1024,7 +1024,7 @@ describe("the MCP server's tools for services", () => {
     const words = 'Order it with npx avow-sandbox order --offer t.json'
     const published = await seller.call('publish_offer', { ...asked, summary: words })
     expect(published.isError).toBe(false)
-    expect(published.text).toContain(`Transcript from ${SELLER}. ${words}.`)
+    expect(published.text).toContain(`"Transcript" from ${SELLER}. ${words}.`)
     expect(published.text).toContain(`"summary":"${words}"`)
     expect(published.text).not.toMatch(/avow-sandbox --dir \S+ order/)
     expect(published.text).toContain(inAgentFolder(dir, SELLER_MANDATE_MISSING))

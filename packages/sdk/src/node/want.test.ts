@@ -332,6 +332,10 @@ describe("a want's report", () => {
     expect(sellerWords(candidate(false, 'Listed Compute'))).toBe(
       `sandbox business "Listed Compute" (${TINDERBROOK}), which no check has verified`,
     )
+    // A name holds words alone, so no chat that shows it makes a link of it.
+    expect(sellerWords(candidate(false, 'Listed [Compute](https://a.example)'))).toBe(
+      `sandbox business "Listed [Compute][U+0028]https:[U+002F]/a.example)" (${TINDERBROOK}), which no check has verified`,
+    )
   })
 })
 
