@@ -16,6 +16,7 @@ import {
   type OfferVersion,
   type OrderDeclineRequest,
   offerIdOf,
+  offerItemOf,
   offerVersionId,
   PRICE_LIMIT_ENFORCED_BY,
   PRICE_LIMIT_LAYERS,
@@ -121,6 +122,7 @@ import {
 } from './mcp-tools.js'
 import { wantBooking } from './mcp-want.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
+import { howToUseIds, withOfferById } from './offer-by-id.js'
 import { readSearchInput, searchSentences } from './offer-search.js'
 import { NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
 import {
@@ -726,7 +728,7 @@ export function mcpAgentOn(host: McpHost) {
       pricePerCommitment: priceLimit(dollars(answer.amounts.priceCapPerCommitment ?? null)),
       pricePerPeriod: periodOfAmounts(answer.amounts.pricePeriodLimit),
     }
-    const what = `${quantity} of ${offer.item.name} from ${offer.supplier}`
+    const what = `${quantity} of ${quotedText(offer.item.name)} from ${offer.supplier}`
     const price = dollars(answer.price)
     const unchecked = `It can't check ${SERVICE_PREFLIGHT_UNCHECKED.join(', ')}. The order can still be refused or lapse for any of those.`
     const shared = { supplier: offer.supplier, item: offer.item.name, quantity, price, amounts }
@@ -1576,6 +1578,17 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
+  /** The item's name of each offer a search here showed, by id, which only narrows a look-up. */
+  const shownOffers = new Map<string, string>()
+
+  /** The inputs with the offer `offer_id` names read from Avow again, for the tools that take one. */
+  const offered = (args: Record<string, unknown>) =>
+    withOfferById(
+      args,
+      async (input) => (await open(null)).searchOffers(input),
+      (id) => shownOffers.get(id),
+    )
+
   /**
    * A search of Avow's directory under the agent's mandate. It opens the agent without the
    * runner's screen, since a search commits nothing.
@@ -1584,8 +1597,13 @@ export function mcpAgentOn(host: McpHost) {
     const input = readSearchInput(args)
     if ('error' in input) throw new RangeError(input.error)
     const outcome = await (await open(null)).searchOffers(input)
+    const found = outcome.ok
+      ? [...outcome.result.eligible.offers, ...outcome.result.needingApproval.offers]
+      : []
+    for (const m of found) shownOffers.set(m.id, offerItemOf(m.version).name)
+    const ids = found.some((m) => !isJobOfferVersion(m.version)) ? howToUseIds(has) : null
     const answer = {
-      text: searchSentences(outcome, bargains()).join(' '),
+      text: [...searchSentences(outcome, bargains()), ...(ids ? [ids] : [])].join(' '),
       structured: outcome.ok
         ? { listed: true, ...wireFacts(outcome.result) }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
@@ -1783,7 +1801,7 @@ export function mcpAgentOn(host: McpHost) {
       const offer = readSharedOffer(args.offer)
       if (!offer) {
         throw new RangeError(
-          "Give the offer, whole, as the supplier's agent gave it, or the id of an order you sent.",
+          "Give the offer_id search_offers gave you, the offer, whole, as the supplier's agent gave it, or the id of an order you sent.",
         )
       }
       const quantity = args.quantity === undefined ? 1 : args.quantity
@@ -2362,17 +2380,17 @@ export function mcpAgentOn(host: McpHost) {
         if (name === 'list_offer') return await listOffer(args)
         if (name === 'withdraw_listing') return await withdrawListing(args)
         if (name === 'search_offers') return await searchOffers(args)
-        if (name === 'order') return await order(args)
+        if (name === 'order') return await order(await offered(args))
         if (name === 'orders') return await orders()
         if (name === 'sell') return await sell(args)
         if (name === 'decline') return await declineTool(args)
         if (name === 'withdraw_order') return await withdrawTool(args)
         if (name === 'thread') return await threadTool(args)
-        if (name === 'negotiate') return await threadTools.negotiate(args)
+        if (name === 'negotiate') return await threadTools.negotiate(await offered(args))
         if (name === 'counter_offer') return await threadTools.counter(args)
         if (name === 'accept_proposal') return await threadTools.accept(args)
         if (name === 'authority') return await authority()
-        if (name === 'check') return await check(args)
+        if (name === 'check') return await check(await offered(args))
         if (name === 'book') return await book(args)
         if (name === 'confirm_booking') return await tools.confirm(args)
         return unknownTool(name)
