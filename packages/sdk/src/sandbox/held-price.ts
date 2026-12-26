@@ -12,6 +12,7 @@ import {
   SERVICE_CATEGORY,
   type ServiceOfferVersion,
   type ServiceSettlement,
+  type ServiceTerms,
   type Signed,
   type SupplierProfile,
   serviceOfferTerms,
@@ -35,10 +36,11 @@ import { type SandboxStore, whileSending } from './store.js'
 
 /**
  * A booking a person decides at a price its seller holds meanwhile. The buying agent fixes the
- * booking and asks the seller for one firm quote at its listed price, which the seller's agent signs
- * for up to `FIRM_QUOTE_HOLD_LASTS` or declines. The administrator is asked about exactly that
- * booking, and once they approve it the agent orders it at the terms they read and funds it. Avow
- * takes the ask only when the agent's own mandate hands the booking to a person.
+ * booking and asks the seller for one firm quote at its listed price, or at the price its
+ * counter-offer named, which the seller's agent signs for up to `FIRM_QUOTE_HOLD_LASTS` or declines.
+ * The administrator is asked about exactly that booking, and once they approve it the agent orders
+ * it at the terms they read and funds it. Avow takes the ask only when the agent's own mandate hands
+ * the booking to a person.
  *
  * A held price holds no stock and reserves nothing, so a seller can sell out while the person
  * decides. The order is then declined and nothing is held.
@@ -95,9 +97,18 @@ export interface Seeing {
 export interface HeldAsk {
   offer: ServiceOfferVersion
   quantity: number
+  /** The unit price and lead time to ask for, as a seller's counter-offer named them. The offer's own when left out. */
+  terms?: { unitPrice: bigint; leadTime: bigint }
   builtAt?: bigint
   chosen?: string
   claim?: OrderClaim
+  /** Whether the held terms are still ones to ask a person about. Left out, any the checks pass are. */
+  fits?: (terms: ServiceTerms) => boolean
+  /**
+   * Runs once the seller holds its price and before a person is asked, as to end the thread the
+   * price was bargained in. When it throws, the held price is let go and nobody is asked.
+   */
+  onHeld?: () => Promise<void>
 }
 
 const random = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)))
@@ -108,11 +119,11 @@ const KEPT_PAST_LAPSE = 3600n
 export function heldPrices(deps: HeldPriceDeps) {
   const { store, asking } = deps
 
-  /** The seller's firm quote at its listed price, checked whole, or null when it held none. */
-  async function hold({ offer, quantity, builtAt }: HeldAsk) {
+  /** The seller's firm quote at the price asked for, checked whole, or null when it held none. */
+  async function hold({ offer, quantity, builtAt, terms: named, fits }: HeldAsk) {
     const fixed = { builtAt: builtAt ?? deps.now(), commitmentId: random(), salt: random() }
-    const { unitPrice } = offer
-    const { leadTime } = offer.rules
+    const unitPrice = named?.unitPrice ?? offer.unitPrice
+    const leadTime = named?.leadTime ?? offer.rules.leadTime
     const outcome = await deps.asker.ask({ offer, quantity, unitPrice, leadTime, ...fixed })
     if (outcome.kind !== 'quoted') return null
     const askId = outcome.askId ?? null
@@ -141,7 +152,8 @@ export function heldPrices(deps: HeldPriceDeps) {
       q.unitPrice <= unitPrice &&
       firmQuoteProblem({ ...booking, quote }, at) === null &&
       (await firmQuoteSignatureProblem(outcome.quote, deps.asker.factory)) === null &&
-      heldPriceLapse(q) > at.now
+      heldPriceLapse(q) > at.now &&
+      (fits?.(terms) ?? true)
     if (!sound) {
       await letGo(askId)
       return null
@@ -162,17 +174,21 @@ export function heldPrices(deps: HeldPriceDeps) {
   }
 
   /**
-   * Asks the seller to hold its price, then the administrator to approve that one booking, and books
-   * it once they do. It answers `no_hold`, having asked no person, when the seller holds none.
+   * Asks the seller to hold its price, then the administrator to approve that one booking, which the
+   * folder keeps for `carryOn`. Null, having asked no person, when the seller holds none.
    */
-  async function book(o: HeldAsk, intent: BuyingIntent, see: Seeing = {}): Promise<HeldBuy> {
+  async function ask(o: HeldAsk, intent: BuyingIntent): Promise<AskedChange | null> {
     await o.claim?.check()
     const held = await hold(o)
-    if (!held) return { kind: 'no_hold' }
+    if (!held) return null
     const { booking, quote, askId } = held
     const { commitmentId } = booking
+    await o.onHeld?.().catch(async (error: unknown) => {
+      await letGo(askId)
+      throw error
+    })
     // One send at a time from a folder, so the same ask made at once finds this one and stops.
-    const asked = await whileSending(store, async () => {
+    return whileSending(store, async () => {
       // The want can go while the seller answers, and then nobody is asked.
       await o.claim?.check()
       // Registered as one purchase before anyone is asked, so the same ask finds it meanwhile.
@@ -215,7 +231,12 @@ export function heldPrices(deps: HeldPriceDeps) {
       await letGo(askId)
       throw error
     })
-    return carryOn(asked.request.id, see)
+  }
+
+  /** Asks as `ask` does and books it once they approve, or answers `no_hold`. */
+  async function book(o: HeldAsk, intent: BuyingIntent, see: Seeing = {}): Promise<HeldBuy> {
+    const asked = await ask(o, intent)
+    return asked ? carryOn(asked.request.id, see) : { kind: 'no_hold' }
   }
 
   /** What to throw for a booking whose order ended or went out before: where it stands now. */
@@ -233,7 +254,10 @@ export function heldPrices(deps: HeldPriceDeps) {
    * approve. Stopped while it waits, the booking stays for the next run to carry on, and one whose
    * order went out already is seen through by that order, so it's never funded twice.
    */
-  async function carryOn(requestId: string, see: Seeing = {}): Promise<HeldBuy> {
+  async function carryOn(
+    requestId: string,
+    see: Seeing = {},
+  ): Promise<Exclude<HeldBuy, { kind: 'no_hold' }>> {
     // Read from the folder each time, since the want can go while the person decides.
     const claim = deps.claimOf(requestId)
     // A caller can hand in its whole ask, so only what follows the booking goes on to its order.
@@ -289,5 +313,5 @@ export function heldPrices(deps: HeldPriceDeps) {
     return { kind: 'ordered', asked, outcome }
   }
 
-  return { book, carryOn }
+  return { ask, book, carryOn }
 }

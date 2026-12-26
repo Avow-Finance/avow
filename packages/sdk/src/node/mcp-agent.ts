@@ -116,7 +116,7 @@ import { AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js
 import { CARDS, type ServedCard } from './mcp-cards.js'
 import { commitmentsTool } from './mcp-commitments.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
-import { type BuyRun, heldBookings } from './mcp-held.js'
+import { type BuyRun, type HeldAnswer, heldBookings } from './mcp-held.js'
 import { KEY_STAYS, type McpHost, type McpWords } from './mcp-host.js'
 import { NOT_CONNECTED } from './mcp-instructions.js'
 import { SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
@@ -516,6 +516,7 @@ export function mcpAgentOn(host: McpHost) {
     sendOnce,
     order,
     buyHeld: (mine, booking) => heldTools.buy(mine, booking),
+    followHeld: (requestId, how) => heldTools.carryOn(requestId, how),
     seeThread: (orderId) => threadTools.keepSeeing(orderId),
     askLead,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
@@ -1803,52 +1804,82 @@ export function mcpAgentOn(host: McpHost) {
   /** The buys running now, which `stop` waits for. */
   const seeing = new Set<Promise<void>>()
 
-  /**
-   * The orders being sent now, by offer version and quantity, each with the id it got, whether it
-   * was one already open, and the moment its terms were built at when that's known.
-   */
-  const sending = new Map<
-    string,
-    Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
-  >()
+  /** An order that went out: its id, whether it was open already, and when its terms were built, if known. */
+  interface Sent {
+    orderId: string
+    carried: boolean
+    builtAt: bigint | null
+  }
+  type Units = { offer: ServiceOfferVersion; quantity: number } & BuyingIntent
+
+  /** The orders being sent now, or put to a person first, by offer version and quantity. */
+  const sending = new Map<string, Promise<Sent | { held: HeldAnswer }>>()
+  const sendKey = (o: Units) => `${offerVersionId(o.offer)}:${o.quantity}`
+
+  function sendNow<T extends Sent | { held: HeldAnswer }>(
+    from: 'order' | 'card',
+    key: string,
+    send: () => Promise<T>,
+  ): Promise<T> {
+    options.onSend?.({ from, at: 'sending' })
+    const sent = send().finally(() => sending.delete(key))
+    sending.set(key, sent)
+    return sent
+  }
+
+  /** The order already open for the offer and quantity, or null when there's none. */
+  async function openOrder(mine: SandboxServices, o: Units): Promise<Sent | null> {
+    const left = await unfinishedFor(mine, o.offer, o.quantity)
+    return left && { orderId: left.orderId, carried: true, builtAt: left.builtAt }
+  }
 
   /**
-   * Sends an order for units of an offer, one send per offer version and quantity at a time, so
-   * two asks at once never both find nothing open and both send. A plain ask joins a send on its
-   * way. A card's ask, whose terms were built at the card's own moment, waits for one on its way
-   * instead, since that order isn't the card's. Either then carries on an order already open for
-   * the offer and quantity, and sends only when there's none.
+   * Sends an order whose terms were built at a moment of their own, as a card's and a want's are,
+   * one send per offer version and quantity at a time, so two asks at once never both find nothing
+   * open and both send. It waits for a send on its way, since that order isn't this one, then
+   * carries on an order already open and sends only when there's none.
    */
   async function sendOnce(
     mine: SandboxServices,
-    o: {
-      offer: ServiceOfferVersion
-      quantity: number
-      builtAt?: bigint
-      againFor?: string
-      chosen?: string
-      claim?: OrderClaim
-    } & BuyingIntent,
-  ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
-    const key = `${offerVersionId(o.offer)}:${o.quantity}`
-    const from = o.builtAt === undefined ? 'order' : 'card'
+    o: Units & { builtAt: bigint; chosen?: string; claim?: OrderClaim },
+  ): Promise<Sent> {
+    const key = sendKey(o)
     for (let busy = sending.get(key); busy; busy = sending.get(key)) {
-      if (from === 'order') {
-        options.onSend?.({ from, at: 'joined' })
-        return { ...(await busy), joined: true }
-      }
-      options.onSend?.({ from, at: 'waiting' })
+      options.onSend?.({ from: 'card', at: 'waiting' })
       await busy.catch(() => null)
     }
-    options.onSend?.({ from, at: 'sending' })
-    const sent = (async () => {
-      const left = await unfinishedFor(mine, o.offer, o.quantity)
-      if (left) return { orderId: left.orderId, carried: true, builtAt: left.builtAt }
-      const order = await mine.order(o)
-      return { orderId: order.orderId, carried: false, builtAt: o.builtAt ?? null }
-    })().finally(() => sending.delete(key))
-    sending.set(key, sent)
-    return { ...(await sent), joined: false }
+    return sendNow('card', key, async () => {
+      const open = await openOrder(mine, o)
+      if (open) return open
+      const { orderId } = await mine.order(o)
+      return { orderId, carried: false, builtAt: o.builtAt }
+    })
+  }
+
+  /**
+   * Sends a plain ask for units of an offer in the same way, but joins a send on its way. One a
+   * person decides is put to them first while the seller holds its price, unless it's an order sent
+   * again, and then no order goes out yet.
+   */
+  async function sendPlain(
+    mine: SandboxServices,
+    o: Units & { againFor?: string },
+  ): Promise<(Sent & { joined: boolean }) | { held: HeldAnswer }> {
+    const key = sendKey(o)
+    const busy = sending.get(key)
+    if (busy) {
+      options.onSend?.({ from: 'order', at: 'joined' })
+      return { ...(await busy), joined: true }
+    }
+    const sent = await sendNow('order', key, async () => {
+      const open = await openOrder(mine, o)
+      if (open) return open
+      const held = o.againFor === undefined ? await heldTools.order(mine, o) : null
+      if (held) return { held }
+      const { orderId } = await mine.order(o)
+      return { orderId, carried: false, builtAt: null }
+    })
+    return { ...sent, joined: false }
   }
 
   /**
@@ -1953,12 +1984,18 @@ export function mcpAgentOn(host: McpHost) {
       // while it's open sends one order. Once it has ended, asking again is a new order, of the
       // same purchase while its hour lasts.
       const intent = readIntentArgs(args)
-      const got = await sendOnce(mine, {
+      const got = await sendPlain(mine, {
         offer,
         quantity,
         ...intent,
         ...(againFor === undefined ? {} : { againFor }),
       })
+      if ('held' in got) {
+        const { held } = got
+        return 'orderId' in held
+          ? order({ order: held.orderId })
+          : { ...held.answer, text: [held.answer.text, ...said].join('\n\n') }
+      }
       orderId = got.orderId
       if (got.carried || got.joined) {
         said.push('You had sent this order already, so it carries on from where it stood.')

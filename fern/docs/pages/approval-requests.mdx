@@ -174,8 +174,10 @@ A person needs longer than two minutes to open a link and read it. So when `want
 - **A held price holds no stock and reserves nothing.** A seller that sells out meanwhile declines the order. The answer says "Not booked. The seller sold out while your person was deciding, and nothing was reserved."
 - **A business has six asks a day to one seller**, and five waiting at once, counted across its agents and the addresses they ask from.
 - **A seller that holds no price changes nothing else.** The order goes out the usual way, on the seller's two minute quote.
+- **A plain order is held too, from the release after 0.20.0.** The `order` tool and `avow-sandbox order --offer` ask the seller to hold its listed price first when the mandate hands that order to a person.
+- **A bargain is held the same way, from the release after 0.20.0.** When the seller's counter-offer fits the budget and goes to a person, the agent asks the seller to hold that very price before it accepts. The ask names only the seller's own price, so it tells the seller nothing of the buyer's budget or limits, and the seller answers by the rule it bargained by. Once the price is held, the agent withdraws the thread and asks its person. Their approval books it as a new order of the same purchase, which takes one place in the seller's day. When the seller holds nothing within 15 seconds, the agent accepts in the thread, and the person has the thread's own short time.
 
-From code, `buyAtHeldPrice` on `sandboxServices` does this for units of an offer, and `carryHeldPrice` carries one on by its request's id. `order` and a bargained thread keep the shorter times above.
+From code, `buyAtHeldPrice` on `sandboxServices` does this for units of an offer, and `carryHeldPrice` carries one on by its request's id. From the release after 0.20.0, `bargain` does it for a bargain when it's given `holds: true`, as `want` gives it, and `orderAtHeldPrice` does it for a plain order, where `no_hold` says to order the usual way, as when the agent may book by itself. A thread the seller accepts first, one carried on with `negotiate` or `accept_proposal`, an order sent again and one from a card your person confirmed keep the shorter times above.
 
 ## The record
 

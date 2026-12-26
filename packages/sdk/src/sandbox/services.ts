@@ -1,5 +1,6 @@
 import {
   type AuctionAward,
+  bookingRequestMismatch,
   type CommitmentReference,
   canonicalJson,
   type DeclineReason,
@@ -19,6 +20,7 @@ import {
   type OrderDeclineRequest,
   offerIdOf,
   offerListingRequestOf,
+  offerQuote,
   offerVersionId,
   offerVersionProblem,
   parseAuctionRead,
@@ -58,6 +60,7 @@ import {
   type ThreadOrderRequest,
   termsPrice,
   threadProblem,
+  threadStateAt,
   toWire,
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, toHex } from 'viem'
@@ -93,6 +96,7 @@ import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm
 import { type HeldBooking, heldBooking } from './held-bookings.js'
 import { type HeldAsk, type HeldBuy, heldPrices, type Seeing } from './held-price.js'
 import {
+  AlreadyBought,
   type BuyingIntent,
   type EarlierPurchase,
   intentDesk,
@@ -182,8 +186,14 @@ import {
   type WatchedInbox,
   watchedInbox,
 } from './told.js'
-import { chooseForWant, type Want, type WantChoice, type WantDeps } from './want.js'
-import { bargainForWant, type WantBargainOutcome } from './want-bargain.js'
+import { chooseForWant, type Want, type WantChoice, type WantDeps, wantRequest } from './want.js'
+import {
+  BargainEnded,
+  bargainForWant,
+  heldForPerson,
+  type WantBargainDeps,
+  type WantBargainOutcome,
+} from './want-bargain.js'
 import { bargainSecret } from './want-opening.js'
 import { loadWantPreference } from './want-pick.js'
 import {
@@ -240,6 +250,12 @@ const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Arr
 export const SERVICE_ORDER_SECONDS = SERVICE_ACCEPT_WITHIN - SERVICE_ORDER_ACCEPT_MARGIN
 /** How long a supplier's quote stays valid, in seconds. */
 const QUOTE_VALIDITY = 120n
+/** The seconds a seller's counter-offer has to have left before the agent asks for its price to be held. */
+const HOLD_LEAVES = 45n
+/** How long a bargain waits for the seller to hold its price, since its counter-offer is running out. */
+const BARGAIN_HOLD_WAIT_MS = 15_000
+/** The most threads a seller reads for one order, to free the place of the one its buyer withdrew. */
+const THREADS_READ_MAX = 5
 
 /** Where buying a service got to, in order. */
 export type ServiceBuyStep =
@@ -771,6 +787,15 @@ export interface SandboxServices {
    * caller then buys the usual way. A held price reserves nothing and holds no stock.
    */
   buyAtHeldPrice(o: HeldAsk & BuyingIntent & Seeing): Promise<HeldBuy>
+  /**
+   * Orders units of an offer at a held price where the mandate hands exactly that order to a person,
+   * as `buyAtHeldPrice` does. It answers `no_hold`, having asked neither the seller nor anyone else,
+   * when the agent may book it by itself, the mandate refuses it or the check can't be made, and the
+   * caller then orders the usual way. The same thing already bought or on its way throws `AlreadyBought` first.
+   */
+  orderAtHeldPrice(
+    o: { offer: ServiceOfferVersion; quantity: number } & BuyingIntent & Seeing,
+  ): Promise<HeldBuy>
   /** Carries on a booking at a held price by its request's id, such as after a restart. */
   carryHeldPrice(requestId: string, o?: Seeing): Promise<HeldBuy>
   /** The booking a request asks about at a held price, or null when the folder keeps none. */
@@ -1025,6 +1050,12 @@ export interface SandboxServices {
     o?: Omit<BuyingIntent, 'words' | 'asked'> & {
       /** Opens at most one thread for the want a folder keeps. */
       claim?: OrderClaim
+      /**
+       * Whether to have the seller hold its price while a person decides, where the mandate hands
+       * them the seller's counter-offer the agent would accept. The outcome then carries `asked`
+       * and the booking as `choice`, and `carryHeldPrice` books it.
+       */
+      holds?: boolean
       onMove?: (order: ThreadOrder) => void
       onThreadStep?: (step: ThreadBuyStep) => void
       pollEvery?: number
@@ -1944,27 +1975,42 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     ((await context.held(commitmentId)) !== null || (await mayStillLand(commitmentId, acceptBy)))
 
   /** Bookings a person decides while the seller holds its price. */
-  const held = heldPrices({
-    store,
-    settlement,
-    asking,
-    asker: sandboxFirmQuoteAsker({
-      deployment,
-      keyHex: context.item.agentKey,
-      lock: business.lock,
-      fetch: context.send,
-    }),
-    acting: context.acting,
-    supplierProfile: context.supplierProfile,
-    intents,
-    orderFor: async (commitmentId) =>
-      (await unfinished()).find((r) => r.commitmentId.toLowerCase() === commitmentId.toLowerCase())
-        ?.orderId ?? null,
-    claimOf: (requestId) => heldWantClaim(store, requestId),
-    buy,
-    now: systemClock,
-  })
-  const buyAtHeldPrice: SandboxServices['buyAtHeldPrice'] = (p) => held.book(p, intentOf(p), p)
+  const held = (waitMs?: number) =>
+    heldPrices({
+      store,
+      settlement,
+      asking,
+      asker: sandboxFirmQuoteAsker({
+        deployment,
+        keyHex: context.item.agentKey,
+        lock: business.lock,
+        fetch: context.send,
+        ...(waitMs === undefined ? {} : { waitMs }),
+      }),
+      acting: context.acting,
+      supplierProfile: context.supplierProfile,
+      intents,
+      orderFor: async (commitmentId) =>
+        (await unfinished()).find(
+          (r) => r.commitmentId.toLowerCase() === commitmentId.toLowerCase(),
+        )?.orderId ?? null,
+      claimOf: (requestId) => heldWantClaim(store, requestId),
+      buy,
+      now: systemClock,
+    })
+  const buyAtHeldPrice: SandboxServices['buyAtHeldPrice'] = (p) => held().book(p, intentOf(p), p)
+  const orderAtHeldPrice: SandboxServices['orderAtHeldPrice'] = async (p) => {
+    const { offer, quantity } = p
+    const builtAt = systemClock()
+    // A check that can't be made holds no order back. The order's own check says what's wrong.
+    const checked = await checkBuyer({ offer, quantity, builtAt, forPerson: true }).catch(
+      () => null,
+    )
+    if (!checked?.passes || !checked.needsAdministrator) return { kind: 'no_hold' }
+    // Read before the seller is asked, since a business has only so many asks a day to one seller.
+    await intents.before(unitsOf(offer, quantity), intentOf(p))
+    return buyAtHeldPrice({ ...p, builtAt })
+  }
 
   /** Adds the commitment to the ones this agent made, once, so it's listed with the others. */
   const record = (commitmentId: Hex, supplier: string, quote: ServiceQuote, fundedIn: Hex | null) =>
@@ -2062,6 +2108,34 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     await keep((k) => ({ quoted: k.quoted.filter((q) => q.orderId !== orderId) }))
   }
 
+  /**
+   * Frees the place of a thread `sale`'s buyer withdrew at the very price it now orders at, which
+   * this agent hears of nowhere else. A thread that can't be read keeps its place until it lapses.
+   */
+  async function freeWithdrawnThread(
+    sale: ServiceOrder,
+    at: { item: string; units: number; price: bigint },
+  ) {
+    const now = systemClock()
+    const same = (await kept()).quoted.filter(
+      (q) =>
+        q.orderId !== sale.orderId &&
+        q.item === at.item &&
+        !q.accepted &&
+        q.until > now &&
+        q.sale?.units === at.units &&
+        q.sale.price === at.price,
+    )
+    for (const { orderId } of same.slice(-THREADS_READ_MAX)) {
+      const read = await readThread(orderId).catch(() => null)
+      if (!read || read.problem || read.order.buyer.businessId !== sale.buyer.businessId) continue
+      const state = threadStateAt(read.order.thread, now)
+      if (state.status === 'closed' && state.why === 'declined' && state.by === 'buyer') {
+        await freePlace(orderId)
+      }
+    }
+  }
+
   async function decline(orderId: string, d: OrderDeclineRequest): Promise<ServiceOrder> {
     const { asSupplier } = context.needSupplier()
     const declined = await carried(
@@ -2142,6 +2216,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const facts = saleFacts(terms)
       if (!facts) throw new Error("The order's terms aren't a service's.")
       const counts = { units: facts.units, price: facts.price, deliverBy: facts.deliverBy }
+      // A price this agent bargained to and then held is ordered afresh, so the thread its buyer
+      // withdrew for it gives its place back first, and the sale takes one.
+      if (!publishedOffer(sale, offers)) {
+        await freeWithdrawnThread(sale, { item: version.item.name, ...counts })
+      }
       // The terms don't carry the offer's capacity, so the supplier's own agent counts against it,
       // and holds the sale to its seller's mandate. The counts, the check and the place they take
       // are one change, so two orders at once can't share the last place or both pass a limit. An
@@ -2547,6 +2626,82 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     await saveWantTender(store, tender)
     return tender
   }
+  /**
+   * Has the seller hold the price its open counter-offer names and asks the administrator about
+   * exactly that booking, before the agent accepts. The price is the seller's own, so the ask names
+   * neither the budget nor any limit. The thread is withdrawn once the price is held, so the sale
+   * is one attempt of the same purchase and takes one place in the seller's day.
+   */
+  const holdCounter =
+    (
+      choice: Extract<WantChoice, { kind: 'bargain' }>,
+      w: Want,
+      claim?: OrderClaim,
+    ): NonNullable<WantBargainDeps['holdForPerson']> =>
+    async ({ orderId, thread }) => {
+      const builtAt = systemClock()
+      const state = threadStateAt(thread, builtAt)
+      if (state.status !== 'open' || state.head.expiry <= builtAt + HOLD_LEAVES) return null
+      const { quantity, unitPrice, leadTime } = state.head
+      const offer = proposedVersion(thread.base, state.head)
+      const checked = await checkBuyer({ offer, quantity, builtAt, forPerson: true })
+      if (!checked.passes || !checked.needsAdministrator) return null
+      const purchase = await intents.idOf(orderId)
+      let ended = false
+      const asked = await held(BARGAIN_HOLD_WAIT_MS)
+        .ask(
+          {
+            offer: thread.base,
+            quantity,
+            terms: { unitPrice, leadTime },
+            builtAt,
+            chosen: wantChosenWords(choice, w),
+            fits: (terms) => bookingRequestMismatch(wantRequest(w), terms) === null,
+            onHeld: async () => {
+              await withdrawThread(orderId)
+              ended = true
+              // The want isn't out as this thread any more, so the approved booking's order takes it.
+              await claim?.refused(orderId)
+            },
+            // The want is out as the thread until that ends, so it's checked only from then on.
+            ...(claim
+              ? {
+                  claim: {
+                    ...claim,
+                    check: async () => {
+                      if (ended) await claim.check()
+                    },
+                  },
+                }
+              : {}),
+          },
+          purchase === null ? saidOf(w) : { purchase },
+        )
+        .catch((error: unknown) => {
+          throw ended && !(error instanceof AlreadyBought) ? new BargainEnded(error) : error
+        })
+      const kept = asked && (await heldBooking(store, asked.request.id))
+      if (!kept) return null
+      const { bargain: _, ...candidate } = choice.candidate
+      const terms = serviceOfferTerms(kept.offer, quantity, builtAt, settlement)
+      return {
+        asked,
+        choice: {
+          ...choice,
+          kind: 'book',
+          candidate: {
+            ...candidate,
+            version: kept.offer,
+            quote: offerQuote(kept.offer, quantity),
+            deliverBy: builtAt + kept.offer.rules.leadTime,
+          },
+          terms,
+          builtAt,
+          needsAdministrator: true,
+        },
+      }
+    }
+
   const bargain: SandboxServices['bargain'] = (choice, w, p = {}) =>
     bargainForWant(
       {
@@ -2554,6 +2709,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         counterOffer: moves.counterOffer,
         acceptProposal: moves.acceptProposal,
         withdrawThread,
+        ...(p.holds ? { holdForPerson: holdCounter(choice, w, p.claim) } : {}),
         now: systemClock,
         secret: () => bargainSecret(store),
       },
@@ -2615,6 +2771,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const outcome = await bargain(choice, w, {
         ...(p.claim ? { claim: p.claim('thread') } : {}),
         ...intentOf(p),
+        holds: true,
         ...(onMove ? { onMove } : {}),
         onThreadStep: (step) => {
           if (step.step === 'opened') trace?.followed(commitmentOfThread(step.order))
@@ -2623,6 +2780,25 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         ...(pollEvery === undefined ? {} : { pollEvery }),
         ...(signal ? { signal } : {}),
       })
+      if (heldForPerson(outcome)) {
+        const { choice: booked, asked } = outcome
+        const { onStep } = p
+        const decided = await held().carryOn(asked.request.id, {
+          onStep: (step) => {
+            if (step.step === 'ordered') {
+              trace?.followed({ commitmentId: step.order.commitmentId })
+            }
+            onStep?.(step)
+          },
+          ...(pollEvery === undefined ? {} : { pollEvery }),
+          ...(signal ? { signal } : {}),
+        })
+        if (decided.kind === 'ordered') {
+          const { outcome: bought, asked: approved } = decided
+          return { kind: 'booked', choice: booked, outcome: bought, approved }
+        }
+        return { kind: 'unapproved', choice: booked, asked: decided.asked }
+      }
       return { kind: 'bargained', choice, outcome }
     }
     if (choice.kind !== 'book') return choice
@@ -3072,7 +3248,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     purchaseAt: intents.standing,
     buy,
     buyAtHeldPrice,
-    carryHeldPrice: (requestId, see) => held.carryOn(requestId, see),
+    orderAtHeldPrice,
+    carryHeldPrice: (requestId, see) => held().carryOn(requestId, see),
     heldPriceBooking: (requestId) => heldBooking(store, requestId),
     withdrawOrder,
     findForWant,
