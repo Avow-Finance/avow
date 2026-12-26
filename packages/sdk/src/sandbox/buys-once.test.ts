@@ -162,6 +162,19 @@ describe('a run that stops part way', () => {
     expect(lock.size).toBe(1)
   })
 
+  it('waits for the chain where nothing says whether Avow approved the reserve', async () => {
+    const s = await sandbox()
+    s.avow.unserved()
+    const store = await s.folder()
+    commits.mockRejectedValueOnce(new Error('the process stopped'))
+    const first = await s.agent(store)
+    await expect(first.buy(units)).rejects.toThrow('the process stopped')
+    const [kept] = await first.unfinished()
+    commits.mockResolvedValue({ ok: false, reason: 'message.expired', layer: 'avow' })
+    const next = (await s.agent(store)).buy({ resume: kept?.orderId ?? '', pollEvery: 1 })
+    await expect(next).rejects.toBeInstanceOf(PurchaseUnsettled)
+  })
+
   it('says refused once the chain shows the reserve never can land, and may then buy again', async () => {
     const s = await sandbox()
     const store = await s.folder()

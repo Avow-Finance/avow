@@ -220,7 +220,7 @@ export class PurchaseUnsettled extends Error {
 
   constructor(commitmentId: Hex) {
     super(
-      'Avow approved the reserve for this order and it may still land on the lock, so nothing new was sent. Ask again in three minutes to hear where it got to.',
+      'A reserve for this order may still land on the lock, so nothing new was sent. Ask again in three minutes to hear where it got to.',
     )
     this.name = 'PurchaseUnsettled'
     this.commitmentId = commitmentId

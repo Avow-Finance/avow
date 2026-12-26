@@ -144,7 +144,10 @@ export interface ThreadBuyingDeps {
     o: { commitmentId: Hex; supplier: string; quote: ServiceQuote } & AskSeeing,
   ): Promise<Reserved>
   /** Tells the mailbox the reserve landed, and answers with the thread order Avow then holds. */
-  reportReserved(orderId: string, fundedIn: Hex | null, signal?: AbortSignal): Promise<ThreadOrder>
+  reportReserved(
+    orderId: string,
+    of: { commitmentId: Hex; builtAt: bigint; fundedIn: Hex | null; signal?: AbortSignal },
+  ): Promise<ThreadOrder | null>
   now(): bigint
 }
 
@@ -525,7 +528,10 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     order: ThreadOrder,
     agreed: { proposal: NegotiationMove; quote: ServiceQuote },
     seeing: AskSeeing,
-  ): Promise<{ order: ThreadOrder; fundedIn: Hex | null } | Unreserved> {
+  ): Promise<
+    | { order: ThreadOrder; fundedIn: Hex | null }
+    | (Omit<Unreserved, 'reason'> & { reason: ReasonCode | 'acceptance.missed' })
+  > {
     const { proposal, quote } = agreed
     const commitmentId = mine.proposal.move.commitmentId
     const changed = serviceQuoteProblem(
@@ -548,7 +554,14 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     })
     if (!reserved.ok) return reserved
     const { fundedIn } = reserved
-    return { order: await deps.reportReserved(mine.orderId, fundedIn, seeing.signal), fundedIn }
+    const { signal } = seeing
+    const reported = await deps.reportReserved(mine.orderId, {
+      commitmentId,
+      builtAt: proposal.builtAt,
+      fundedIn,
+      ...(signal ? { signal } : {}),
+    })
+    return reported ? { order: reported, fundedIn } : { ok: false, reason: 'acceptance.missed' }
   }
 
   /**
