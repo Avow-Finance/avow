@@ -116,7 +116,8 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
            line, keeps a second listener off the folder, and when it stops says why, what still
            waits and how to resume. --answer-firm-quotes also answers firm price asks, from agents
            whose person has no business yet and from businesses whose person has a booking to
-           approve, for whom the price holds up to ten minutes. --accept-at <dollars> sets the
+           approve, for whom the price holds up to ten minutes. As of this release testnet
+           doesn't send the asks from businesses yet. --accept-at <dollars> sets the
            lowest price a unit it accepts when a buyer bargains, above your lowest and at most your
            listed price. It's optional and kept until you set it again. With none, the agent picks
            its own

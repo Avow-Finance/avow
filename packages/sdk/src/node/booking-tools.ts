@@ -71,6 +71,8 @@ export function bookingTools(deps: {
    * funded here.
    */
   carryBooking: (requestId: string) => Promise<ToolAnswer | null>
+  /** What became of a booking whose approval Avow already took, or null when it took none. */
+  afterReserve: (requestId: string) => Promise<ToolAnswer | null>
   screen: () => string | null
   /**
    * How an answer about a booking just put to the administrator opens, with its link, and whether
@@ -348,6 +350,9 @@ export function bookingTools(deps: {
       })
     } catch (error) {
       if (error instanceof BookingNotCovered) {
+        // A used approval means a reserve was approved, so the purchase and the lock say the rest.
+        const after = error.state === 'active' ? await deps.afterReserve(requestId) : null
+        if (after) return after
         return {
           text: `${error.message} Call request_status with request ${requestId} to see where it stands, or book again for a new card.`,
           structured: {

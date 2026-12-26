@@ -161,6 +161,8 @@ The administrator approves by having the root key sign the `HumanApproval` that 
 
 ### A price held while the person decides
 
+Testnet doesn't carry this yet. Until it does, `want` orders the booking the way the section above describes, on the seller's own two-minute quote.
+
 A person needs longer than two minutes to open a link and read it. So when `want` picks a fit at its listed price and the mandate hands it to a person, the agent first asks the seller to hold that price, for up to ten minutes. The seller's agent answers with the same signed `FirmQuote` a setup's booking carries, for exactly that booking. The request then carries the quote in place of an agreement, and the person decides by a minute before the quote ends. Their approval lasts to its end, so one given at the last moment still has that minute to be ordered and funded.
 
 1. The agent asks the seller with `POST /v1/sandbox/firm-quotes`, signed under its business's lock.

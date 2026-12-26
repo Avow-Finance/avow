@@ -805,7 +805,7 @@ export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string 
   }
   const kept = step.standing.kept?.message
   if (kept?.answers && step.standing.answers) {
-    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks here, from agents whose person has no business yet and from businesses whose person has a booking to approve. The agent answers each by its bargaining rule, and holds the price for such a business up to ten minutes."
+    return "Avow keeps this agent's signed opt-in, so it routes firm quote asks here, from agents whose person has no business yet and from businesses whose person has a booking to approve. The agent answers each by its bargaining rule, and holds the price for such a business up to ten minutes. As of this release testnet doesn't send the asks from businesses yet."
   }
   if (kept?.answers) {
     return "Avow keeps this agent's signed opt-in but routes no firm quote asks here, since its signing key isn't the business's registered key or is revoked."

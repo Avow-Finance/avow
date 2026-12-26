@@ -214,6 +214,20 @@ describe('a booking a person decides at a price its seller holds', () => {
     expect(w.seen.reserves).toHaveLength(1)
   })
 
+  it('says the same when it stopped before it marked the order ended', async () => {
+    const w = await finishedByItsOrder()
+    const text = (await w.store.read('held-bookings')) ?? ''
+    expect(text).toMatch(/"ended": ?true/)
+    await w.store.write('held-bookings', text.replace(/"ended": ?true/, '"ended":false'))
+    await expect(w.buying.carryHeldPrice(REQUEST, { pollEvery: 1 })).rejects.toMatchObject({
+      name: 'AlreadyBought',
+      earlier: { state: 'booked' },
+    })
+    expect(w.seen.letGo).toEqual([])
+    // The purchase is still there to be found.
+    expect((await w.buying.purchaseAt(w.purchase))?.standing?.state).toBe('booked')
+  })
+
   it('orders no other booking under a purchase that was already made', async () => {
     const w = await finishedByItsOrder()
     const other = w.buying.buy({
