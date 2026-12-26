@@ -36,6 +36,9 @@ export interface SearchInput {
 /** The most a budget takes, in dollars, which is the most an offer's price takes too. */
 const MOST_DOLLARS = 1_000_000_000
 
+/** The same in micros, for a search that leaves no offer out for its price. */
+export const MOST_BUDGET = BigInt(MOST_DOLLARS) * 1_000_000n
+
 /** A search read from what a person or a model gave, or why it can't be sent. */
 export function readSearchInput(input: SearchInput): OfferSearchInput | { error: string } {
   const { query, budget, quantity, deliver_by: deliverBy } = input

@@ -32,6 +32,7 @@ const ARGUMENTS = new Set<string>([
   'compute',
   'service',
   // The name init gives an agent when the person names none.
+  'offer_id',
   'agent',
   // The tool sets enable_tools takes.
   ...TOOL_SETS,
