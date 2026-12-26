@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import type { Address } from 'viem'
 import { approvalLink, approvalRequestLink } from '../sandbox/connect.js'
 import { setupLink } from '../sandbox/setup-request.js'
-import { knownClient } from './agent-name.js'
+import { knownClient, passesOnChats } from './agent-name.js'
+import { someoneAtComputer } from './at-computer.js'
 
 /**
  * Opens the approval page in the person's own browser when the agent runs on the same computer,
@@ -46,6 +47,8 @@ export interface BrowserPlace {
   env: Readonly<Record<string, string | undefined>>
   /** The MCP client's name from its `initialize`, or null before it said one. */
   client: string | null
+  /** Whether someone is at this computer now, which a test replaces. */
+  atComputer?: () => boolean
 }
 
 /** Why this may not run on the computer its person is at, or null when it does. */
@@ -61,17 +64,24 @@ export function awayFromPerson(place: Pick<BrowserPlace, 'platform' | 'env'>): s
   return desktop ? null : "it doesn't run on a desktop"
 }
 
+/**
+ * Why the person in this client's chat may not be at this computer, or null when they are, the one
+ * rule for it that the browser and the time zone share. A client not known as one a person works in,
+ * such as a script running agents unattended, never counts. One that passes on chats from other
+ * devices counts only while someone is using this computer.
+ */
+export function clientAway({ platform, client, atComputer }: BrowserPlace): string | null {
+  if (knownClient(client) === null) return "its client isn't one a person works in directly"
+  if (!passesOnChats(client)) return null
+  return (atComputer ?? (() => someoneAtComputer(platform)))()
+    ? null
+    : 'nobody used this computer in the last few minutes, and the chat may come from another device'
+}
+
 /** Why the agent won't open a browser here, or null when it may. */
 export function browserProblem(place: BrowserPlace): string | null {
   if (place.env[NO_BROWSER_ENV]) return `${NO_BROWSER_ENV} is set`
-  const away = awayFromPerson(place)
-  if (away) return away
-  // A client not known as one a person works in, such as a script running agents unattended,
-  // never gets a browser.
-  if (knownClient(place.client) === null) {
-    return "its client isn't one a person works in directly"
-  }
-  return null
+  return awayFromPerson(place) ?? clientAway(place)
 }
 
 /**

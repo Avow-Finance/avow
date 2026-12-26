@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vitest'
 import { type Want, type WantCandidate, wantSearch } from '../sandbox/want.js'
 import type { FirmQuoteNote, WantSetupChoice } from '../sandbox/want-setup.js'
 import { MCP_TOOLS } from './mcp.js'
+import { usdCents } from './tool-answer.js'
 import type { GuidedTool } from './tool-description.js'
-import { nextSentences, relayLines } from './want-setup.js'
+import { nextSentences, relayLines, setupFactLines } from './want-setup.js'
 
 const NOW = 1_800_000_000n
 const DAY = 86_400n
@@ -38,17 +39,28 @@ const want: Want = {
   offsetMinutes: 540,
 }
 
+/** What the lines read of the setup beside its choice. */
+const SETUP = {
+  link: 'https://example.test/#setup-x',
+  pairingCode: 'AB-12',
+  businessName: 'Zushi Labs',
+  bookingRefreshes: false,
+  budget: null,
+  now: NOW,
+}
+
+type Proposed = Extract<WantSetupChoice, { kind: 'propose' }>
+
 /**
- * A relay built for this offer version, bargained for when `bargain` is set. With `quoted`, the
+ * A choice built for this offer version, bargained for when `bargain` is set. With `quoted`, the
  * seller's agent agreed that firm quote, so the setup approves one booking at its price.
  */
-function relayFor(
+function choiceFor(
   version: ServiceOfferVersion,
   testBusiness: boolean,
   bargain = false,
-  opened = false,
   quoted: (FirmQuoteNote & { outcome: 'agreed' }) | null = null,
-): string[] {
+): Proposed {
   const search = wantSearch(want)
   const listed = bargain ? { ...search, budget: dollars(1_000) } : search
   const candidate = {
@@ -57,13 +69,31 @@ function relayFor(
     testBusiness,
     ...(bargain ? { bargain: true as const } : {}),
   } satisfies WantCandidate
-  const choice = {
+  const fixed = !bargain || quoted !== null
+  const total = quoted?.agreed ?? candidate.quote.total
+  return {
     kind: 'propose',
     candidate,
     overCeiling: [],
     firmQuote: quoted,
     bargains: [],
-    options: [],
+    options: fixed
+      ? [
+          {
+            candidate,
+            firmQuote: quoted,
+            facts: {
+              total,
+              listedTotal: candidate.quote.total,
+              bargained: quoted !== null,
+              held: total / 5n,
+              deliverBy: NOW + 3600n,
+              freeCancelBy: NOW + 900n,
+              goodUntil: NOW + 600n,
+            },
+          },
+        ]
+      : [],
     picked: null,
     withdrawn: [],
     // The booking's offer and units price it, and its terms say when it has to be approved by. A
@@ -85,26 +115,31 @@ function relayFor(
         expiry: NOW + 5n * DAY,
       },
     },
-  } as unknown as Extract<WantSetupChoice, { kind: 'propose' }>
-  return relayLines(
-    choice,
-    want,
-    {
-      link: 'https://example.test/#setup-x',
-      pairingCode: 'AB-12',
-      businessName: 'Zushi Labs',
-      bookingRefreshes: false,
-      budget: null,
-    },
-    opened,
-  )
+  } as unknown as Proposed
 }
 
-/** The sentence on how the price is paid, read from a relay built for this offer version. */
-const paymentSentence = (version: ServiceOfferVersion, testBusiness: boolean): string =>
-  relayFor(version, testBusiness)[2] ?? ''
+/** What the person hears of `choiceFor`. */
+const relayFor = (
+  version: ServiceOfferVersion,
+  testBusiness: boolean,
+  bargain = false,
+  opened = false,
+  quoted: (FirmQuoteNote & { outcome: 'agreed' }) | null = null,
+): string[] => relayLines(choiceFor(version, testBusiness, bargain, quoted), want, SETUP, opened)
 
-describe('the payment sentence a want relays', () => {
+/** Tinderbrook's agent agreeing $384 to an opening of $337.92, as it does on testnet. */
+const AGREED: FirmQuoteNote & { outcome: 'agreed' } = {
+  outcome: 'agreed',
+  opening: 337_920_000n,
+  agreed: dollars(384),
+  unitPrice: dollars(2),
+}
+
+/** The sentence on how the price is paid, which the model hears for this offer version. */
+const paymentSentence = (version: ServiceOfferVersion, testBusiness: boolean): string =>
+  setupFactLines(choiceFor(version, testBusiness), want, SETUP)[2] ?? ''
+
+describe('the payment sentence a want tells the model', () => {
   it('reads the price, the due date, the route and the reserve from the offer and its quote', () => {
     expect(paymentSentence(h100({}), true)).toBe(
       "The $384 is due 7 days after the delivery deadline, by the seller's invoice, and the $76.80 held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
@@ -129,61 +164,106 @@ describe('the payment sentence a want relays', () => {
   })
 })
 
-describe('the relay for a want the agent bargains for', () => {
-  it("says the seller's ask and the most it holds, and names no agreed price", () => {
-    const listed = { ...h100({}), unitPrice: 2_200_000n }
-    const [, ask, bargain, payment] = relayFor(listed, true, true)
+describe('the lines a person reads before they open the setup page', () => {
+  const listed = { ...h100({}), unitPrice: 2_200_000n }
+  // One H100 SXM hour at $2.07, whose reserve is $79.488.
+  const sxm = { ...h100({}), unitPrice: 2_300_000n }
+
+  it('say an agreed deal, the link with its code and what the link does, and no more', () => {
+    const relay = relayLines(
+      choiceFor(listed, true, true, AGREED),
+      want,
+      { ...SETUP, bookingRefreshes: true },
+      false,
+    )
+    expect(relay).toEqual([
+      'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today, $76.80 held.',
+      'Approve it at https://example.test/#setup-x once it shows pairing code AB-12.',
+      'The link approves nothing by itself, and a test business delivers and bills nothing.',
+    ])
+  })
+
+  it('give each of two deals a line, with what is held never shown as less than it is', () => {
+    const one = choiceFor(listed, true, true, AGREED)
+    const agreed = { ...AGREED, agreed: 397_440_000n, unitPrice: 2_070_000n }
+    const two = choiceFor(sxm, true, true, agreed)
+    const relay = relayLines({ ...one, options: [...one.options, ...two.options] }, want, SETUP)
+    expect(relay).toEqual([
+      'Tinderbrook Compute (test business), $384 (listed $422.40), delivered by 6:00 pm today, $76.80 held.',
+      'Tinderbrook Compute (test business), $397.44 (listed $441.60), delivered by 6:00 pm today, $79.49 held.',
+      'Pick one at https://example.test/#setup-x once it shows pairing code AB-12.',
+      'The link approves nothing by itself, and test businesses deliver and bill nothing.',
+    ])
+    expect(usdCents(79_480_001n)).toBe('$79.49')
+    expect(usdCents(79_480_000n)).toBe('$79.48')
+  })
+
+  it('say what an agent that still bargains may then do by itself, and name no agreed price', () => {
+    const [ask, grant] = relayFor(listed, true, true)
     expect(ask).toBe(
-      'Tinderbrook Compute (test business) asks $422.40 for 192 H100 hours, over your $400 budget, and opens its price to bargaining.',
+      'Tinderbrook Compute (test business) asks $422.40, over your $400 budget, and opens its price to bargaining.',
     )
-    expect(bargain).toBe(
-      'Then this agent bargains and books only at a price both agents agree within $400, and reserves at most $79.872 in your lock when it books.',
+    expect(grant).toMatch(
+      /^Once you approve, this agent bargains and books by itself, only with that seller and at \$400 or less, holding at most \$200 at once, until .+ \(UTC\+9\)\.$/,
     )
-    expect(payment).toBe(
-      "The agreed price is due 7 days after the delivery deadline, by the seller's invoice, and what's held comes back unless the seller charges a late cancellation or a no-show, and a test business bills nothing.",
+  })
+
+  it('say when a booking nothing can refresh lapses', () => {
+    expect(relayFor(h100({}), true)[1]).toMatch(
+      /^This deal lapses at .+, and this agent has to ask again after that\.$/,
     )
+  })
+
+  it('call no seller a test business that Avow lists as none', () => {
+    const relay = relayFor(h100({}), false)
+    expect(relay[0]).toContain('which no check has verified')
+    expect(relay.at(-1)).toBe('The link approves nothing by itself.')
+  })
+
+  it('swap the link for the open page and keep the rest', () => {
+    for (const bargain of [false, true]) {
+      const sent = relayFor(bargain ? listed : h100({}), true, bargain)
+      const opened = relayFor(bargain ? listed : h100({}), true, bargain, true)
+      expect(opened).toHaveLength(sent.length)
+      expect(opened.at(-2)).toMatch(
+        /^The page is open in your browser, so approve .+ once it shows/,
+      )
+      expect(opened.filter((_, i) => i !== opened.length - 2)).toEqual(
+        sent.filter((_, i) => i !== sent.length - 2),
+      )
+    }
   })
 })
 
-describe('the relay once the page is open on this computer', () => {
-  const OPENED =
-    'The page is open in your browser, so check it shows that pairing code, then approve with your passkey, such as Touch ID.'
+describe('what the model hears beside those lines', () => {
+  const listed = { ...h100({}), unitPrice: 2_200_000n }
 
-  it('keeps all six sentences of a fixed fit, the approve-by time among them, and swaps the link for the open page', () => {
-    const sent = relayFor(h100({}), true)
-    const opened = relayFor(h100({}), true, false, true)
-    expect(opened).toHaveLength(6)
-    expect(opened.slice(0, 4)).toEqual(sent.slice(0, 4))
-    expect(opened[1]).toMatch(/sets this agent's key to move that \$76\.80 once/)
-    expect(opened[3]).toMatch(/^Approve it by .+, since the booking lapses after that/)
-    expect(opened[4]).toBe(OPENED)
-    expect(sent[4]).toBe(
-      'Open https://example.test/#setup-x and check it shows pairing code AB-12.',
-    )
-    expect(opened[5]).toBe('The link grants nothing by itself.')
+  it('holds every term a person no longer reads in the chat, in exact amounts', () => {
+    const facts = setupFactLines(choiceFor(listed, true, true, AGREED), want, SETUP).join(' ')
+    for (const term of [
+      '192 units of "Test H100 hour"',
+      'for $384, agreed down from $422.40',
+      'free to cancel until',
+      'good until',
+      'sets up "Zushi Labs"',
+      "sets this agent's key to move that reserve once",
+      'The $384 is due 7 days after the delivery deadline',
+      'comes back unless the seller charges a late cancellation or a no-show',
+      'a firm quote the seller',
+    ]) {
+      expect(facts).toContain(term)
+    }
   })
 
-  it('keeps all six sentences of a bargain fit and swaps the link for the open page', () => {
-    const listed = { ...h100({}), unitPrice: 2_200_000n }
-    const sent = relayFor(listed, true, true)
-    const opened = relayFor(listed, true, true, true)
-    expect(opened).toHaveLength(6)
-    expect(opened.slice(0, 4)).toEqual(sent.slice(0, 4))
-    expect(opened.join(' ')).not.toMatch(/Approve it by/)
-    expect(opened[4]).toBe(OPENED)
-    expect(opened[5]).toBe('The link grants nothing by itself.')
+  it("says the key's daily limit and the most a bargain reserves", () => {
+    const facts = setupFactLines(choiceFor(listed, true, true), want, SETUP).join(' ')
+    expect(facts).toContain('$79.872')
+    expect(facts).toContain('move at most $1,000 a day')
+    expect(facts).toContain('The agreed price is due 7 days after the delivery deadline')
   })
 })
 
 const COUNTS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight']
-
-/** Tinderbrook's agent agreeing $384 to an opening of $337.92, as it does on testnet. */
-const AGREED: FirmQuoteNote & { outcome: 'agreed' } = {
-  outcome: 'agreed',
-  opening: 337_920_000n,
-  agreed: dollars(384),
-  unitPrice: dollars(2),
-}
 
 /** How many sentences a line holds, read from its full stops. The fixture's names hold none. */
 const sentencesIn = (line: string): number => line.split(/(?<=\.) (?=[A-Z])/).length
@@ -206,30 +286,16 @@ describe('the count of sentences a want sends its person', () => {
 
   it('says the number of sentences that follow', () => {
     expect(nextSentences(['One.'])).toBe('the next one sentence')
-    expect(nextSentences(relays['a bargain fit'])).toBe('the next six sentences')
+    expect(nextSentences(relays['a bargain fit'])).toBe('the next four sentences')
     expect(nextSentences(['A.', 'B.', 'C.'])).toBe('the next three sentences')
-  })
-
-  it('sends eight sentences for a firm quote the seller agreed, the two on the quote first', () => {
-    const relay = relays['a firm quote fit']
-    expect(nextSentences(relay)).toBe('the next eight sentences')
-    expect(relay.slice(0, 2)).toEqual([
-      'Tinderbrook Compute (test business) asked $422.40.',
-      'Its agent agreed $384.',
-    ])
-    expect(relay[3]).toMatch(
-      /^Then it books .+ for \$384 in total and holds \$76\.80 in your lock now/,
-    )
-    expect(relay[5]).toMatch(/^Approve it by .+ \(UTC\+9\), since the booking lapses after that/)
   })
 
   it("leaves the count to the answer in the want tool's description, since it differs by path", () => {
     // Everything the model reads about want, its description and its guidance.
     const want: GuidedTool | undefined = MCP_TOOLS.find((t) => t.name === 'want')
     const description = `${want?.description} ${want?.guidance}`
-    // A fixed fit sends six, a bargain fit six and a firm quote eight, so a count in the
-    // description would be wrong for one of them. The answer says how many, from `nextSentences`.
-    expect(new Set(Object.values(relays).map(nextSentences)).size).toBeGreaterThan(1)
+    // One deal, several deals and a bargain differ, so a count in the description would be wrong for
+    // one of them. The answer says how many, from `nextSentences`.
     expect(description).toContain('and says how many to send')
     expect(description).not.toMatch(
       new RegExp(`\\b(${COUNTS.join('|')}) (short )?sentences|\\b(${COUNTS.join('|')}) for a fit`),

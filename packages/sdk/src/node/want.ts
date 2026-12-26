@@ -50,6 +50,7 @@ import {
   outcomeRefusal,
   outcomeSentence,
 } from './services.js'
+import type { ToolAnswer } from './tool-answer.js'
 
 /**
  * What `want` says, from the MCP server and from `avow-sandbox want`, and how both read a want. A
@@ -82,6 +83,33 @@ const FIELD_WORDS: Record<(typeof WANT_FIELDS)[number], string> = {
 /** An exact time with its offset, so "by Friday" can't be read in the wrong zone. */
 const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
 
+/** Why a want can't be read. */
+export interface UnreadWant {
+  error: string
+  /**
+   * The delivery as given, down to the second, when all it lacks is the person's offset from UTC.
+   * The want reads fine then, so a tool answers with what to add and never as a failure.
+   */
+  needsOffset?: string
+}
+
+/** A day or a time with no offset, down to the second, as `exactTimeIn` reads it. */
+const localTimeOf = (given: string): string => (exactTimeIn(given, 'UTC') ?? given).slice(0, 19)
+
+/**
+ * What a tool answers for a want it couldn't read. "By Friday" is an ordinary sentence, so where only
+ * the offset is missing it's the want's next step and no error. It names no zone as the person's,
+ * since this server can't tell, and nothing is booked on a guess. Anything else throws.
+ */
+export function unreadWant({ error, needsOffset }: UnreadWant): ToolAnswer {
+  if (needsOffset === undefined) throw new RangeError(error)
+  return {
+    text: `One thing to add, and nothing was booked yet. This server can't tell whether it runs on your person's computer, so it doesn't assume their time zone. Call want again now with the same fields and deliver_by as ${needsOffset} followed by your person's offset from UTC, written like +09:00. Take the offset from what they told you or what your client says about them, and only if neither says, ask them for their time zone.`,
+    structured: { status: 'needs_time_zone', deliverBy: needsOffset },
+    isError: false,
+  }
+}
+
 /**
  * A delivery deadline as an exact time with its offset, and whether that offset is the person's
  * computer's, since they named none, or why it can't be read.
@@ -89,7 +117,7 @@ const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:
 function readDeliverBy(
   given: unknown,
   zone: string | null,
-): { exact: string; assumed: boolean } | { error: string } {
+): { exact: string; assumed: boolean } | UnreadWant {
   if (typeof given === 'string') {
     if (EXACT_TIME.test(given)) return { exact: given, assumed: false }
     // Any zone tells a day or a time with no offset apart from words that are neither.
@@ -98,6 +126,7 @@ function readDeliverBy(
       if (exact !== null) return { exact, assumed: true }
       return {
         error: `This agent can't tell your person's time zone, since it may not run on their computer. Give the delivery as ${EXACT_TIME_FORM}, from the time zone your person told you, and ask them for it only if they haven't. Nothing was booked.`,
+        needsOffset: localTimeOf(given),
       }
     }
   }
@@ -117,7 +146,7 @@ export function readWantInput(
   input: WantInput,
   now: bigint,
   zone: string | null = null,
-): Want | { error: string } {
+): Want | UnreadWant {
   const missing = WANT_FIELDS.filter((f) => input[f] === undefined || input[f] === null)
   if (missing.length > 0) {
     return {
@@ -179,7 +208,7 @@ export function readWantArgs(
   args: readonly string[],
   now: bigint,
   zone: string | null = null,
-): Want | { error: string } {
+): Want | UnreadWant {
   const input: WantInput = {}
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i] as string
