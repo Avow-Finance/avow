@@ -1,20 +1,14 @@
 import {
   dollars,
-  type NegotiationThread,
-  parseSignedMove,
-  parseThreadOrderRequest,
   SANDBOX_PATHS,
   SERVICE_CATEGORY,
   type ServiceOfferVersion,
-  type SignedMove,
-  signedMoveProblem,
-  type ThreadOrder,
   termsPrice,
-  threadStateAt,
 } from '@avow-finance/spec'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
+import { threadMailbox } from '../test/thread-mailbox.js'
 import { loadCommitments } from './store.js'
 
 const commits = vi.fn()
@@ -50,8 +44,6 @@ const BUYER = 'sandbox-buyer'
 const SELLER = 'sandbox-seller'
 const HOUR = 3600n
 const FUNDED = `0x${'aa'.repeat(32)}`
-const ACCEPTED = `0x${'bb'.repeat(32)}`
-const MANDATE = `0x${'cd'.repeat(32)}`
 
 const draft = {
   item: { name: 'Transcript', summary: 'One hour of audio transcribed into English text' },
@@ -73,31 +65,12 @@ const draft = {
 const folder = (businessId: string, sells = false) =>
   folderWithAgent(businessId, { sells, suppliers: [SELLER], categories: [SERVICE_CATEGORY] })
 
-const now = () => BigInt(Math.floor(Date.now() / 1000))
-
-/**
- * Avow's mailbox for one thread order between a buyer and a seller in two folders, on the paths a
- * thread order takes. It keeps a move only when the thread takes it, and moves the order on as
- * each side reports, as Avow's does.
- */
+/** A buyer and a seller in two folders, each with Avow's mailbox for the one thread between them. */
 async function twoAgents() {
   const buyer = await folder(BUYER)
   const seller = await folder(SELLER, true)
-  let order: ThreadOrder | null = null
+  const mailbox = threadMailbox(BUYER)
   const paths: string[] = []
-  const reported: unknown[] = []
-  const domain = { chainId: deployment.chainId, verifyingContract: LOCK }
-  const restate = (thread: NegotiationThread): ThreadOrder => {
-    if (!order) throw new Error('No thread')
-    return { ...order, thread, status: threadStateAt(thread, now()).status } as ThreadOrder
-  }
-  const take = (move: SignedMove) => {
-    if (!order) throw new Error('No thread')
-    const problem = signedMoveProblem(order.thread, move, domain, now())
-    if (problem) return json({ error: { reason: problem, message: 'Refused' } }, 400)
-    order = restate({ ...order.thread, moves: [...order.thread.moves, move] })
-    return json(wire(order))
-  }
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
     const absent = noPurchaseRoute(path)
@@ -108,56 +81,15 @@ async function twoAgents() {
     }
     paths.push(path)
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
-    if (path === SANDBOX_PATHS.threadOrders) {
-      const request = parseThreadOrderRequest(body)
-      if (!request) return json({ error: { reason: 'message.invalid', message: 'Bad' } }, 400)
-      order = {
-        orderId: request.orderId,
-        thread: {
-          base: request.base,
-          buyer: { businessId: BUYER, mandateHash: MANDATE as `0x${string}` },
-          settlement: {
-            arbiter: deployment.arbiter,
-            day90SupplierShareBps: deployment.day90SupplierShareBps,
-          },
-          moves: [],
-        },
-        buyer: {
-          businessId: BUYER,
-          account: LOCK,
-          lock: LOCK,
-          chainId: deployment.chainId,
-          mandateHash: MANDATE as `0x${string}`,
-        },
-        requestedAt: now(),
-        status: 'open',
-      }
-      return take(request.proposal)
-    }
-    if (!order) return json({ error: { reason: 'order.unknown', message: 'No order' } }, 404)
-    if (path === SANDBOX_PATHS.threadMove(order.orderId)) {
-      const move = parseSignedMove(body)
-      if (!move) return json({ error: { reason: 'message.invalid', message: 'Bad' } }, 400)
-      return take(move)
-    }
-    if (path === SANDBOX_PATHS.threadReserved(order.orderId)) {
-      reported.push(body)
-      const reserve = { fundedIn: body.fundedIn, amount: '1', acceptBy: `${now() + 600n}` }
-      const reserved = { ...wire(order), status: 'reserved', reserve }
-      // The seller accepts as soon as the reserve is reported, which the next read shows.
-      order = { ...order, status: 'accepted', reserve, acceptedIn: ACCEPTED } as never
-      return json(reserved)
-    }
-    if (path === SANDBOX_PATHS.threadOrder(order.orderId)) return json(wire(order))
-    return json({ error: { reason: 'request.invalid', message: `No route ${path}` } }, 404)
+    return mailbox.answer(path, body)
   }) as typeof globalThis.fetch
   return {
     buying: await sandboxServices({ store: buyer.store, fetch }),
     selling: await sandboxServices({ store: seller.store, fetch }),
     store: buyer.store,
-    order: () => order,
+    order: mailbox.order,
     paths,
-    reported,
+    reported: mailbox.reported,
   }
 }
 
