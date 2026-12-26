@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isPlainText, markedUnplain, unplainMarks } from './text.js'
+import { isPlainText, markedUnplain, quotedText, shownText, unplainMarks } from './text.js'
 
 /** The invisible characters a format-character rule catches, and those beside it no rule did. */
 const UNSEEN = [
@@ -35,6 +35,53 @@ describe('characters that show nothing', () => {
       'Love \u2764\ufe0f Labs',
     ]) {
       expect(isPlainText(text, 120), text).toBe(true)
+    }
+  })
+})
+
+describe("someone else's words in an answer a chat may render", () => {
+  it('leaves an ordinary name as it was written', () => {
+    for (const name of [
+      'Acme (Japan)',
+      'A_B Labs',
+      'gpt_4_mini runs',
+      'Smith & Co.',
+      '北風 研究所（東京）',
+      'Booking.com',
+      'Node.js training, 24:7 [spot]',
+      'E*Trade',
+      '5* & 4* hotels',
+      'Under <8 hours, ~2 days',
+      "O'Brien #1",
+      'Love \u2764\ufe0f Labs',
+    ]) {
+      expect(shownText(name), name).toBe(name)
+      expect(quotedText(name), name).toBe(`"${name}"`)
+    }
+  })
+
+  it('leaves nothing live: no link, address, tag, code span or styling', () => {
+    for (const [wrote, shown] of [
+      ['[a](b)', '[a][U+0028]b)'],
+      ['![a](b)', '![a][U+0028]b)'],
+      ['[a]: b', '[a][U+003A] b'],
+      ['<b>a', '[U+003C]b>a'],
+      ['`a', '[U+0060]a'],
+      ['http://a.example', 'http:[U+002F]/a.example'],
+      ['//a.example', '[U+002F]/a.example'],
+      ['www.a.example', 'www[U+002E]a.example'],
+      ['a.example/b', 'a[U+002E]example/b'],
+      ['a@b.example', 'a[U+0040]b.example'],
+      ['**a**', '[U+002A][U+002A]a[U+002A][U+002A]'],
+      ['~~a~~', '[U+007E][U+007E]a[U+007E][U+007E]'],
+      ['_a_', '[U+005F]a[U+005F]'],
+      // A marker's own bracket never becomes a link's words.
+      ['`(a)', '[U+0060][U+0028]a)'],
+      ['\u202e((a)', '[U+202E][U+0028][U+0028]a)'],
+      ['a\nb', 'a[U+000A]b'],
+    ] as const) {
+      expect(shownText(wrote), wrote).toBe(shown)
+      expect(shownText(wrote)).not.toContain('\\')
     }
   })
 })

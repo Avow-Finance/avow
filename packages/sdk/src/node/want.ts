@@ -11,6 +11,7 @@ import {
   SETUP_ASKED_WHAT_RULE,
   type ServiceOrder,
   setupAskedWhatFits,
+  shownText,
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
 import { cancellationTermsWords } from '../sandbox/cancellation.js'
@@ -242,14 +243,14 @@ export type SellerOf = Pick<WantCandidate, 'testBusiness' | 'version'> & {
  */
 export function sellerWords(c: SellerOf): string {
   return c.testBusiness
-    ? `${c.supplier.name} (${c.version.supplier})`
+    ? `${shownText(c.supplier.name)} (${c.version.supplier})`
     : `sandbox business ${quotedText(c.supplier.name)} (${c.version.supplier}), which no check has verified`
 }
 
 /** The seller by name alone, labelled a test business or as one no check has verified. */
 export function sellerName(c: SellerOf): string {
   return c.testBusiness
-    ? c.supplier.name
+    ? shownText(c.supplier.name)
     : `sandbox business ${quotedText(c.supplier.name)}, which no check has verified`
 }
 

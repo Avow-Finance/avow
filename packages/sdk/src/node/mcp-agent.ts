@@ -33,6 +33,7 @@ import {
   type ServiceOrder,
   sellerMandateTermsJson,
   serviceOfferQuote,
+  shownText,
   TEST_BUSINESS_LABEL,
   toWire,
 } from '@avow-finance/spec'
@@ -1702,7 +1703,7 @@ export function mcpAgentOn(host: McpHost) {
       text: [
         ...found.sellers.map((s) =>
           [
-            `${s.name}, the ${TEST_BUSINESS_LABEL} ${s.businessId}. Nothing it sells is delivered or billed.`,
+            `${shownText(s.name)}, the ${TEST_BUSINESS_LABEL} ${s.businessId}. Nothing it sells is delivered or billed.`,
             ...s.offers.map((v) =>
               [
                 `Offer ${offerVersionId(v)}.`,

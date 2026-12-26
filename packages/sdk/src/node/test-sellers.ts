@@ -1,4 +1,4 @@
-import { formatUsd, offerVersionId, TEST_BUSINESS_LABEL } from '@avow-finance/spec'
+import { formatUsd, offerVersionId, shownText, TEST_BUSINESS_LABEL } from '@avow-finance/spec'
 import { type SandboxTestSellers, sandboxTestSellers } from '../sandbox/test-sellers.js'
 
 /**
@@ -15,9 +15,10 @@ export function testSellersLines(found: SandboxTestSellers): string[] {
   }
   return [
     ...found.sellers.flatMap((s) => [
-      `${s.name}, the ${TEST_BUSINESS_LABEL} ${s.businessId}`,
+      `${shownText(s.name)}, the ${TEST_BUSINESS_LABEL} ${s.businessId}`,
       ...s.offers.map(
-        (v) => `  ${v.item.name}, ${formatUsd(v.unitPrice)} a unit, offer ${offerVersionId(v)}`,
+        (v) =>
+          `  ${shownText(v.item.name)}, ${formatUsd(v.unitPrice)} a unit, offer ${offerVersionId(v)}`,
       ),
       '',
     ]),
