@@ -210,10 +210,11 @@ export type WantSetupChoice =
  */
 export type FirmQuoteNote = FirmQuoteCame & {
   /**
-   * What the agent's second and last ask totalled, where the seller's first quote was over the
-   * budget. `opening` is always the first ask's. Absent when the agent asked once.
+   * The agent's second and last ask, where the seller's first quote was over the budget: what it
+   * totalled and how it ended. `opening` is always the first ask's, and `quoted` is the newest quote
+   * over the budget, the first's unless the second ended `over_budget` too. Absent when it asked once.
    */
-  again?: bigint
+  again?: { asked: bigint; outcome: FirmQuoteCame['outcome'] }
 }
 
 type FirmQuoteCame =
@@ -898,7 +899,7 @@ async function quotedSetup(
     { ...o, now: deps.clock() },
     { unitPrice: last, waitMs: FIRM_QUOTE_AGAIN_WAIT_MS },
   )
-  const again = second.note.opening
+  const again = { asked: second.note.opening, outcome: second.note.outcome }
   if (second.booked) {
     return { ...second, note: { ...second.note, opening: note.opening, again }, withdrawn }
   }

@@ -18,7 +18,7 @@ import type { Address, Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { relayLines, setupFactLines } from '../node/want-setup.js'
-import type { FirmQuoteAsker, FirmQuoteWithdrawn } from './firm-quote-buying.js'
+import type { FirmQuoteAsker, FirmQuoteOutcome, FirmQuoteWithdrawn } from './firm-quote-buying.js'
 import { keepFirmQuote } from './firm-quote-kept.js'
 import { sellFirmQuote } from './firm-quote-selling.js'
 import type { BargainPolicy } from './seller-bargain.js'
@@ -396,7 +396,7 @@ describe("the demo's want, with no business yet", () => {
       expect(choice.firmQuote).toMatchObject({
         outcome: 'agreed',
         opening: opening * 192n,
-        again: last * 192n,
+        again: { asked: last * 192n, outcome: 'agreed' },
       })
       expect(choice.withdrawn.map((w) => w.outcome.kind)).toEqual(['withdrawn', 'withdrawn'])
     })
@@ -409,11 +409,14 @@ describe("the demo's want, with no business yet", () => {
       expect(a.asked.map((x) => x.unitPrice)).toEqual([opening, last])
       expect(choice.booked).toBeNull()
       expect(choice.proposal.booking).toBeUndefined()
-      expect(choice.firmQuote).toMatchObject({ outcome: 'over_budget', again: last * 192n })
+      expect(choice.firmQuote).toMatchObject({
+        outcome: 'over_budget',
+        again: { asked: last * 192n, outcome: 'over_budget' },
+      })
       // Both quotes went back, so none is left standing for this key.
       expect(new Set(a.withdrawn).size).toBe(2)
       expect(relayLines(choice, want, SETUP)[0]).toContain(
-        ` and then once more at ${formatUsd(last * 192n)}, and its agent quoted $`,
+        `, then once more at ${formatUsd(last * 192n)}, and its agent quoted $`,
       )
     })
 
@@ -432,18 +435,53 @@ describe("the demo's want, with no business yet", () => {
       },
     )
 
-    it('withdraws a second ask nobody answered in time, and says the first quote', async () => {
+    /** A seller that quotes the first ask, and a second ask that ends as `second`. */
+    async function secondEnds(second: FirmQuoteOutcome) {
       const sellers = [dear(tinderbrook, 1.9)]
       const a = avow(sellers)
       const asker: FirmQuoteAsker = {
         ...a.asker,
-        ask: async (ask) =>
-          a.asked.length === 0 ? a.asker.ask(ask) : { kind: 'no_answer', askId: 'ab'.repeat(16) },
+        ask: async (ask) => (a.asked.length === 0 ? a.asker.ask(ask) : second),
       }
       const choice = await chooseForSetup(deps(sellers, asker), want, draft)
+      if (choice.kind !== 'propose') throw new Error(`it was ${choice.kind}`)
+      expect(choice).toMatchObject({ booked: null, firmQuote: { outcome: 'over_budget' } })
+      return { a, said: relayLines(choice, want, SETUP)[0] }
+    }
+    /** Half way from the opening to the listing, which the seller quoted first. */
+    const quoted = /and its agent quoted \$[0-9.]+, over your \$400 budget/
+    const once = `, then once more at ${formatUsd(last * 192n)}, and `
+    const after = ', so nothing is agreed yet and this setup approves no booking.'
+
+    it('withdraws a second ask nobody answered in time, and says which ask the quote answered', async () => {
+      const { a, said } = await secondEnds({ kind: 'no_answer', askId: 'ab'.repeat(16) })
       expect(a.withdrawn).toHaveLength(2)
       expect(a.withdrawn[1]).toBe('ab'.repeat(16))
-      expect(choice).toMatchObject({ booked: null, firmQuote: { outcome: 'over_budget' } })
+      expect(said).toMatch(quoted)
+      expect(said).toContain(`budget${once}had no answer in time${after}`)
+    })
+
+    it('says a declined second ask as one, after the quote the first ask got', async () => {
+      const { said } = await secondEnds({ kind: 'declined', reason: 'offer.withdrawn' })
+      expect(said).toMatch(quoted)
+      expect(said).toContain(`budget${once}its agent declined${after}`)
+    })
+
+    it('builds the second ask at the moment it goes out', async () => {
+      const sellers = [dear(tinderbrook, 1.9)]
+      const a = avow(sellers)
+      // Each seller takes five seconds to answer.
+      const clock = () => NOW + 5n * BigInt(a.asked.length)
+      await chooseForSetup({ ...deps(sellers, a.asker), clock }, want, draft)
+      expect(a.asked.map((x) => x.builtAt)).toEqual([NOW, NOW + 5n])
+    })
+
+    it('asks once where the budget is a single step, since the last price would name it', async () => {
+      const sellers = [dear(tinderbrook, 1.9)]
+      const a = avow(sellers)
+      // A cent a unit, the step a $3 listing is bargained in.
+      await chooseForSetup(deps(sellers, a.asker), { ...want, maxTotal: usd(1.92) }, draft)
+      expect(a.asked).toHaveLength(1)
     })
   })
 
