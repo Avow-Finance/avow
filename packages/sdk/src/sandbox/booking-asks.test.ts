@@ -7,14 +7,22 @@ import {
   parseSignedAgreement,
   SERVICE_CATEGORY,
   termsAgreementTypedData,
+  termsPrice,
 } from '@avow-finance/spec'
 import { Account } from 'viem/tempo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { outcomeSentence } from '../node/services.js'
-import { type AskedChain, quotedOrder as orderOn, REQUEST, SELLER } from '../test/asked-order.js'
+import {
+  type AskedChain,
+  openToBargain,
+  quotedOrder as orderOn,
+  REQUEST,
+  SELLER,
+} from '../test/asked-order.js'
 import { domain, LOCK } from '../test/sandbox-business.js'
 import type { AskedChange } from './requests.js'
 import { keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
+import { bargainForWant, bargainSteps, openingTerms } from './want-bargain.js'
 
 /**
  * An order from a seller's agent that the buyer's mandate hands to a person. The mandate check, the
@@ -28,9 +36,15 @@ vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
     chain: { id: 42431 },
-    readContract: async () => LOCK,
+    readContract: async (call: { functionName: string }) =>
+      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
     getBlock: async () => ({ timestamp: chain.finalized }),
   }),
+}))
+// The check of each move reads what the lock holds open and what the key can still move today.
+vi.mock('../lock.js', async (original) => ({
+  ...(await original<typeof import('../lock.js')>()),
+  readOpenReserves: async () => 0n,
 }))
 vi.mock('@avow-finance/spec', async (original) => ({
   ...(await original<typeof import('@avow-finance/spec')>()),
@@ -399,5 +413,95 @@ describe('an order the mandate hands to a person', () => {
     expect(outcome).toMatchObject({ ok: false, reason: 'approval_request.kind_not_allowed' })
     expect(w.seen.reserves).toEqual([])
     expect(await w.buying.unfinished()).toEqual([])
+  })
+})
+
+describe('a bargain the mandate hands to a person', () => {
+  /**
+   * A want for two units within $96, listed at $100. The buyer's agent opens under $77 and the
+   * seller's agent holds at $92, which the buyer's agent takes.
+   */
+  async function bargained(askAbove: bigint, decision: 'approved' | 'declined' = 'approved') {
+    const w = await openToBargain(chain, undefined, { askAbove })
+    const want = {
+      what: 'transcript',
+      quantity: 2,
+      deliverBy: BigInt(Math.floor(Date.now() / 1000)) + 7n * 86_400n,
+      maxTotal: dollars(96),
+    }
+    const secret = `0x${'5e'.repeat(32)}` as const
+    const steps: string[] = []
+    /** What Avow had been asked to reserve at the moment the person was asked. */
+    const reservedBefore: number[] = []
+    const { buying } = w
+    let over = false
+    const outcome = bargainForWant(
+      {
+        negotiate: buying.negotiate,
+        counterOffer: buying.counterOffer,
+        acceptProposal: buying.acceptProposal,
+        withdrawThread: buying.withdrawThread,
+        now: () => BigInt(Math.floor(Date.now() / 1000)),
+        secret: async () => secret,
+      },
+      {
+        offer: w.offer,
+        want,
+        pollEvery: 1,
+        onStep: (s) => {
+          steps.push(s.step)
+          if (s.step !== 'asked') return
+          reservedBefore.push(w.seen.reserves.length)
+          w.decide(decision)
+        },
+      },
+    ).finally(() => {
+      over = true
+    })
+    const selling = async () => {
+      while (!over) {
+        const order = w.thread()
+        const last = order?.thread.moves.at(-1)?.move
+        if (order?.status === 'open' && last?.side === 'buyer' && last.kind !== 'accept') {
+          await w.selling.counterOffer(order.orderId, { unitPrice: dollars(46) })
+        }
+        await new Promise((done) => setTimeout(done, 1))
+      }
+    }
+    const [ended] = await Promise.all([outcome, selling()])
+    const opened = 2n * (openingTerms(w.offer, want, secret).unitPrice as bigint)
+    const totals = bargainSteps(ended.order.thread).map((s) => s.total)
+    return { ...w, ended, steps, reservedBefore, opened, totals }
+  }
+
+  it('asks before anything is reserved when it opens under the price and agrees above it', async () => {
+    const b = await bargained(dollars(80))
+    expect(b.opened).toBeLessThan(dollars(80))
+    expect(b.totals).toEqual([b.opened, dollars(92), dollars(92)])
+    expect(b.steps).toEqual(['opened', 'agreed', 'asked', 'reserved', 'accepted'])
+    expect(b.reservedBefore).toEqual([0])
+    expect(b.ended.ok).toBe(true)
+
+    // The person was asked once, about the agreed price and not the one the agent opened at.
+    expect(b.seen.asks).toHaveLength(1)
+    const ask = parseApprovalAsk(b.seen.asks[0])
+    if (!ask.ok || ask.value.kind !== 'booking') throw new Error('no booking ask')
+    expect(termsPrice(ask.value.terms.terms)).toBe(dollars(92))
+    expect(b.seen.reserves).toHaveLength(1)
+    expect(b.seen.reserves[0]).toHaveProperty('humanApproval')
+  })
+
+  it('reserves nothing when they decline the agreed price', async () => {
+    const b = await bargained(dollars(80), 'declined')
+    expect(b.reservedBefore).toEqual([0])
+    expect(b.ended).toMatchObject({ ok: false, reason: 'approval.human_required' })
+    expect(b.seen.reserves).toEqual([])
+  })
+
+  it('asks nobody when it agrees at exactly the price', async () => {
+    const b = await bargained(dollars(92))
+    expect(b.ended.ok).toBe(true)
+    expect(b.seen.asks).toEqual([])
+    expect(b.seen.reserves[0]).not.toHaveProperty('humanApproval')
   })
 })
