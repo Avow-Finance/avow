@@ -268,6 +268,46 @@ describe('a seller the words name, told once the sellers were seen', () => {
     }
   })
 
+  it.each([
+    ['Practice GPU Co as', '8 H100s from Practice GPU Co as soon as possible'],
+    ['Practice GPU Co starting', '8 H100s from Practice GPU Co starting tomorrow'],
+    ['Practice GPU Co only', '8 H100s from Practice GPU Co only'],
+    ['Practice GPU Co for training', '8 H100s from Practice GPU Co for training'],
+    ['Practice GPU Co if possible', '8 H100s from Practice GPU Co if possible'],
+    ['only from Practice GPU Co', '8 H100s only from Practice GPU Co'],
+    ['using Practice GPU Co', '8 H100s using Practice GPU Co'],
+    ['Try Practice GPU Co', 'Try Practice GPU Co for 8 H100s'],
+    ['Practice GPU Co Tokyo', '8 H100s with Practice GPU Co Tokyo time Friday'],
+  ])('takes the ticked seller though a stranger is called %s', (name, words) => {
+    const want = { what, words, seller: 'Practice GPU Co' }
+    const listed = [seller('sandbox-09', name), practice]
+    expect(seenSellerProblem(want, listed, ['sandbox-01'])).toBeNull()
+  })
+
+  it('still refuses part of another listed name, and a longer one the rules name', () => {
+    const want = { what, words: '8 H100s with Practice GPU Co', seller: 'GPU Co' }
+    // The ticked GPU Co isn't who "Practice GPU Co" means, though that one isn't ticked.
+    expect(seenSellerProblem(want, seen, ['sandbox-05'])?.code).toBe('want.seller_unsaid')
+    const tokyo = seller('sandbox-06', 'Practice GPU Co Tokyo')
+    const longer = { what, words: '8 H100s with Practice GPU Co Tokyo', seller: 'Practice GPU Co' }
+    const listed = [practice, tokyo]
+    expect(seenSellerProblem(longer, listed, ['sandbox-01', 'sandbox-06'])?.code).toBe(
+      'want.seller_unsaid',
+    )
+    // Not ticked, the longer one stops nothing, and the answer tells of it.
+    expect(seenSellerProblem(longer, listed, ['sandbox-01'])).toBeNull()
+    expect(alsoNamed(longer, listed, ['sandbox-01'], 'sandbox-01')?.name).toBe(
+      'Practice GPU Co Tokyo',
+    )
+  })
+
+  it('tells of a seller the words name under rules that name no sellers too', () => {
+    const also = alsoNamed({ what, words: 'ask Practice GPU Co for 8 H100s' }, seen, [], null)
+    expect(also && alsoNamedSentence(also)).toBe(
+      'Your words also name "Practice GPU Co", and this agent wasn\'t told to buy from it.',
+    )
+  })
+
   it('takes the right name whatever follows it', () => {
     for (const words of [
       '8 H100s from Practice GPU Co. Max $350',

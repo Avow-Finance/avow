@@ -246,8 +246,8 @@ const ENDS_NAME = setOf(
 /** Plain words of a request, which a name made of nothing else shares with everyone's. */
 const PLAIN = setOf(
   `ask book buy budget cancel cancellation cost cpu cpus compute delivery dollar dollars free get gpu gpus
-  have least less later max maximum min minimum money more most need no not over pay please price region
-  spend start than the total up usd use want will would your`,
+  have least less later max maximum min minimum money more most need no not only over pay please price region
+  spend start starting than the total up usd use want will would your`,
 )
 
 /** The words of a name that aren't a time, a number, a seller in general or in `besides`. */
@@ -378,6 +378,66 @@ function saysName(name: string, words: string, what: string): boolean {
     : ownWords(name, what).length > 0 && writtenAsName(whole, words)
 }
 
+/** The words of a text with their places, as written and evened out. */
+const placed = (text: string) =>
+  [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({
+    word: m[0],
+    even: evened(m[0]),
+    at: m.index,
+  }))
+
+/**
+ * Whether the words say `longer`, a listed name that holds the one given, and mean it. A stranger can
+ * list under a seller's name with the words people put round it, as in "Practice GPU Co as", so what
+ * the person wrote decides:
+ *
+ * - A word straight before the name given counts when it's written as part of a name, as "Practice"
+ *   is before "GPU Co". One that opens a sentence has its capital for that.
+ * - A word straight after it counts only when it's written so too, and never where the agent's rules
+ *   name the seller given and not the longer one. That seller's exact name stands, and `alsoNamed`
+ *   tells of the other.
+ */
+function meansLonger(
+  given: string,
+  longer: string,
+  words: string,
+  what: string,
+  rules: { given: boolean; longer: boolean },
+): boolean {
+  if (/[^a-z0-9 ]/.test(evened(longer))) {
+    // A script written with no spaces shows no word before or after.
+    return standsIn(evened(longer), evened(words)) && (!rules.given || rules.longer)
+  }
+  const text = placed(words)
+  const name = evened(given).split(' ')
+  const whole = evened(longer).split(' ')
+  const evens = text.map((t) => t.even)
+  const holds = (list: string[], part: string[], from: number) =>
+    part.every((w, i) => list[from + i] === w)
+  const own = (word: string) => ownWords(word, what).length > 0
+  const stop = (from: number, to: number) => /[.,;:!?]/.test(words.slice(from, to))
+  for (let k = 0; k + name.length <= whole.length; k++) {
+    if (!holds(whole, name, k)) continue
+    for (let i = 0; i + whole.length <= evens.length; i++) {
+      if (!holds(evens, whole, i)) continue
+      const said = text.slice(i + k, i + k + name.length)
+      const [before, first, last] = [text[i + k - 1], said[0], said.at(-1)]
+      if (k > 0 && before && first && own(before.word)) {
+        const opens = i + k - 1 === 0 || /[.!?]\s*$/.test(words.slice(0, before.at))
+        const written = /^\p{Lu}/u.test(before.word) && !opens
+        const lower = said.every((t) => !/^\p{Lu}/u.test(t.word))
+        if ((written || lower) && !stop(before.at, first.at)) return true
+      }
+      const after = text[i + k + name.length]
+      if (k + name.length === whole.length || !after || !last) continue
+      if (rules.given && !rules.longer) continue
+      const follows = /^\p{Lu}/u.test(after.word) && !stop(last.at, after.at)
+      if (follows && own(after.word)) return true
+    }
+  }
+  return false
+}
+
 /**
  * `sellerWordsProblem` once the sellers were seen. It's a backstop to the agent saying whom its
  * person named, so it refuses in two cases alone. The want gives part of a listed seller's longer
@@ -393,13 +453,15 @@ export function seenSellerProblem(
   if (words === undefined) return null
   if (seller !== undefined) {
     const given = evened(seller)
-    const longer = sellers.flatMap(namesOf).find((name) => {
-      const whole = evened(name)
-      if (whole === given || !standsIn(given, whole) || !standsIn(whole, evened(words)))
-        return false
-      // Words of a request after the name, as in "Practice GPU Co under 350", make it no longer.
-      return ownWords(whole.replace(given, ' '), what).length > 0
-    })
+    const named = (s: SeenSeller) => rules?.includes(s.businessId) === true
+    const inRules = sellers.some((s) => named(s) && namesOf(s).some((n) => evened(n) === given))
+    const longer = sellers
+      .flatMap((s) => namesOf(s).map((name) => ({ name, inRules: named(s) })))
+      .find((l) => {
+        const whole = evened(l.name)
+        if (whole === given || !standsIn(given, whole)) return false
+        return meansLonger(seller, l.name, words, what, { given: inRules, longer: l.inRules })
+      })?.name
     return longer === undefined
       ? null
       : unsaid(
@@ -417,6 +479,8 @@ export function seenSellerProblem(
 export interface AlsoNamed {
   businessId: string
   name: string
+  /** Set when the agent's rules name no sellers at all, so they don't leave this one out. */
+  noRules?: true
 }
 
 /**
@@ -429,7 +493,7 @@ export function alsoNamed(
   rules: readonly string[] | null,
   taken: string | null,
 ): AlsoNamed | null {
-  if (words === undefined || !rules || rules.length === 0) return null
+  if (words === undefined || !rules) return null
   const others = sellers.filter((s) => s.businessId !== taken && !rules.includes(s.businessId))
   const named = others.filter((s) => namesOf(s).some((name) => saysName(name, words, what)))
   // A copy of the name of the seller taken isn't another the words name.
@@ -439,12 +503,16 @@ export function alsoNamed(
   const [longest] = named
     .filter((s) => !inOwn(s))
     .sort((a, b) => evened(b.name).length - evened(a.name).length)
-  return longest ? { businessId: longest.businessId, name: longest.name } : null
+  if (!longest) return null
+  const { businessId, name } = longest
+  return { businessId, name, ...(rules.length === 0 ? { noRules: true as const } : {}) }
 }
 
 /** The line that tells a person of `alsoNamed`, the name quoted as that business's own words. */
-export const alsoNamedSentence = ({ name }: AlsoNamed): string =>
-  `Your words also name ${quotedText(name)}, which your rules don't.`
+export const alsoNamedSentence = ({ name, noRules }: AlsoNamed): string =>
+  noRules
+    ? `Your words also name ${quotedText(name)}, and this agent wasn't told to buy from it.`
+    : `Your words also name ${quotedText(name)}, which your rules don't.`
 
 /** A seller as a question names it, with the ID that settles it. */
 const sellerChoice = (s: SeenSeller): string =>
