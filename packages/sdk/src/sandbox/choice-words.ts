@@ -21,7 +21,9 @@ export function wantChosenWords(
   want: Pick<Want, 'maxTotal'>,
 ): string {
   const { picked, passedOver } = choice
-  const refused = passedOver.length
+  // One within every limit that only its person can approve wasn't refused.
+  const theirs = passedOver.filter((p) => p.refusal.code === 'approval.human_required')
+  const refused = passedOver.length - theirs.length
   return [
     picked
       ? toPerson(
@@ -31,7 +33,13 @@ export function wantChosenWords(
             picked.behind.map((c) => `${sellerSaid(c)} at ${formatUsd(c.quote.total)} listed`),
           ),
         )
-      : 'This agent took the best offer its limits allowed, by lowest total price and then earliest delivery.',
+      : theirs.length === 0
+        ? 'This agent took the best offer its limits allowed, by lowest total price and then earliest delivery.'
+        : 'This agent took the best offer it may book by itself, by lowest total price and then earliest delivery.',
+    ...theirs.map(
+      ({ candidate: c }) =>
+        `It passed over ${sellerSaid(c)} at ${formatUsd(c.quote.total)}, which only you can approve.`,
+    ),
     ...(refused === 0
       ? []
       : [
