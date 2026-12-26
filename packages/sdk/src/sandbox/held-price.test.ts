@@ -5,12 +5,17 @@ import {
   FIRM_QUOTE_HOLD_LASTS,
   keychainSignatureCheck,
   parseApprovalAsk,
+  type SignatureCheck,
 } from '@avow-finance/spec'
+import { recoverAddress } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { outcomeRefusal, outcomeSentence } from '../node/services.js'
+import { refusalCodeOf } from '../node/next-step.js'
+import { outcomeRefusal, outcomeSentence, seeOrderThrough } from '../node/services.js'
 import { type AskedChain, askingFolder, QUOTE_ASK, REQUEST, SELLER } from '../test/asked-order.js'
 import { LOCK } from '../test/sandbox-business.js'
-import type { ServiceBuyStep } from './services.js'
+import { readQuoted } from './service-quoted.js'
+import { type ServiceBuyStep, sandboxServices } from './services.js'
+import { BargainEnded } from './want-bargain.js'
 
 /**
  * A booking a person decides while its seller holds the price. The seller's firm quote, the ask, the
@@ -32,7 +37,13 @@ vi.mock('../lock.js', async (original) => ({
 }))
 vi.mock('@avow-finance/spec', async (original) => ({
   ...(await original<typeof import('@avow-finance/spec')>()),
-  tempoKeychainCheck: () => keychainSignatureCheck(() => false),
+  tempoKeychainCheck: () => async (c: Parameters<SignatureCheck>[0]) =>
+    // A seller's mandate is signed by the account's root key alone, outside any envelope.
+    (await keychainSignatureCheck(() => false)(c)) ||
+    (await recoverAddress({ hash: c.digest, signature: c.signature }).then(
+      (at) => at.toLowerCase() === c.signer.toLowerCase(),
+      () => false,
+    )),
 }))
 vi.mock('@avow-finance/verifier', async (original) => ({
   ...(await original<typeof import('@avow-finance/verifier')>()),
@@ -265,7 +276,9 @@ describe('a booking a person decides at a price its seller holds', () => {
       another: null,
       earlier: { state: 'under_way', order: { kind: 'held', orderId: REQUEST } },
     })
-    expect(String(again)).toContain('it waits on your administrator with nothing reserved yet')
+    expect(String(again)).toContain(
+      "it's your administrator's to approve, with nothing reserved yet",
+    )
     expect(w.seen.asks).toHaveLength(1)
     // Its own approval still books the first one.
     w.decide('approved')
@@ -330,5 +343,211 @@ describe('a booking a person decides at a price its seller holds', () => {
     )
     expect(outcome).toMatchObject({ kind: 'booked', outcome: { ok: true } })
     expect(steps).toEqual(['ordered', 'quoted', 'asked', 'reserved', 'accepted'])
+  })
+})
+
+describe('a bargain a person decides', () => {
+  /** A listing at $50 a unit, a budget of $90 for two, and a seller that comes down to $44 at most. */
+  async function bargaining(rule: 'above' | 'never' = 'above') {
+    const w = await askingFolder(chain, undefined, rule, true)
+    w.seller.answersOrders = true
+    w.sellerBargains({ acceptAt: dollars(44) })
+    const steps: string[] = []
+    const purchases: (string | null)[] = []
+    const want = (decide?: 'approved' | 'declined') =>
+      w.buying.want(
+        { what: 'Transcript', quantity: 2, deliverBy: now() + 3n * 86_400n, maxTotal: dollars(90) },
+        {
+          pollEvery: 1,
+          onThreadStep: (s) => {
+            steps.push(`thread ${s.step}`)
+            if (s.step === 'opened') {
+              void w.buying.purchaseId(s.order.orderId).then((id) => purchases.push(id))
+            }
+            if (s.step === 'asked') w.decide('approved')
+          },
+          onStep: (s) => {
+            steps.push(s.step)
+            if (s.step === 'asked' && decide) w.decide(decide)
+          },
+        },
+      )
+    const places = async () =>
+      readQuoted(JSON.parse((await w.sellerStore.read('services')) ?? '{}'), now())
+    return { ...w, steps, purchases, want, places }
+  }
+
+  it('asks the seller to hold its own price before it accepts, and books at that price', async () => {
+    const w = await bargaining()
+    const done = await w.want('approved')
+    if (done.kind !== 'booked') throw new Error(`it was ${done.kind}`)
+    expect(done.outcome.ok).toBe(true)
+    expect(w.steps).toEqual(['thread opened', 'asked', 'ordered', 'quoted', 'reserved', 'accepted'])
+
+    // The ask names the price the seller's counter-offer named, and no budget or limit.
+    const moves = w.thread()?.thread.moves.map(({ move }) => move) ?? []
+    const last = moves.at(-2)
+    expect(last).toMatchObject({ side: 'supplier', kind: 'counter' })
+    expect(w.seen.holds).toHaveLength(1)
+    expect(w.seen.holds[0]).toMatchObject({ unitPrice: String(last?.unitPrice), quantity: 2 })
+    expect(Object.keys(w.seen.holds[0] ?? {}).sort()).toEqual(
+      ['builtAt', 'commitmentId', 'leadTime', 'offer', 'quantity', 'salt', 'unitPrice'].sort(),
+    )
+    // The agent ended the thread rather than accept it, and ordered the held booking once.
+    expect(moves.at(-1)).toMatchObject({ side: 'buyer', kind: 'decline' })
+    expect(w.seen.orders).toHaveLength(1)
+    expect(done.choice.candidate.quote.total).toBe((last?.unitPrice ?? 0n) * 2n)
+    expect(w.seen.reserves).toHaveLength(1)
+    // The booking is the same purchase the thread was opened for.
+    expect(w.purchases).toEqual([(await w.buying.heldPriceBooking(REQUEST))?.purchaseId])
+  })
+
+  it('asks for no hold when the agent may book by itself', async () => {
+    const w = await bargaining('never')
+    expect((await w.want()).kind).toBe('bargained')
+    expect(w.seen.holds).toEqual([])
+    expect(w.seen.asks).toEqual([])
+  })
+
+  it("lets the held price go and asks nobody when the thread can't be withdrawn", async () => {
+    const w = await bargaining()
+    w.seller.keepsThread = true
+    await expect(w.want()).rejects.toMatchObject({ reason: 'order.out_of_step' })
+    expect(w.seen.letGo).toEqual([QUOTE_ASK])
+    expect(w.seen.asks).toEqual([])
+    expect(w.seen.orders).toEqual([])
+  })
+
+  it.each(['open', 'strangers'] as const)(
+    "keeps the thread's place when Avow shows it as %s",
+    async (shown) => {
+      const w = await bargaining()
+      w.seller.threadShown = shown
+      await w.want('approved')
+      expect(await w.places()).toHaveLength(2)
+    },
+  )
+
+  it("takes one place in the seller's day", async () => {
+    const w = await bargaining()
+    await w.want('approved')
+    expect((await w.places()).map((q) => q.orderId)).toEqual([w.seen.orders[0]?.orderId])
+  })
+
+  it('accepts as before and asks in the short time when the seller holds no price', async () => {
+    const w = await bargaining()
+    w.seller.holds = false
+    const done = await w.want()
+    expect(done.kind).toBe('bargained')
+    expect(w.steps.slice(0, 3)).toEqual(['thread opened', 'thread agreed', 'thread asked'])
+    expect(w.seen.orders).toEqual([])
+    expect(w.thread()?.thread.moves.some(({ move }) => move.kind === 'decline')).toBe(false)
+  })
+
+  it('says the bargain ended and nothing was booked when nobody could be asked', async () => {
+    const w = await bargaining()
+    w.avow.refuses = 'service.unavailable'
+    const failed = await w.want().catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(BargainEnded)
+    expect(String(failed)).toContain(
+      'The agent had ended the bargain by then, so nothing was booked or reserved.',
+    )
+    expect(refusalCodeOf(failed)).toBe('service.unavailable')
+    expect(w.seen.letGo).toEqual([QUOTE_ASK])
+    expect(w.seen.orders).toEqual([])
+  })
+
+  it('books nothing when they decline', async () => {
+    const w = await bargaining()
+    expect(await w.want('declined')).toMatchObject({ kind: 'unapproved' })
+    expect(w.seen.orders).toEqual([])
+    expect(w.seen.reserves).toEqual([])
+  })
+})
+
+describe('a plain order a person decides', () => {
+  async function ordering(rule: 'above' | 'never' = 'above') {
+    const w = await askingFolder(chain, undefined, rule)
+    w.seller.answersOrders = true
+    const steps: string[] = []
+    const order = (decide: 'approved' | 'declined', expiresIn?: bigint) =>
+      seeOrderThrough(
+        w.buying,
+        { offer: w.version, quantity: 2 },
+        {
+          ...(expiresIn === undefined ? {} : { expiresIn }),
+          onStep: (s) => {
+            steps.push(s.step)
+            if (s.step === 'asked') w.decide(decide)
+          },
+        },
+      )
+    return { ...w, steps, order }
+  }
+
+  it('is put to them while the seller holds its price, before any order goes out', async () => {
+    const w = await ordering()
+    expect(await w.order('approved')).toBeNull()
+    expect(w.steps).toEqual(['asked', 'ordered', 'quoted', 'reserved', 'accepted'])
+    expect(w.seen.holds).toHaveLength(1)
+    expect(w.seen.orders).toHaveLength(1)
+    expect(w.seen.reserves).toHaveLength(1)
+  })
+
+  it.each(['approved', 'declined'] as const)(
+    'is carried on when it is asked for again after a stopped run and they %s it',
+    async (decision) => {
+      const w = await ordering()
+      const stop = new AbortController()
+      const order = { offer: w.version, quantity: 2 }
+      const stopped = seeOrderThrough(w.buying, order, {
+        signal: stop.signal,
+        pollEvery: 1,
+        onStep: (s) => {
+          if (s.step === 'asked') stop.abort(new Error('Stopped waiting'))
+        },
+      })
+      await expect(stopped).rejects.toThrow('Stopped waiting')
+      expect(w.seen.orders).toEqual([])
+      w.decide(decision)
+
+      const again = await sandboxServices({ store: w.store, fetch: w.fetch })
+      const carried = vi.fn()
+      const said = await seeOrderThrough(again, order, { pollEvery: 1, onCarriedOn: carried })
+      expect(carried).toHaveBeenCalledOnce()
+      if (decision === 'approved') expect(said).toBeNull()
+      else expect(said).toContain('Your person declined this booking')
+      const booked = decision === 'approved' ? 1 : 0
+      expect(w.seen.holds).toHaveLength(1)
+      expect(w.seen.asks).toHaveLength(1)
+      expect(w.seen.orders).toHaveLength(booked)
+      expect(w.seen.reserves).toHaveLength(booked)
+    },
+  )
+
+  it('goes out for nobody when they decline, and says so', async () => {
+    const w = await ordering()
+    expect(await w.order('declined')).toContain('Your person declined this booking')
+    expect(w.seen.orders).toEqual([])
+  })
+
+  it('says the seller sold out while they decided', async () => {
+    const w = await ordering()
+    w.seller.soldOut = true
+    expect(await w.order('approved')).toContain('sold out while your person was deciding')
+  })
+
+  it('asks for no hold when the agent may book by itself', async () => {
+    const alone = await ordering('never')
+    expect(await alone.order('approved')).toBeNull()
+    expect(alone.seen.holds).toEqual([])
+    expect(alone.seen.asks).toEqual([])
+  })
+
+  it('goes the usual way when the order has a life of its own', async () => {
+    const short = await ordering()
+    expect(await short.order('approved', 500n)).toBeNull()
+    expect(short.seen.holds).toEqual([])
+    expect(short.steps.slice(0, 3)).toEqual(['ordered', 'quoted', 'asked'])
   })
 })

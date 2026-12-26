@@ -38,6 +38,8 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
+import type { HeldBuy } from '../sandbox/held-price.js'
+import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
 import type { AskedChange } from '../sandbox/requests.js'
@@ -839,10 +841,11 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
   console.log(bookingSentence(offer, read.quantity))
   const left = await unfinishedFor(services, offer, read.quantity)
   if (left) console.log(`Picking up order ${left.orderId}, sent before this agent stopped.`)
-  const outcome = await services.buy({
-    ...(left ? { resume: left.orderId } : { offer, quantity: read.quantity, ...intent }),
+  const order = { offer, quantity: read.quantity, ...intent }
+  const refused = await seeOrderThrough(services, left ? { resume: left.orderId } : order, {
     ...(read.expiresIn === null ? {} : { expiresIn: read.expiresIn }),
     signal: stop.signal,
+    onCarriedOn: () => console.log('You already asked for this, so that booking is carried on.'),
     onStep: (step) => {
       if (step.step === 'ordered') console.log(orderSentence(step.order))
       else if (step.step === 'ordered_again') console.log(orderedAgainSentence(step))
@@ -852,8 +855,53 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
       else console.log('Accepted.')
     },
   })
-  if (!outcome.ok) fail(withNextStep(outcomeSentence(outcome), outcomeRefusal(outcome)))
+  if (refused !== null) fail(refused)
 }
+
+/**
+ * Orders units of an offer, or carries an order on, and answers with what to say when it ended with
+ * nothing booked, or null once the seller accepted. An order a person decides is put to them while
+ * the seller holds its price, before it goes out. One given a life of its own goes the usual way.
+ * The same order asked for again, after a run that stopped while they decided, is carried on.
+ */
+export async function seeOrderThrough(
+  services: Pick<SandboxServices, 'buy' | 'orderAtHeldPrice' | 'carryHeldPrice'>,
+  order: ({ offer: ServiceOfferVersion; quantity: number } & BuyingIntent) | { resume: string },
+  see: {
+    expiresIn?: bigint
+    signal?: AbortSignal
+    pollEvery?: number
+    onStep?: (step: ServiceBuyStep) => void
+    /** Runs when the order asked for is a booking an earlier run left with the person. */
+    onCarriedOn?: () => void
+  },
+): Promise<string | null> {
+  const { expiresIn, onCarriedOn, ...seeing } = see
+  try {
+    if (!('resume' in order) && expiresIn === undefined) {
+      const decided = await services.orderAtHeldPrice({ ...order, ...seeing })
+      if (decided.kind !== 'no_hold') return heldEndedWith(decided)
+    }
+    const life = expiresIn === undefined ? {} : { expiresIn }
+    return endedWith(await services.buy({ ...order, ...life, ...seeing }))
+  } catch (error) {
+    if (!(error instanceof AlreadyBought) || error.earlier.likeness !== 'same') throw error
+    const waits = error.earlier.order
+    if (error.earlier.state !== 'under_way' || waits?.kind !== 'held') throw error
+    onCarriedOn?.()
+    return heldEndedWith(await services.carryHeldPrice(waits.orderId, seeing))
+  }
+}
+
+/** What to say of a booking a person decided at a held price, or null once the seller accepted. */
+function heldEndedWith(decided: HeldBuy): string | null {
+  if (decided.kind === 'no_hold') return null
+  if (decided.kind === 'unapproved') return unapprovedSentence(decided.asked)
+  return soldOut(decided.outcome) ? SOLD_OUT_WHILE_DECIDING : endedWith(decided.outcome)
+}
+
+const endedWith = (outcome: ServiceBuyOutcome): string | null =>
+  outcome.ok ? null : withNextStep(outcomeSentence(outcome), outcomeRefusal(outcome))
 
 /** The terms file `ask-to-sell` names, or what's wrong with its arguments. */
 export function readAskToSellArgs(args: readonly string[]): { file: string } | { error: string } {
