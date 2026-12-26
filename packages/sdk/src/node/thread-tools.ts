@@ -25,6 +25,7 @@ import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { OFFER_ID_PROPERTY } from './offer-by-id.js'
 import { threadReceipt } from './services.js'
+import { MOVE_AS_AGREED, threadFacts } from './thread-facts.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -287,7 +288,7 @@ export function threadOutcomeSentence(
   }
   if (outcome.turn === 'buyer') {
     const head = outcome.order.thread.moves.findLast((m) => m.move.kind === 'counter')?.move
-    return `The seller countered with ${head ? termsWords(head) : 'other terms'}. The next move is yours: ${names.counter}, ${names.accept}, or ${names.withdraw} to walk away. Make only the move your person agreed to.`
+    return `The seller countered with ${head ? termsWords(head) : 'other terms'}. The next move is yours: ${names.counter}, ${names.accept}, or ${names.withdraw} to walk away. ${MOVE_AS_AGREED}`
   }
   if (outcome.reason === 'acceptance.missed') {
     return "The seller didn't accept on your lock in time, so the reserve goes back to your business."
@@ -377,13 +378,20 @@ export function threadMoveTools(
             turn: outcome.ok ? null : outcome.turn,
             moves: outcome.order.thread.moves.length,
             seeingThrough: false,
+            thread: threadFacts(outcome.order, mine.businessId),
+            ...(outcome.ok
+              ? {
+                  commitmentId: outcome.order.thread.moves[0]?.move.commitmentId,
+                  receipt: threadReceipt(outcome.order),
+                }
+              : {}),
           },
           isError: false,
         },
         threadRefusal(outcome),
       )
     }
-    const { order } = await mine.readThread(orderId)
+    const { order, problem } = await mine.readThread(orderId)
     return {
       text: [
         ...said,
@@ -397,6 +405,7 @@ export function threadMoveTools(
         turn: null,
         moves: order.thread.moves.length,
         seeingThrough: true,
+        thread: problem ? null : threadFacts(order, mine.businessId),
       },
       isError: false,
     }
@@ -450,10 +459,15 @@ export function threadMoveTools(
           throw error
         }
       } else if (!(await mine.threads()).some((r) => r.orderId === orderId) && !runs.has(orderId)) {
-        const { order } = await mine.readThread(orderId)
+        const { order, problem } = await mine.readThread(orderId)
         return {
           text: `${stands(order)} This agent isn't seeing that thread through, so this is only where it stands.`,
-          structured: { order: orderId, status: order.status, seeingThrough: false },
+          structured: {
+            order: orderId,
+            status: order.status,
+            seeingThrough: false,
+            thread: problem ? null : threadFacts(order, mine.businessId),
+          },
           isError: false,
         }
       }
@@ -470,7 +484,12 @@ export function threadMoveTools(
         const said = `Sent a counter-offer in thread ${orderId}. ${stands(order)} Nothing is reserved until the thread is agreed and the buyer reserves.`
         return {
           text: (await afterMove(mine, order, said)) ?? said,
-          structured: { order: orderId, step: 'countered', moves: order.thread.moves.length },
+          structured: {
+            order: orderId,
+            step: 'countered',
+            moves: order.thread.moves.length,
+            thread: threadFacts(order, mine.businessId),
+          },
           isError: false,
         }
       } catch (error) {
@@ -488,7 +507,12 @@ export function threadMoveTools(
         const said = `Accepted the proposal in thread ${orderId}. ${stands(order)} An agreed thread is no commitment until the seller's acceptance is on the buyer's lock.`
         return {
           text: (await afterMove(mine, order, said)) ?? said,
-          structured: { order: orderId, step: 'accepted', moves: order.thread.moves.length },
+          structured: {
+            order: orderId,
+            step: 'accepted',
+            moves: order.thread.moves.length,
+            thread: threadFacts(order, mine.businessId),
+          },
           isError: false,
         }
       } catch (error) {

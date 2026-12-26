@@ -122,7 +122,7 @@ import {
 } from './mcp-tools.js'
 import { wantBooking } from './mcp-want.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
-import { howToUseIds, withOfferById } from './offer-by-id.js'
+import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
 import { readSearchInput, searchSentences } from './offer-search.js'
 import { NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
 import {
@@ -141,6 +141,7 @@ import {
   unfinishedFor,
 } from './services.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
+import { threadFacts, threadMoves } from './thread-facts.js'
 import { sellerThreadLines, sellThreadTool, threadMoveTools } from './thread-tools.js'
 import { sendable, type ToolAnswer, usd } from './tool-answer.js'
 import { listedTool } from './tool-description.js'
@@ -1605,7 +1606,12 @@ export function mcpAgentOn(host: McpHost) {
     const answer = {
       text: [...searchSentences(outcome, bargains()), ...(ids ? [ids] : [])].join(' '),
       structured: outcome.ok
-        ? { listed: true, ...wireFacts(outcome.result) }
+        ? {
+            listed: true,
+            amountsIn: AMOUNTS_IN,
+            ...(ids ? { howToUse: ids } : {}),
+            ...wireFacts(outcome.result),
+          }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
       isError: false,
     }
@@ -2131,7 +2137,8 @@ export function mcpAgentOn(host: McpHost) {
   async function threadTool(args: Record<string, unknown>): Promise<ToolAnswer> {
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
     if (orderId === '') throw new RangeError('Give the id of the thread order')
-    const { order, problem } = await (await services()).readThread(orderId)
+    const mine = await services()
+    const { order, problem } = await mine.readThread(orderId)
     const moves = order.thread.moves.map((m) =>
       m.move.kind === 'decline'
         ? `${m.move.side} declined with ${m.move.reason}`
@@ -2149,12 +2156,14 @@ export function mcpAgentOn(host: McpHost) {
         ? order.status
         : threadStateAt(order.thread, BigInt(Math.floor(Date.now() / 1000))).status
     return {
-      text: `Thread ${orderId} on ${order.thread.base.item.name} from ${order.thread.base.supplier} stands ${state}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
+      text: `Thread ${orderId} on ${quotedText(order.thread.base.item.name)} from ${order.thread.base.supplier} stands ${state}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
       structured: {
         order: orderId,
         status: state,
         moves: order.thread.moves.length,
         problem: null,
+        thread: threadFacts(order, mine.businessId),
+        history: threadMoves(order),
       },
       isError: false,
     }

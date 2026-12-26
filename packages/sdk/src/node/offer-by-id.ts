@@ -28,8 +28,11 @@ export function howToUseIds(has: (tool: string) => boolean): string | null {
   if (tools.length === 0) return null
   const named =
     tools.length === 1 ? tools[0] : `${tools.slice(0, -1).join(', ')} or ${tools.at(-1)}`
-  return `Each offer above starts with its id, the value beginning 0x. To act on a service, give ${named} that id as offer_id, and never retype the offer's terms.`
+  return `Each offer here has its id, the value beginning 0x. To act on a service, give ${named} that id as offer_id, and never retype the offer's terms.`
 }
+
+/** What a search's structured amounts count, since a move's `unit_price` is in dollars. */
+export const AMOUNTS_IN = 'micros, each a millionth of a dollar, so 2000000 is $2'
 
 const NOT_AN_ID =
   "offer_id is an offer's id as search_offers gave it, 0x and 64 characters from 0 to 9 and a to f. Nothing was sent."

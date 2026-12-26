@@ -27,6 +27,7 @@ import { deployment, LOCK } from '../test/sandbox-business.js'
 import { threadMailbox } from '../test/thread-mailbox.js'
 import { JOB_FOUND } from './offer-search.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
+import { MOVE_AS_AGREED } from './thread-facts.js'
 
 const commits = vi.fn()
 
@@ -220,6 +221,86 @@ describe('bargaining from the text of each answer alone', () => {
     expect(commits).toHaveBeenCalledTimes(1)
     expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(1_700_000n * 192n)
     expect(mailbox.order()?.status).toBe('accepted')
+  })
+
+  it('carries the same sentence on the structured part of each answer alone', async () => {
+    const { agent, selling, mailbox, sent } = await market()
+    await selling.publish(h100)
+    // Only the structured part is kept, as JSON carries it, so nothing below can lean on the text.
+    const see = async (tool: string, args: Record<string, unknown>) =>
+      JSON.parse(JSON.stringify((await agent.call(tool, args)).structured))
+
+    const found = await see('search_offers', looked)
+    expect(found.amountsIn).toMatch(/2000000 is \$2$/)
+    expect(found.howToUse).toContain('as offer_id')
+    const [match] = found.eligible.offers
+    expect(match.supplier.name).toBe(SELLER_NAME)
+    const listed = Number(match.version.unitPrice) / 1_000_000
+
+    const { quantity } = looked
+    const opened = await see('negotiate', {
+      offer_id: match.id,
+      quantity,
+      unit_price: listed * 0.8,
+    })
+    expect(opened.thread).toMatchObject({
+      you: 'buyer',
+      state: 'open',
+      turn: 'supplier',
+      terms: { by: 'buyer', quantity, unit_price: 1.6, total: 307.2, lead_hours: 24 },
+      proposalsLeft: 5,
+    })
+    expect(opened.thread).not.toHaveProperty('note')
+    expect(sent.map((s) => s.body.base)).toEqual([wire(h100)])
+
+    const { order } = opened
+    await selling.counterOffer(order, { unitPrice: 1_800_000n })
+    const countered = await see('negotiate', { order })
+    expect(countered).toMatchObject({ turn: 'buyer', ended: null })
+    expect(countered.thread).toEqual({
+      you: 'buyer',
+      supplier: SELLER,
+      currency: 'USD',
+      terms: { by: 'supplier', quantity, unit_price: 1.8, total: 345.6, lead_hours: 24 },
+      state: 'open',
+      turn: 'buyer',
+      answerBy: expect.any(String),
+      proposalsLeft: 4,
+      mayChange: { unit_price: { most: 2 } },
+      note: MOVE_AS_AGREED,
+    })
+    // A move stands five minutes, so its deadline is ahead and no further than that.
+    const left = Date.parse(countered.thread.answerBy) - Date.now()
+    expect(left).toBeGreaterThan(200_000)
+    expect(left).toBeLessThanOrEqual(300_000)
+
+    const middle = Math.round((countered.thread.terms.unit_price + 1.6) * 50) / 100
+    const sentBack = await see('counter_offer', { order, unit_price: middle })
+    expect(sentBack.thread).toMatchObject({
+      turn: 'supplier',
+      terms: { by: 'buyer', unit_price: 1.7 },
+      proposalsLeft: 3,
+    })
+    await selling.counterOffer(order, { unitPrice: 1_750_000n })
+    const read = await see('thread', { order })
+    expect(read.thread).toMatchObject({ turn: 'buyer', terms: { unit_price: 1.75 } })
+    expect(read.history.map((m: Record<string, unknown>) => [m.kind, m.by, m.unit_price])).toEqual([
+      ['propose', 'buyer', 1.6],
+      ['counter', 'supplier', 1.8],
+      ['counter', 'buyer', 1.7],
+      ['counter', 'supplier', 1.75],
+    ])
+
+    const accepted = await see('accept_proposal', { order })
+    expect(accepted.thread).toMatchObject({ terms: { unit_price: 1.75, total: 336 }, turn: null })
+    await vi.waitFor(() => expect(mailbox.order()?.status).toBe('accepted'))
+    const booked = await see('negotiate', { order })
+    expect(booked).toMatchObject({
+      ended: 'accepted',
+      commitmentId: mailbox.order()?.thread.moves[0]?.move.commitmentId,
+      thread: { state: 'accepted', turn: null, terms: { unit_price: 1.75, total: 336 } },
+    })
+    expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(1_750_000n * 192n)
   })
 
   it('gives check and order the same offer as handing it over whole', async () => {
