@@ -97,9 +97,10 @@ describe("the report of a setup's one approved booking", () => {
       '$76.80 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
     )
     expect(receipt).toMatch(/^Receipt: \S+#receipt=/)
-    expect(stop).toMatch(/^Stop new commitments: \S+ Your person opens it/)
-    expect(told.text).toContain('This agent can hold at most $76.80 at once, only with Tinderbrook')
-    expect(told.text).toContain("It's the one booking your person approved with the setup.")
+    expect(stop).toMatch(/^Stop new commitments: \S+ Only your person can/)
+    expect(told.text).toContain(
+      "It's the one booking your person approved, so another needs a new approval.",
+    )
     expect(told.text).not.toMatch(/^Booked/)
     expect(told.isError).toBe(false)
     expect(told.structured).toMatchObject({
@@ -121,7 +122,7 @@ describe("the report of a setup's one approved booking", () => {
     expect(told.text).toMatch(
       /^Booked with Tinderbrook Compute \(test business\)\. \$76\.80 reserved\./,
     )
-    expect(told.text).toContain('The seller accepted on the lock, so the commitment stands.')
+    expect(told.text).not.toMatch(/has until|awaiting/)
     expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
   })
 

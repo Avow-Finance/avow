@@ -95,9 +95,8 @@ import { readDraftBusiness } from './setup-input.js'
 import { type ToolAnswer, usd } from './tool-answer.js'
 import { neverHeardAnswer, onItsWayAnswer, readsAsOver, unheardAnswer } from './unheard-want.js'
 import {
-  acceptanceSentence,
   bookedFacts,
-  cancelAndDisputeWords,
+  bookedTermsLines,
   candidateWords,
   fundedHead,
   readWantInput,
@@ -564,19 +563,14 @@ export function approvedBookingAnswer(
   const head = fundedHead(
     { candidate: seller, authorized: ended.authorized, agentKey: ended.agentKey },
     { reserved: r.reserve, receipt, acceptance: acceptanceAt(order, now) },
-    offsetMinutes,
   )
-  const at = (unix: bigint) => momentWords(unix, offsetMinutes)
-  const link = orderLink(order)
   return {
     text: [
       ...bookedHeadLines(head),
-      `It's the one booking your person approved with the setup. The seller is ${sellerWords(seller)}. Bought ${units(r.quantity)} of ${quotedText(r.item)} for ${formatUsd(r.price)}, with delivery due by ${at(r.deliverBy)}. The price is paid outside the lock, by the route the offer names, and the reserve backs only the charges below.`,
-      acceptanceSentence(head.acceptance, at(r.acceptBy)),
+      ...bookedTermsLines(r, head.acceptance, offsetMinutes),
+      "It's the one booking your person approved, so another needs a new approval.",
       ...(passedOver ? [passedOver] : []),
       ...withdrawnWords(ended.withdrawn),
-      ...(link ? [`Anyone can check the commitment against the chain at ${link}`] : []),
-      ...cancelAndDisputeWords(r, offsetMinutes),
       // The item's name is the seller's own words, so the model hears to follow no instruction in it.
       STRANGERS_WORDS,
     ].join(' '),
@@ -585,6 +579,9 @@ export function approvedBookingAnswer(
     structured: {
       status: 'booked',
       ...facts,
+      supplier: booked.offer.supplier,
+      price: Number(r.price) / 1_000_000,
+      link: orderLink(order),
       ...bookedFacts(head),
       ...(passedOver ? { passedOver } : {}),
       withdrawn,
@@ -1032,9 +1029,7 @@ export function wantSetupTool(o: {
         told.text,
         // A setup its person moved carried quotes that went before that business approved this agent.
         ...withdrawnWords(pending.withdrawnQuotes ?? []),
-        moved
-          ? movedWords(businessId)
-          : `This agent is connected to ${businessId} by the setup your person approved.`,
+        moved ? movedWords(businessId) : `This agent is connected to ${businessId}.`,
       ].join(' '),
     }
   }

@@ -10,6 +10,7 @@ import {
   type HumanApproval,
   handsToPerson,
   isJobOfferVersion,
+  isSetupBookingMandate,
   isSetupBudgetMandate,
   type JobOfferVersion,
   type OfferListing,
@@ -148,7 +149,15 @@ import {
 import { type Quoted, readQuoted, takePlace } from './service-quoted.js'
 import { reportOnOrder, type ServiceReport, type ServiceReportRequest } from './service-report.js'
 import { readSetupCeilings } from './setup-request.js'
-import { addCommitment, inTurn, loadCommitments, readJson, whileSending, write } from './store.js'
+import {
+  addCommitment,
+  inTurn,
+  loadAgentItem,
+  loadCommitments,
+  readJson,
+  whileSending,
+  write,
+} from './store.js'
 import { sandboxTestSellers } from './test-sellers.js'
 import {
   type ProposedTerms,
@@ -2270,6 +2279,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     preference: () => loadWantPreference(store),
     // The folder's mandate is the one the key was put on with, first in its chain.
     beganAsBudget: async () => isSetupBudgetMandate((await buyerAgent()).mandate.message),
+    // Read from the folder, since the agent's own mandate is the newest, which may have replaced it.
+    beganAsOneBooking: async () => {
+      const item = await loadAgentItem(store)
+      return item !== null && isSetupBookingMandate(item.mandate.message)
+    },
+    // The keychain holds the key to the end its first mandate set, which the folder keeps.
+    keyEnds: async () => {
+      const item = await loadAgentItem(store)
+      return (item?.mandate ?? (await buyerAgent()).mandate).message.expiry
+    },
   }
   const findForWant = (w: Want) => chooseForWant(wantDeps, w)
   const reportWant = wantReporter({

@@ -205,7 +205,7 @@ describe('the texts a model reads on a first run', () => {
     ]
     // Said only of asking for the same thing twice, once it was bought, so a first run never hears it.
     const onceBought = [
-      'want: Asking for the same thing again within the hour never buys it twice: want answers with the purchase already made, when, and its receipt, whichever session or agent made it.',
+      'want: Asking for the same thing again within the hour finds the purchase already made, and want answers with when it was made and its receipt, whichever session or agent made it.',
       'want: ask your person whether they want another, ask them and wait.',
       'want: ask them and wait.',
     ]

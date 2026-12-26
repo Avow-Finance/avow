@@ -385,6 +385,32 @@ describe("checking a service order before it's sent", () => {
     expect(chain.sent).toBe(0)
   })
 
+  it('reads limits only a signed mandate raises as though they were signed, and signs nothing', async () => {
+    const agent = await buyer({ priceCap: dollars(150) })
+    const order = { offer: transcripts(), quantity: 4 }
+    chain.leftToday = 0n
+    const price = { priceCapPerCommitment: dollars(200) }
+    expect(await agent.checkOrder({ ...order, assumeSigned: price })).toMatchObject({
+      passes: false,
+      code: 'keychain.over_daily_limit',
+    })
+    // The administrator sets a higher daily limit on the chain with the mandate, so what the key
+    // has left today under the old one no longer counts.
+    const both = { ...price, dailyLimit: dollars(2000) }
+    expect(await agent.checkOrder({ ...order, assumeSigned: both })).toMatchObject({
+      passes: true,
+    })
+    expect(
+      await agent.checkOrder({ ...order, assumeSigned: { ...both, expiry: 1n } }),
+    ).toMatchObject({
+      passes: false,
+      code: 'mandate.expired',
+    })
+    // The next check reads the mandate the agent holds.
+    expect(await agent.checkOrder(order)).toMatchObject({ code: 'mandate.over_price_limit' })
+    expect(chain.sent).toBe(0)
+  })
+
   it("refuses an order whose price is over the mandate's price limit", async () => {
     const agent = await buyer({ priceCap: dollars(150) })
     expect(await agent.checkOrder({ offer: transcripts(), quantity: 4 })).toMatchObject({

@@ -104,7 +104,12 @@ import {
   lateCancellationSeen,
   lateCancellations,
 } from './late-cancellations.js'
-import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
+import {
+  type MandateLimits,
+  mandateLimitsOf,
+  type SignedLimits,
+  withSignedLimits,
+} from './mandate-limits.js'
 import { heldMandates } from './mandates.js'
 import {
   type OfferSearchInput,
@@ -624,6 +629,12 @@ export interface SandboxAgent {
      * `book` never pass one.
      */
     assume?: MandateChangeTerms
+    /**
+     * Limits only a mandate the administrator signs in the console raises, which the check reads as
+     * though they were signed, in the same way as `assume`. A higher daily limit is read on the
+     * key's chain limit too, since the administrator sets both together.
+     */
+    assumeSigned?: SignedLimits
   }): Promise<ServicePreflight>
   /**
    * Whether the agent's mandate lets it stand behind a bid on an offer auction, as the buyer, by
@@ -1220,6 +1231,11 @@ function booker(m: {
        * as it can a GPU booking. Where it can't, such a booking is refused.
        */
       forPerson: boolean
+      /**
+       * Whether the check assumes a higher daily limit than the key has on the chain, which then
+       * says nothing of what the key could move. Avow's count of what it approved still does.
+       */
+      assumesDaily?: boolean
     },
     /** A booking Avow may have approved already, which its count then holds. */
     excluding?: Hex,
@@ -1246,7 +1262,7 @@ function booker(m: {
         })
     const [open, onChainToday, oneTimeLeft, count, inFolder] = await Promise.all([
       openAcross(h),
-      dailyLeftUnder(h),
+      ask.assumesDaily ? null : dailyLeftUnder(h),
       oneTimeLeftUnder(h),
       counted,
       countedInFolder(counting, h.mandate.message),
@@ -1580,22 +1596,24 @@ function booker(m: {
       const held = await current()
       // The same check under the mandate as the change would leave it. The lock's open reserves
       // and the key's daily limit are read as they are, since no change to a mandate moves them.
-      const h = o.assume
-        ? {
-            ...held,
-            // The proof's signature no longer covers this message, which only the check reads.
-            mandate: {
-              ...held.mandate,
-              message: applyMandateChange(held.mandate.message, o.assume),
-            } as MandateProof,
-          }
-        : held
+      const changed = o.assume
+        ? applyMandateChange(held.mandate.message, o.assume)
+        : held.mandate.message
+      const message = o.assumeSigned
+        ? withSignedLimits(changed, o.assumeSigned, deployment.token)
+        : changed
+      // The proof's signature no longer covers a changed message, which only the check reads.
+      const h =
+        message === held.mandate.message
+          ? held
+          : { ...held, mandate: { ...held.mandate, message } as MandateProof }
       const { refused, amounts, price, resumesAt } = await limits(h, {
         supplier,
         category: SERVICE_CATEGORY,
         terms,
         unreachable: false,
         forPerson: false,
+        assumesDaily: o.assumeSigned?.dailyLimit !== undefined,
       })
       // Avow refuses an order a business sends itself, or one for a seller it doesn't know.
       const outright: ReasonCode | null =

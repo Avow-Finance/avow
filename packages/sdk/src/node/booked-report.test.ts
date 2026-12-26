@@ -1,12 +1,11 @@
 import { dollars } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
-import { type BookedHead, bookedHeadLines } from './booked-report.js'
+import { type BookedHead, bookedHeadFacts, bookedHeadLines } from './booked-report.js'
 
 const TINDERBROOK = `sandbox-${'b2'.repeat(20)}`
 const head: BookedHead = {
   reserved: dollars(192),
   seller: 'Tinderbrook Compute (test business)',
-  sellerId: TINDERBROOK,
   acceptance: 'awaited',
   receipt: 'https://try.testnet.avow.finance/#receipt=x',
   stop: 'https://testnet.avow.finance/#agent-0x0000000000000000000000000000000000000a6e',
@@ -18,30 +17,30 @@ const head: BookedHead = {
     until: 1_800_090_000n,
   },
 }
-const limits = (h: Partial<BookedHead['authorized']>) =>
-  bookedHeadLines({ ...head, authorized: { ...head.authorized, ...h } })[3]
-
-describe("the limits a booking's report states", () => {
-  it('says what the agent can hold at once, with whom and until when, as the mandate states it', () => {
-    expect(limits({})).toBe(
-      'This agent can hold at most $200 at once, only with Tinderbrook Compute (test business), until Sat 16 Jan, 9:00 am (UTC).',
-    )
+describe("the lines a booking's report opens with", () => {
+  it('says where it stands, then the two links and what each is for', () => {
+    expect(bookedHeadLines(head)).toEqual([
+      '$192 reserved with Tinderbrook Compute (test business), awaiting supplier acceptance.',
+      'Receipt: https://try.testnet.avow.finance/#receipt=x Anyone with the link can open it. It leaves out the price, though the charge limits it shows can reveal it.',
+      "Stop new commitments: https://testnet.avow.finance/#agent-0x0000000000000000000000000000000000000a6e Only your person can, with the business's passkey, and it undoes no booking.",
+    ])
   })
 
-  it('names the cap for one commitment apart when it is lower than the cap at once', () => {
-    expect(limits({ perCommitment: dollars(100) })).toMatch(
-      /^This agent can hold at most \$100 for one commitment and \$200 at once, /,
-    )
+  it('says booked only once the seller accepted', () => {
+    const lead = (acceptance: BookedHead['acceptance']) =>
+      bookedHeadLines({ ...head, acceptance })[0]
+    expect(lead('accepted')).toMatch(/^Booked with /)
+    expect(lead('awaited')).not.toMatch(/booked/i)
+    expect(lead('missed')).not.toMatch(/booked/i)
   })
 
-  it('counts the other suppliers the mandate names, and says when it names none', () => {
-    expect(limits({ suppliers: [TINDERBROOK, 'sandbox-a', 'sandbox-b'] })).toContain(
-      'with Tinderbrook Compute (test business) and 2 other suppliers its mandate names,',
-    )
-    expect(limits({ suppliers: [] })).toContain('with any supplier its mandate allows,')
-  })
-
-  it('names no daily limit and no total, since the mandate states neither', () => {
-    expect(bookedHeadLines(head).join(' ')).not.toMatch(/in total|a day|daily|\$1,000/)
+  it("leaves the mandate's limits to its facts", () => {
+    expect(bookedHeadLines(head).join(' ')).not.toMatch(/at once|\$200|16 Jan/)
+    expect(bookedHeadFacts(head).authorized).toEqual({
+      perCommitment: 200,
+      atOnce: 200,
+      suppliers: [TINDERBROOK],
+      until: 1_800_090_000,
+    })
   })
 })

@@ -265,15 +265,11 @@ describe('a booking made from what a person typed', () => {
       const card = (await agent.call('book', asked)).structured as Card
       const done = await agent.call('confirm_booking', { pending: card.pending, choice: 2 })
       expect(done.structured).toMatchObject({ status: 'committed', choice: 2, offer: 'h100-firm' })
-      // One line says what was reserved and with whom, then the receipt and the way to stop, and
-      // the mandate's limits, as it states them, read apart from what the agent reserved.
+      // One line says what was reserved and with whom, then the receipt and the way to stop.
       expect(done.text).toMatch(
-        /^\$192 reserved with Avow's demo GPU supplier \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=test Anyone you send it to can open it\. /,
+        /^\$192 reserved with Avow's demo GPU supplier \(test business\), awaiting supplier acceptance\. Receipt: \S+#receipt=test Anyone with the link can open it\. /,
       )
-      expect(done.text).toContain(`Stop new commitments: ${funded.stop} Your person opens it`)
-      expect(done.text).toContain(
-        "This agent can hold at most $200 at once, only with Avow's demo GPU supplier (test business), until Sun 17 Mar, 5:46 pm (UTC).",
-      )
+      expect(done.text).toContain(`Stop new commitments: ${funded.stop} Only your person can`)
       expect(done.structured).toMatchObject({
         reserved: 192,
         acceptance: 'awaited',

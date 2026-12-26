@@ -222,7 +222,7 @@ describe('a want from an agent whose person has no business', () => {
     const booked = await agent.call('want', {})
     // This fake lets the order lapse, so the booking the person approved reads as not made.
     expect(booked.text).toMatch(/^The booking your person approved didn't go through/)
-    expect(booked.text).toContain(`connected to ${BUYER} by the setup your person approved`)
+    expect(booked.text).toContain(`connected to ${BUYER}.`)
     // Exactly the booking the person approved is ordered, once, with no search for another.
     expect(fake.searches).toHaveLength(0)
     expect(fake.orders).toHaveLength(1)
