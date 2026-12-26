@@ -93,7 +93,7 @@ import { SELLERS_NAMES } from './offer-search.js'
 import { type ApprovalOpener, NO_OPENER, openedLead, pairingHeadline } from './open-approval.js'
 import { orderLink, orderReceipt, orderSentence } from './services.js'
 import { readDraftBusiness } from './setup-input.js'
-import { type ToolAnswer, usd, usdCents } from './tool-answer.js'
+import { type ToolAnswer, usd } from './tool-answer.js'
 import { neverHeardAnswer, onItsWayAnswer, readsAsOver, unheardAnswer } from './unheard-want.js'
 import {
   bookedFacts,
@@ -215,10 +215,10 @@ const sellerAloud = (c: WantCandidate) =>
   c.testBusiness ? shownText(c.supplier.name) : sellerWords(c)
 
 /** The caps a buyer's mandate holds, in as few words as say them exactly. */
-const capsWords = (b: SetupBuyer, amount: (micros: bigint) => string = formatUsd) =>
+const capsWords = (b: SetupBuyer) =>
   b.capPerCommitment === b.capOpenReserves
-    ? `holding at most ${amount(b.capOpenReserves)} at once`
-    : `holding at most ${amount(b.capPerCommitment)} for one commitment and ${amount(b.capOpenReserves)} at once`
+    ? `holding at most ${formatUsd(b.capOpenReserves)} at once`
+    : `holding at most ${formatUsd(b.capPerCommitment)} for one commitment and ${formatUsd(b.capOpenReserves)} at once`
 
 const DAY = 86_400n
 
@@ -385,12 +385,12 @@ const linkApprovesNothing = (sellers: readonly WantCandidate[]): string =>
 
 /** One deal in one line: the seller, its price and what it was listed at, its delivery and what's held. */
 function dealLine({ candidate, facts: f }: WantOption, want: Want, now: bigint): string {
-  const listed = f.bargained ? ` (listed ${usdCents(f.listedTotal)})` : ''
+  const listed = f.bargained ? ` (listed ${formatUsd(f.listedTotal)})` : ''
   const by =
     f.deliverBy === null
       ? ''
       : `, delivered by ${nearMomentWords(f.deliverBy, now, want.offsetMinutes)}`
-  return `${sellerAloud(candidate)}, ${usdCents(f.total)}${listed}${by}, ${usdCents(f.held)} held.`
+  return `${sellerAloud(candidate)}, ${formatUsd(f.total)}${listed}${by}, ${formatUsd(f.held)} held.`
 }
 
 /**
@@ -404,8 +404,8 @@ function bargainLines(
   const b = proposal.buyer
   const budget = formatUsd(want.maxTotal)
   return [
-    `${sellerAloud(candidate)} asks ${usdCents(candidate.quote.total)}, over your ${budget} budget, and opens its price to bargaining.`,
-    `Once you approve, this agent bargains and books by itself, only with that seller and at ${budget} or less, ${capsWords(b, usdCents)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
+    `${sellerAloud(candidate)} asks ${formatUsd(candidate.quote.total)}, over your ${budget} budget, and opens its price to bargaining.`,
+    `Once you approve, this agent bargains and books by itself, only with that seller and at ${budget} or less, ${capsWords(b)}, until ${momentWords(b.expiry, want.offsetMinutes)}.`,
   ]
 }
 
@@ -561,7 +561,7 @@ export function approvedBookingAnswer(
         status: 'not_booked',
         reason: outcome.ok ? null : outcome.reason,
         ...facts,
-        ...bookedFacts(null),
+        ...bookedFacts(null, null),
         withdrawn,
       },
       isError: true,
@@ -606,7 +606,7 @@ export function approvedBookingAnswer(
       supplier: booked.offer.supplier,
       price: Number(r.price) / 1_000_000,
       link: orderLink(order),
-      ...bookedFacts(head),
+      ...bookedFacts(head, r),
       ...(passedOver ? { passedOver } : {}),
       withdrawn,
     },
@@ -725,9 +725,9 @@ export function setupBooksLines(
       one.deliverBy === null
         ? ''
         : `, delivered by ${momentWords(one.deliverBy, want.offsetMinutes)}`
-    return [`This setup books ${words} for ${usdCents(one.total)} in total${by}.`]
+    return [`This setup books ${words} for ${formatUsd(one.total)} in total${by}.`]
   }
-  const totals = [one, ...others].map((f) => usdCents(f.total))
+  const totals = [one, ...others].map((f) => formatUsd(f.total))
   return [
     `This setup books one of ${totals.length} bookings of ${words}, for ${totals.slice(0, -1).join(', ')} or ${totals.at(-1)} in total, whichever you pick on the page.`,
   ]

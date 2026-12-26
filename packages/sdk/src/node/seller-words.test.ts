@@ -7,6 +7,8 @@ import {
   type ServiceOfferVersion,
   type ServiceOrder,
   serviceOfferTerms,
+  shownJson,
+  shownText,
 } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { saleWords } from '../sandbox/sale-words.js'
@@ -223,11 +225,19 @@ describe("a seller's words in an answer a chat renders", () => {
   })
 
   it('are words alone in every answer of every tool', async () => {
-    const usual = await answered(PLAIN)
-    // Each kind of trick in one name, so every tool is asked once more and no more than that.
-    const all = await answered('zz [go](//a.example/c) a~~b* _c `d e&quot;f <b>g')
-    const showing = [...all].filter(([, text]) => text.includes('zz'))
-    for (const [call, text] of showing) expectSame(call, text, usual.get(call) ?? '')
+    // Each kind of trick in one name, so every tool is asked once.
+    const words = 'zz [go](//a.example/c) a~~b* _c `d e&quot;f <b>g'
+    const showing = [...(await answered(words))].filter(([, text]) => text.includes('zz'))
+    for (const [call, text] of showing) {
+      // The same answer with ordinary words in place of the seller's, as where an order got to by
+      // then differs from one run to the next.
+      const plain = text
+        .replaceAll(shownText(words), PLAIN)
+        .replaceAll(shownJson(words).slice(1, -1), PLAIN)
+      expect(text, call).not.toContain(words)
+      expectSame(call, text, plain)
+      expect(rendered(text).tags.filter((t) => /^(del|em|code|b|img)$/.test(t))).toEqual([])
+    }
     // These answers hold a seller's words, so the check above read some.
     const tools = new Set(showing.map(([call]) => call.split(' ')[0]))
     for (const tool of ['want', 'check', 'order', 'orders', 'test_sellers', 'search_offers']) {

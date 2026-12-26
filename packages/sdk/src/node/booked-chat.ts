@@ -1,10 +1,9 @@
-import { quotedText } from '@avow-finance/spec'
+import { formatUsd, quotedText } from '@avow-finance/spec'
 import { nearMomentWords } from '../sandbox/time-words.js'
 import type { Want, WantReceipt } from '../sandbox/want.js'
 import { wantCountWords } from '../sandbox/want-reading.js'
-import { type BookedHead, RECEIPT_SHOWS } from './booked-report.js'
+import { type BookedHead, RECEIPT_SHOWS, STOP_DOES } from './booked-report.js'
 import { SELLERS_NAMES } from './offer-search.js'
-import { usdCents } from './tool-answer.js'
 
 /**
  * A want's booking as a person reads it in a chat, in a few short lines: with whom, what and for how
@@ -33,35 +32,55 @@ export function bookedChat(o: {
 }): string {
   const { head, receipt: r, now, offsetMinutes } = o
   const near = (unix: bigint) => nearMomentWords(unix, now, offsetMinutes)
-  const held = usdCents(head.reserved)
+  const held = formatUsd(head.reserved)
   const what =
     (o.want && wantCountWords(o.want, r.item)) ??
     `${r.quantity} unit${r.quantity === 1 ? '' : 's'} of ${quotedText(r.item)}`
-  const down = o.listed > r.price ? `, down from ${usdCents(o.listed)}` : ''
-  const charged = r.lateCancellation > r.noShow ? r.lateCancellation : r.noShow
+  const down = o.listed > r.price ? `, down from ${formatUsd(o.listed)}` : ''
   const missed = head.acceptance === 'missed'
+  const awaited = head.acceptance === 'awaited'
   const lead = {
     accepted: `**Booked with ${head.seller}.**`,
-    awaited: `**Not booked yet.** ${held} is held with ${head.seller}, who has until ${near(r.acceptBy)} to accept.`,
+    awaited: `**Not booked yet.** ${held} is held with ${head.seller}. The seller has until ${near(r.acceptBy)} to accept, and the money comes back if it doesn't.`,
     missed: `**Not booked.** ${head.seller} didn't accept in time, so the ${held} held goes back to your business.`,
   }[head.acceptance]
   const lines = [
     lead,
-    `${what}, ${usdCents(r.price)}${down}.${missed ? '' : ` Delivery is by ${near(r.deliverBy)}.`}`,
+    `${what}, ${formatUsd(r.price)}${down}.${missed ? '' : ` Delivery is by ${near(r.deliverBy)}.`}`,
     ...(missed
       ? []
       : [
-          `${held} is held until ${near(r.releaseDate)}. You can cancel free in Avow's console until ${near(r.freeCancelBy)}${charged > 0n ? `, and after that the seller can charge up to ${usdCents(charged)}` : ''}.`,
+          `${awaited ? 'Once it accepts, ' : ''}${held} ${awaited ? 'stays' : 'is'} held until ${near(r.releaseDate)}, and what isn't charged comes back.`,
+          chargeWords(r, now, near),
         ]),
     ...(o.picked ?? []),
     `${link('Receipt', head.receipt)} · ${link('Stop this agent', head.stop)}`,
+    'Stopping this agent takes your passkey. It ends new commitments and cancels no booking.',
   ]
   const rest = [
     'The rest is for you. Send your person the lines above as they are, with each link by its name and never its address, and add nothing.',
     `If they want to share the receipt, tell them this first. ${RECEIPT_SHOWS}`,
-    'The price is paid outside the lock.',
+    `The stop link stops new commitments. ${STOP_DOES}`,
+    `The price is paid outside the lock, by ${r.payment.route}, by ${near(r.payment.dueBy)}.`,
     ...(o.rest ?? []),
     SELLERS_NAMES,
   ]
   return `${lines.join('\n\n')}\n\n${rest.join(' ')}`
+}
+
+/** Until when cancelling is free, and what the seller can charge after that and for what. */
+function chargeWords(r: WantReceipt, now: bigint, near: (unix: bigint) => string): string {
+  const { lateCancellation: late, noShow } = r
+  const charge =
+    late === noShow
+      ? `up to ${formatUsd(late)} for a late cancellation or a no-show`
+      : [
+          ...(late > 0n ? [`up to ${formatUsd(late)} for a late cancellation`] : []),
+          ...(noShow > 0n ? [`up to ${formatUsd(noShow)} for a no-show`] : []),
+        ].join(' and ')
+  const none = late === 0n && noShow === 0n
+  if (now >= r.freeCancelBy) {
+    return `Free cancelling is over${none ? '' : `, and the seller can charge ${charge}`}.`
+  }
+  return `You can cancel free in Avow's console until ${near(r.freeCancelBy)}${none ? '' : `. After that the seller can charge ${charge}`}.`
 }

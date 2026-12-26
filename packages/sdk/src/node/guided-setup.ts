@@ -389,12 +389,17 @@ export function readGuidedArgs(args: readonly string[]): GuidedInput | { error: 
 
 /**
  * The exact command that finishes guided setup where nobody can type: the answers given, as they
- * were given, and a placeholder for each one still missing.
+ * were given, and a placeholder for each one still missing and for an accept-at price.
  */
 export function guidedCommandFor(input: GuidedInput, missing: readonly Key[]): string {
   const given = (Object.keys(input) as Key[])
     .filter((key) => input[key] !== undefined && !missing.includes(key))
-    .map((key) => `${flagOf(key)} ${JSON.stringify(String(input[key]))}`)
+    .map((key) =>
+      // The accept-at price is private, and a terminal's output often goes to a log.
+      key === 'accept_at'
+        ? `${flagOf(key)} <accept-at>`
+        : `${flagOf(key)} ${JSON.stringify(String(input[key]))}`,
+    )
   const needed = missing.map((key) => `${flagOf(key)} <${key.replaceAll('_', '-')}>`)
   return [GUIDED_COMMAND, ...given, ...needed].join(' ')
 }

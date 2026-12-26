@@ -140,29 +140,35 @@ describe("the report of a setup's one approved booking", () => {
       approvedBookingAnswer(ordered(order, true), at, 540, undefined, asked).text.split('\n\n')
     const time = String.raw`\d+:\d{2} [ap]m [^.,()]+ \(UTC\+9\)`
     const lines = chat(accepted, NOW)
-    expect(lines).toHaveLength(5)
+    expect(lines).toHaveLength(7)
     expect(lines[0]).toBe('**Booked with Tinderbrook Compute (test business).**')
     expect(lines[1]).toMatch(
       new RegExp(`^8 H100s × 24 hours = 192 H100 hours, \\$384\\. Delivery is by ${time}\\.$`),
     )
     expect(lines[2]).toMatch(
-      new RegExp(
-        `^\\$76\\.80 is held until ${time}\\. You can cancel free in Avow's console until ${time}, and after that the seller can charge up to \\$76\\.80\\.$`,
-      ),
+      new RegExp(`^\\$76\\.80 is held until ${time}, and what isn't charged comes back\\.$`),
     )
     expect(lines[3]).toMatch(
+      new RegExp(
+        `^You can cancel free in Avow's console until ${time}\\. After that the seller can charge up to \\$76\\.80 for a late cancellation or a no-show\\.$`,
+      ),
+    )
+    expect(lines[4]).toMatch(
       /^\[Receipt\]\(https:\/\/[^\s()]+#receipt=[^\s()]+\) · \[Stop this agent\]\(https:\/\/[^\s()]+#agent-0x[0-9a-f]{40}\)$/,
     )
-    // Beside the two addresses the person reads under 60 words, and the model hears who can open it.
-    expect(lines.slice(0, 4).join(' ').split(/\s+/).length).toBeLessThan(60)
-    expect(lines[4]).toMatch(/^The rest is for you\. .+ never its address/)
-    expect(lines[4]).toContain('Anyone with the link can open it')
+    // Beside the two addresses the person reads under 90 words, and the model hears who can open it.
+    expect(lines.slice(0, 6).join(' ').split(/\s+/).length).toBeLessThan(90)
+    expect(lines[5]).toBe(
+      'Stopping this agent takes your passkey. It ends new commitments and cancels no booking.',
+    )
+    expect(lines[6]).toMatch(/^The rest is for you\. .+ never its address/)
+    expect(lines[6]).toContain('Anyone with the link can open it')
     expect(lines.join(' ')).not.toMatch(/verified|bond|coverage|guarantee|premium|claim|deposit/i)
 
     // It never says booked while the seller hasn't accepted, nor once it missed its deadline.
     expect(chat(reserved, NOW)[0]).toMatch(
       new RegExp(
-        `^\\*\\*Not booked yet\\.\\*\\* \\$76\\.80 is held with .+, who has until ${time} to accept\\.$`,
+        `^\\*\\*Not booked yet\\.\\*\\* \\$76\\.80 is held with .+\\. The seller has until ${time} to accept, and the money comes back if it doesn't\\.$`,
       ),
     )
     const late = chat(reserved, NOW + 301n)

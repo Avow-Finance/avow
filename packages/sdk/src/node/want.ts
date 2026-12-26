@@ -37,6 +37,7 @@ import {
 import { isWantPick, pickedSentence, WANT_PICKS } from '../sandbox/want-pick.js'
 import { alsoNamedSentence, settledSentence } from '../sandbox/want-seller.js'
 import { plannedQuote } from '../sandbox/want-setup.js'
+import { bookedChat } from './booked-chat.js'
 import {
   type Acceptance,
   acceptanceAt,
@@ -341,10 +342,12 @@ export function candidateWords(c: WantCandidate, want: Want): string {
 
 /**
  * A fit in one line for an answer that books nothing: how many units of what, from whom, for how
- * much and what a booking would hold.
+ * much, what a booking would hold and how long after booking it delivers.
  */
-const figureWords = (c: WantCandidate, want: Want): string =>
-  `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)}. ${c.bargain ? 'Asks' : 'Costs'} ${formatUsd(c.quote.total)}, holds ${heldFor(c, want)}.`
+const figureWords = (c: WantCandidate, want: Want): string => {
+  const after = lengthOf(offerDeliveryAfter(c.version))
+  return `${units(want.quantity)} of ${quotedText(c.version.item.name)} from ${sellerWords(c)}. ${c.bargain ? 'Asks' : 'Costs'} ${formatUsd(c.quote.total)}, holds ${heldFor(c, want)}, delivers ${after ? `${after} after it's booked` : "as soon as it's booked"}.`
+}
 
 /** A refusal in plain words, with its amounts when the check had them. */
 function refusalWords(r: WantRefusal): string {
@@ -540,23 +543,30 @@ function blockedLines(b: WantBlocked, seller: SellerOf, offsetMinutes?: number):
   }
 }
 
+/** What the agent passed over for the one it booked, whether refused or its person's to allow. */
+export const passedOverWords = (passed: readonly PassedOver[]): string[] => [
+  ...refusedFirst(passed),
+  ...theirsToAllow(passed),
+]
+
 /** How many better fits the mandate refused before the one booked, when any were. */
-export function passedOverWords(passed: readonly PassedOver[]): string[] {
-  // One only its person can allow is named with its price, so they can say they'd rather have it.
-  const theirs = passed.filter((p) => p.refusal.code === 'approval.human_required')
-  const refused = passed.length - theirs.length
-  return [
-    ...(refused === 0
-      ? []
-      : [
-          `Your mandate refused ${refused === 1 ? 'a cheaper or sooner fit' : `${refused} cheaper or sooner fits`} first, so this is the best that passed.`,
-        ]),
-    ...theirs.map(
+export function refusedFirst(passed: readonly PassedOver[]): string[] {
+  const refused = passed.filter((p) => p.refusal.code !== 'approval.human_required').length
+  return refused === 0
+    ? []
+    : [
+        `Your mandate refused ${refused === 1 ? 'a cheaper or sooner fit' : `${refused} cheaper or sooner fits`} first, so this is the best that passed.`,
+      ]
+}
+
+/** Each fit only the agent's person can allow, by its seller and price, so they can still choose it. */
+export const theirsToAllow = (passed: readonly PassedOver[]): string[] =>
+  passed
+    .filter((p) => p.refusal.code === 'approval.human_required')
+    .map(
       ({ candidate: c }) =>
         `This agent passed over ${sellerWords(c)} ${passedPrice(c)}, which only your person can approve.`,
-    ),
-  ]
-}
+    )
 
 /**
  * What was booked, by when the seller has to accept while it hasn't, and what's held, until when and
@@ -604,6 +614,28 @@ export function bookedLines(
     ...rankedWords(choice.picked),
     SELLERS_NAMES,
   ]
+}
+
+/** A want's booking for a chat, as `bookedChat` words it, or null before its reserve landed. */
+export function bookedWantChat(
+  choice: Extract<WantChoice, { kind: 'book' }>,
+  order: ServiceOrder,
+  want: Want,
+  now: bigint,
+): string | null {
+  const receipt = wantReceipt(order)
+  const head = wantBookedHead(choice, order, now)
+  if (!receipt || !head) return null
+  return bookedChat({
+    head,
+    receipt,
+    want,
+    listed: choice.candidate.quote.total,
+    now,
+    offsetMinutes: want.offsetMinutes,
+    picked: [...rankedWords(choice.picked), ...theirsToAllow(choice.passedOver)],
+    rest: refusedFirst(choice.passedOver),
+  })
 }
 
 /**
@@ -785,15 +817,23 @@ export function wantFacts(
     price: r && Number(r.price) / 1_000_000,
     freeCancelBy: r && Number(r.freeCancelBy),
     link: order ? orderLink(order) : null,
-    ...bookedFacts(order && wantBookedHead(choice, order, now)),
+    ...bookedFacts(order && wantBookedHead(choice, order, now), r),
   }
 }
 
 /** A booked head's facts, or each of them null before the reserve landed. */
-export const bookedFacts = (head: BookedHead | null) =>
-  head
+export const bookedFacts = (head: BookedHead | null, r: WantReceipt | null) => ({
+  ...(head
     ? bookedHeadFacts(head)
-    : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }
+    : { seller: null, acceptance: null, receipt: null, stop: null, authorized: null }),
+  // What a booking can cost and when, which a person asks about after the few lines they heard.
+  charges: r && {
+    lateCancellation: Number(r.lateCancellation) / 1_000_000,
+    noShow: Number(r.noShow) / 1_000_000,
+  },
+  heldUntil: r && Number(r.releaseDate),
+  payment: r && { route: r.payment.route, dueBy: Number(r.payment.dueBy) },
+})
 
 /**
  * What a want came to, as `avow-sandbox want` prints it at the end. A bargain's is

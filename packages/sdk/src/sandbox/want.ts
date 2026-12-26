@@ -1198,6 +1198,8 @@ export interface WantReceipt {
   unitPrice: bigint
   /** The price of the whole booking, paid outside the lock by the route the offer names. */
   price: bigint
+  /** How the price is paid, outside the lock, and by when. */
+  payment: ServiceTerms['subject']['payment']
   /** What the business's lock holds for this seller. It backs only the terms' charges. */
   reserve: bigint
   deliverBy: bigint
@@ -1232,6 +1234,7 @@ export function termsReceipt(terms: ServiceTerms): WantReceipt {
     quantity: terms.subject.quantity,
     unitPrice: terms.consideration.amount,
     price: servicePrice(terms),
+    payment: terms.subject.payment,
     reserve: terms.backing.amount,
     deliverBy: terms.subject.delivery.by,
     acceptBy: terms.remedies.acceptBy,

@@ -366,7 +366,7 @@ describe("the demo's want, with no business yet", () => {
       /^Tinderbrook Compute \(test business\), \$384 \(listed \$422\.40\), delivered by \d+:\d{2} [ap]m .+, \$76\.80 held\.$/,
     )
     expect(lines[1]).toMatch(
-      /^Ashgrove Cloud \(test business\), \$397\.44 \(listed \$441\.60\), delivered by .+, \$[0-9]+\.[0-9]{2} held\.$/,
+      /^Ashgrove Cloud \(test business\), \$397\.44 \(listed \$441\.60\), delivered by .+, \$79\.488 held\.$/,
     )
     expect(lines[2]).toBe(
       'Pick one at https://example.test/#setup-ab once it shows pairing code ABCD-EFGH.',

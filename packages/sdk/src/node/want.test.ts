@@ -19,6 +19,7 @@ import { deployment, LOCK } from '../test/sandbox-business.js'
 import { MCP_TOOLS } from './mcp.js'
 import {
   bookedLines,
+  bookedWantChat,
   candidateWords,
   readWantArgs,
   readWantInput,
@@ -207,6 +208,30 @@ describe("a want's fields", () => {
 })
 
 describe("a want's report", () => {
+  it('says a booking at the listed price in a chat, with what only the person can allow', () => {
+    const chat = bookedWantChat(choice, accepted, want, NOW) ?? ''
+    expect(chat).toMatch(/^\*\*Booked with Tinderbrook Compute \(test business\)\.\*\*/)
+    // It booked at the listing, so nothing came down.
+    expect(chat).not.toContain('down from')
+    const theirs = {
+      candidate: choice.candidate,
+      refusal: { code: 'approval.human_required', layer: 'sdk', amounts: null },
+      change: null,
+    } as unknown as (typeof choice.passedOver)[number]
+    const passed = bookedWantChat({ ...choice, passedOver: [theirs] }, accepted, want, NOW) ?? ''
+    expect(passed.split('The rest is for you.')[0]).toContain('which only your person can approve.')
+    const asked = { ...accepted, status: 'expired' } as unknown as typeof accepted
+    expect(bookedWantChat(choice, asked, want, NOW)).toBeNull()
+  })
+
+  it('carries what can be charged and when the price is due for the model', () => {
+    expect(wantFacts(choice, accepted, NOW)).toMatchObject({
+      charges: { lateCancellation: 76.8, noShow: 76.8 },
+      heldUntil: expect.any(Number),
+      payment: { route: 'invoice', dueBy: expect.any(Number) },
+    })
+  })
+
   it('opens with one line of what was reserved and with whom, then the receipt, then the way to stop', () => {
     const lines = bookedLines(choice, accepted, NOW, 540)
     expect(lines.join(' ')).not.toMatch(/\.000Z/)
@@ -361,7 +386,7 @@ describe('what a want says when nothing was sent', () => {
       "Let it book with Tinderbrook Compute (test business). That names the seller on your business's lock too.",
     ])
     expect(lines[2]).toMatch(/^Nothing was asked yet\. To ask, call request_change with these/)
-    expect(lines[3]).toMatch(/Costs \$384, holds \$76\.80\.$/)
+    expect(lines[3]).toMatch(/Costs \$384, holds \$76\.80, delivers 1 hour after it's booked\.$/)
     expect(lines[4]).toMatch(/^Reason code mandate\.supplier_not_allowed, explained at https:/)
     // It says its whole next step, so none is added for the first refusal alone.
     expect(wantRefusal(needs)).toBeNull()

@@ -16,7 +16,9 @@ import {
   passedOverWords,
   rankedFacts,
   rankedWords,
+  refusedFirst,
   sellerWords,
+  theirsToAllow,
 } from './want.js'
 
 /**
@@ -118,6 +120,8 @@ export function bargainedChat(
   { order }: Pick<WantBargainOutcome, 'order'>,
   want: Want,
   now: bigint,
+  /** What the model hears after everything else, such as how to read on. */
+  more: readonly string[] = [],
 ): string | null {
   const receipt = bargainReceipt(order, now)
   const head = bargainBookedHead(choice, order, now)
@@ -129,8 +133,13 @@ export function bargainedChat(
     listed: choice.candidate.quote.total,
     now,
     offsetMinutes: want.offsetMinutes,
-    picked: rankedWords(choice.picked),
-    rest: [...bargainMoveWords(choice, order, want), HISTORY_STAYS],
+    picked: [...rankedWords(choice.picked), ...theirsToAllow(choice.passedOver)],
+    rest: [
+      ...refusedFirst(choice.passedOver),
+      ...bargainMoveWords(choice, order, want),
+      HISTORY_STAYS,
+      ...more,
+    ],
   })
 }
 
@@ -173,7 +182,7 @@ export function bargainFacts(
     order: order?.orderId ?? null,
     orderStatus: order?.status ?? null,
     price: r && dollars(r.price),
-    ...bookedFacts(order && bargainBookedHead(choice, order, now)),
+    ...bookedFacts(order && bargainBookedHead(choice, order, now), r),
     reserved: r && dollars(r.reserve),
   }
 }
