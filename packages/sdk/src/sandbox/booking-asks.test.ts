@@ -246,6 +246,18 @@ describe('an order the mandate hands to a person', () => {
     },
   )
 
+  it('ends an order as missed once its seller can no longer accept the reserve that landed', async () => {
+    const w = await stoppedAfterApproval()
+    chain.onLock = { state: 'reserved' }
+    w.avow.reportsLate = true
+    expect(await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).toMatchObject({
+      ok: false,
+      reason: 'acceptance.missed',
+    })
+    // Over for good, so nothing picks it up in place of a new order.
+    expect(await w.buying.unfinished()).toEqual([])
+  })
+
   it('keeps the order when another run used the approval while this one waited', async () => {
     const w = await quotedOrder()
     w.avow.reserve = 'human_required'

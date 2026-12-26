@@ -105,6 +105,7 @@ import {
   listenFor,
   type MailboxOptions,
   mailboxContext,
+  reportedTooLate,
   systemClock,
 } from './mailbox-context.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
@@ -1780,12 +1781,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     })
     if (!reserved.ok) return { ...reserved, order: current }
     const { fundedIn } = reserved
-    const reported = await context.reportReserved(
-      SANDBOX_PATHS.serviceReserved(mine.orderId),
-      fundedIn,
-      orderReader,
-      p.signal,
-    )
+    const reported = await context
+      .reportReserved(SANDBOX_PATHS.serviceReserved(mine.orderId), fundedIn, orderReader, p.signal)
+      .catch((error: unknown) => {
+        if (reportedTooLate(error)) return null
+        throw error
+      })
+    if (!reported) return { ok: false, reason: 'acceptance.missed', order: current }
     p.onStep?.({ step: 'reserved', fundedIn })
     return { order: reported }
   }
@@ -1808,9 +1810,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null
     const { acceptBy } = quote.terms.remedies
-    // Whether an earlier run may have a reserve on its way already, read before this one tries.
-    const before =
-      (await intents.tried(commitmentId)) === true && (await approvedBefore(commitmentId)) === true
+    // Whether an earlier run may have a reserve on its way already, read before this one tries. With
+    // nothing to say whether Avow approved one, it may have.
+    const earlierRun = (await intents.tried(commitmentId)) === true
+    const approved = earlierRun ? await approvedBefore(commitmentId) : false
     // Kept before the reserve is asked for, so a run that stops after it can still show the receipt.
     await intents.agreed(commitmentId, {
       termsHash: quote.agreement.termsHash,
@@ -1862,13 +1865,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         fundedIn = result.commitment.reservedIn ?? null
       } else if (!(await context.held(commitmentId))) {
         // Avow or the chain couldn't be read, which refuses nothing, so the order stays to carry on.
-        if (result.reason === 'service.unavailable') throw new ReserveUndecided(before || used)
+        if (result.reason === 'service.unavailable')
+          throw new ReserveUndecided(approved === true || used)
         // Avow already approved this reserve for another run, whose transaction may still land,
         // whatever refused this run's own try. An approval another run used while this one waited
         // says so too. It's refused only once the chain shows it never can.
         const replay =
           result.reason === 'message.replayed' ||
-          before ||
+          approved !== false ||
           used ||
           (await asks.used(commitmentId)) === true
         if (!replay) return { ok: false, reason: result.reason }

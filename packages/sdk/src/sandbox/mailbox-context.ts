@@ -126,6 +126,15 @@ export interface MailboxContext {
 /** What a folder with no agent runs first. */
 export const CONNECT_FIRST = 'Run avow-sandbox connect first.'
 
+/**
+ * Whether Avow refused a report of a reserve since its seller never accepted in time, so the money
+ * goes back to the business. One the seller did accept is taken whatever its deadline.
+ */
+export const reportedTooLate = (error: unknown): boolean =>
+  error instanceof AvowApiError &&
+  error.definite &&
+  error.reason === 'authorization.accept_by_passed'
+
 export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxContext> {
   const send = o.fetch ?? processFetch
   const maybeStore = o.store ?? platformStore()

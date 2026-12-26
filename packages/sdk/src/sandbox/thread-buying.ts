@@ -33,7 +33,7 @@ import type { ServicePreflight } from './agent.js'
 import type { AskSeeing, Reserved, Unreserved } from './booking-asks.js'
 import { keepChoice } from './choices.js'
 import { type BuyingIntent, type IntentDesk, unitsOf } from './intents.js'
-import { awaitAccepted } from './mailbox-context.js'
+import { awaitAccepted, reportedTooLate } from './mailbox-context.js'
 import type { OrderClaim } from './order-claim.js'
 import type { AskedChange } from './requests.js'
 import type { ReadThread } from './services.js'
@@ -525,7 +525,10 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     order: ThreadOrder,
     agreed: { proposal: NegotiationMove; quote: ServiceQuote },
     seeing: AskSeeing,
-  ): Promise<{ order: ThreadOrder; fundedIn: Hex | null } | Unreserved> {
+  ): Promise<
+    | { order: ThreadOrder; fundedIn: Hex | null }
+    | (Omit<Unreserved, 'reason'> & { reason: ReasonCode | 'acceptance.missed' })
+  > {
     const { proposal, quote } = agreed
     const commitmentId = mine.proposal.move.commitmentId
     const changed = serviceQuoteProblem(
@@ -548,7 +551,12 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     })
     if (!reserved.ok) return reserved
     const { fundedIn } = reserved
-    return { order: await deps.reportReserved(mine.orderId, fundedIn, seeing.signal), fundedIn }
+    try {
+      return { order: await deps.reportReserved(mine.orderId, fundedIn, seeing.signal), fundedIn }
+    } catch (error) {
+      if (reportedTooLate(error)) return { ok: false, reason: 'acceptance.missed' }
+      throw error
+    }
   }
 
   /**

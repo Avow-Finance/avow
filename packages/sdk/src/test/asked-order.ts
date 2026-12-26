@@ -94,6 +94,8 @@ export async function quotedOrder(
     refuses: null as string | null,
     /** When Avow says the agent can ask again, beside a refusal. */
     askAgainAt: null as bigint | null,
+    /** Whether Avow refuses a report of the reserve, past the seller's own deadline. */
+    reportsLate: false,
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
     reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread',
   }
@@ -173,6 +175,12 @@ export async function quotedOrder(
       return json({ ok: false, decisionId: 'dec_1', reason: 'message.replayed' })
     }
     if (path.endsWith('/reserved')) {
+      if (avow.reportsLate) {
+        return json(
+          { error: { reason: 'authorization.accept_by_passed', message: 'Too late' } },
+          409,
+        )
+      }
       status = 'accepted'
       return json(order())
     }

@@ -98,6 +98,8 @@ function mailbox(
     mayStillLand?: boolean
     /** What refuses the reserve, when something does. */
     unsettled?: Error
+    /** What Avow answers a report of the reserve with, when it refuses it. */
+    refusesReport?: Error
   } = {},
 ) {
   let order: ThreadOrder | null = null
@@ -192,6 +194,7 @@ function mailbox(
       return { ok: true, fundedIn }
     },
     reportReserved: async (_id, fundedIn) => {
+      if (o.refusesReport) throw o.refusesReport
       reports.push(fundedIn)
       if (!order) throw new Error('No thread')
       const reserved: ThreadOrder = {
@@ -534,6 +537,24 @@ describe("a buyer's agent opening a thread order", () => {
     used.later(THREAD_MOVE_SECONDS * 10n)
     await expect(used.buying.seeThread(opened.orderId, quick)).rejects.toThrow('It may still land')
     expect((await used.buying.threads()).map((r) => r.orderId)).toEqual([opened.orderId])
+  })
+
+  it('ends as missed once Avow says the seller never accepted in time', async () => {
+    const late = new AvowApiError('Too late', {
+      status: 409,
+      reason: 'authorization.accept_by_passed',
+      requestId: `0x${'01'.repeat(32)}`,
+      definite: true,
+    })
+    const box = mailbox({ onLock: true, refusesReport: late })
+    const opened = await box.buying.openThread({ offer: base, quantity: 2 })
+    await box.seller.acceptProposal(opened.orderId)
+    expect(await box.buying.seeThread(opened.orderId, quick)).toMatchObject({
+      ok: false,
+      reason: 'acceptance.missed',
+    })
+    // Over for good, so the same thing can be bought again.
+    expect(await box.buying.threads()).toEqual([])
   })
 
   it('funds nothing once it was asked to stop while it read an agreed thread', async () => {
