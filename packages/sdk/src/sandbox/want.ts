@@ -310,6 +310,8 @@ export interface WantDeps {
     builtAt: bigint
     assume?: MandateChangeTerms
     assumeSigned?: SignedLimits
+    /** Whether a booking the mandate hands to a person can be put to one, so it passes. */
+    forPerson?: true
   }) => Promise<ServicePreflight>
   /** The mandate the agent holds now, which the check read. */
   mandate: () => Promise<Mandate>
@@ -580,7 +582,12 @@ async function chooseAmong(
             unitPrice: opening,
             leadTime: candidate.version.rules.leadTime,
           })
-    const checked = await deps.check({ offer, quantity: want.quantity, builtAt })
+    const checked = await deps.check({
+      offer,
+      quantity: want.quantity,
+      builtAt,
+      forPerson: true,
+    })
     const { terms } = checked
     const missed = terms ? bookingRequestMismatch(request, terms) : null
     if (terms && !missed && checked.passes) {
@@ -808,7 +815,12 @@ export async function liftFor(
   let refusal = passed.refusal
   let terms = firstTerms
   if (candidate.bargain) {
-    const atBudget = await deps.check({ offer, quantity: want.quantity, builtAt: deps.clock() })
+    const atBudget = await deps.check({
+      offer,
+      quantity: want.quantity,
+      builtAt: deps.clock(),
+      forPerson: true,
+    })
     // A mandate that refuses the opening refuses a higher price too, so this check refuses, and
     // its refusal and terms replace the opening's.
     if (!atBudget.passes) {
@@ -848,6 +860,7 @@ export async function liftFor(
       offer,
       quantity: want.quantity,
       builtAt: deps.clock(),
+      forPerson: true,
       ...(assume ? { assume } : {}),
       ...(changes.every(isAskable) ? {} : { assumeSigned: { ...signed } }),
     })
