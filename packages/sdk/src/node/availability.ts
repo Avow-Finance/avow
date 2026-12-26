@@ -18,11 +18,6 @@ export type Availability =
 export type McpToolName = (typeof MCP_TOOLS)[number]['name']
 
 const TESTNET = { status: 'testnet' } as const
-const INIT = {
-  status: 'testnet',
-  nextRelease: 'a kept copy of the server, and with no name keeps the agent a client has',
-} as const
-const KEEPS_SERVER = { status: 'testnet', nextRelease: 'a kept copy of the server' } as const
 
 /** Every tool the MCP server lists. A tool missing here is a compile error. */
 export const TOOL_AVAILABILITY = {
@@ -75,10 +70,10 @@ export const TOOL_AVAILABILITY = {
 
 /** Every command `avow-sandbox help --all` describes, by its first word. */
 export const COMMAND_AVAILABILITY = {
-  init: INIT,
-  agent: KEEPS_SERVER,
-  update: { status: 'next-release' },
-  remove: { status: 'next-release' },
+  init: TESTNET,
+  agent: TESTNET,
+  update: TESTNET,
+  remove: TESTNET,
   start: TESTNET,
   job: TESTNET,
   connect: TESTNET,
@@ -107,7 +102,7 @@ export const COMMAND_AVAILABILITY = {
   'test-sellers': TESTNET,
   'top-up': TESTNET,
   sales: TESTNET,
-  mcp: KEEPS_SERVER,
+  mcp: TESTNET,
   fresh: TESTNET,
 } as const satisfies Record<string, Availability>
 
