@@ -1607,7 +1607,7 @@ describe("the MCP server's order, when the supplier hasn't answered", () => {
     expect(booked.text).toMatch(
       /from sandbox business "Test Transcripts" \(sandbox-seller\), which no check has verified/,
     )
-    expect(booked.text).toMatch(/lapsed with nothing reserved\. It isn't sent again/)
+    expect(booked.text).toMatch(/lapsed with nothing reserved\.\nIt isn't sent again/)
     expect(booked.text).not.toMatch(/card/)
 
     // An agent with authority is held to its person's words where its fits are read, before

@@ -133,13 +133,20 @@ type ReadWant = Extract<WantWords, { ok: true }>
 export const unsaidPickWords = (pick: WantPick): string =>
   `pick ${pick} was left out, since your person's words in asked_in_words don't plainly say to pick that way.`
 
-/** An answer led by the reading line and what the model does with it, or as it is with no line. */
+/**
+ * An answer led by the reading line and what the model does with it, or as it is with no line. An
+ * answer for a booking ends with it instead.
+ */
 export const withReading = (answer: ToolAnswer, reading: string | null): ToolAnswer =>
   reading === null
     ? answer
     : {
         ...answer,
-        text: `${reading}\n\n${READING_SAYS}\n\n${answer.text}`,
+        // A booking's own lines say what was bought, so there the reading is the model's to keep.
+        text:
+          answer.structured.status === 'booked'
+            ? `${answer.text} This agent read the want this way. ${reading}`
+            : `${reading}\n\n${READING_SAYS}\n\n${answer.text}`,
         structured: { ...answer.structured, reading },
       }
 

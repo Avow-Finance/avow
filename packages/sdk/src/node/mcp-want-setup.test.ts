@@ -518,7 +518,6 @@ describe('a want from an agent whose person has no business', () => {
     })
     const relay = asked.text.split('\n\n')[2] ?? ''
     expect(asked.structured.setup).toMatchObject({ label: 'Ops' })
-    expect(asked.text).toContain('192 units of "Test H100 hour" from')
     expect(relay).toContain('Tinderbrook Compute (test business), $384')
     const waiting = await agent.call('status', {})
     expect(waiting.text).toContain('this want, 192 units of "Test H100 hour", and nothing')

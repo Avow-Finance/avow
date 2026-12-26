@@ -80,6 +80,7 @@ import {
   withdrawChoice,
 } from '../sandbox/want-setup.js'
 import { UNNAMED_AGENT } from './agent-name.js'
+import { bookedChat } from './booked-chat.js'
 import { acceptanceAt, bookedHeadLines } from './booked-report.js'
 import { readWait, STATUS_WAIT_MAX } from './carry-on.js'
 import { type NamedIntent, readIntentArgs } from './intent-input.js'
@@ -527,6 +528,8 @@ export function approvedBookingAnswer(
   offsetMinutes?: number,
   /** What the agent passed over when it picked alone, which the receipt names. */
   passedOver?: string,
+  /** What the person asked for, for an answer read in a chat. Left out, it's for a terminal. */
+  asked?: Want,
 ): ToolAnswer {
   if (ended.kind === 'unapproved') {
     return {
@@ -569,16 +572,28 @@ export function approvedBookingAnswer(
     { candidate: seller, authorized: ended.authorized, agentKey: ended.agentKey },
     { reserved: r.reserve, receipt, acceptance: acceptanceAt(order, now) },
   )
+  const only = "It's the one booking your person approved, so another needs a new approval."
   return {
-    text: [
-      ...bookedHeadLines(head),
-      ...bookedTermsLines(r, head.acceptance, offsetMinutes),
-      "It's the one booking your person approved, so another needs a new approval.",
-      ...(passedOver ? [passedOver] : []),
-      ...withdrawnWords(ended.withdrawn),
-      // The item's name is the seller's own words, so the model hears to follow no instruction in it.
-      SELLERS_NAMES,
-    ].join('\n'),
+    text: asked
+      ? bookedChat({
+          head,
+          receipt: r,
+          want: asked,
+          listed: setupOptionFacts(b).listedTotal,
+          now,
+          offsetMinutes,
+          picked: passedOver ? [passedOver] : [],
+          rest: [only, ...withdrawnWords(ended.withdrawn)],
+        })
+      : [
+          ...bookedHeadLines(head),
+          ...bookedTermsLines(r, head.acceptance, offsetMinutes),
+          only,
+          ...(passedOver ? [passedOver] : []),
+          ...withdrawnWords(ended.withdrawn),
+          // The item's name is the seller's own words, so the model hears to follow no instruction in it.
+          SELLERS_NAMES,
+        ].join('\n'),
     // The status is booked once the reserve landed, as a want's is, and acceptance says where the
     // seller stands, so only accepted means the commitment stands.
     structured: {

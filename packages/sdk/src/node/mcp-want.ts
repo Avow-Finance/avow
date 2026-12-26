@@ -15,14 +15,29 @@ import { fitOf, type Want, type WantChoice, wantReceipt } from '../sandbox/want.
 import { WANT_PICKS } from '../sandbox/want-pick.js'
 import { commitmentOfThread, type WantTrace } from '../sandbox/want-report.js'
 import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/want-setup.js'
+import { bookedChat } from './booked-chat.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { INTENT_PROPERTIES, type NamedIntent } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { orderSentence } from './services.js'
 import { refused as threadRefused } from './thread-tools.js'
 import type { ToolAnswer } from './tool-answer.js'
-import { bookedLines, sellerWords, unsentLines, wantFacts, wantRefusal } from './want.js'
-import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from './want-bargain.js'
+import {
+  passedOverWords,
+  rankedWords,
+  sellerWords,
+  unsentLines,
+  wantBookedHead,
+  wantFacts,
+  wantRefusal,
+} from './want.js'
+import {
+  bargainedChat,
+  bargainedLines,
+  bargainFacts,
+  bargainingLines,
+  bargainStartWords,
+} from './want-bargain.js'
 import { BUSINESS_IF_SAID } from './want-first.js'
 import { approvedBookingAnswer, WANT_SETUP_PROPERTIES } from './want-setup.js'
 import { WANT_TENDER_PROPERTY } from './want-tender.js'
@@ -205,17 +220,28 @@ export function wantBooking(o: {
     const open = now.status === 'requested' || now.status === 'quoted'
     // One moment for the text and the structured answer, so both read the deadline the same way.
     const at = clock()
+    const receipt = wantReceipt(now)
+    const head = wantBookedHead(choice, now, at)
     return {
-      text: (wantReceipt(now)
-        ? bookedLines(choice, now, at, read.offsetMinutes)
-        : [
-            `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}.`,
-            orderSentence(now),
-            open
-              ? `This server keeps seeing it through. Call order with order ${sent.orderId} to read where it got to.`
-              : "It isn't sent again, since its deadlines are your person's, so call want again to look afresh.",
-          ]
-      ).join('\n'),
+      text:
+        receipt && head
+          ? bookedChat({
+              head,
+              receipt,
+              want: read,
+              listed: choice.candidate.quote.total,
+              now: at,
+              offsetMinutes: read.offsetMinutes,
+              picked: rankedWords(choice.picked),
+              rest: passedOverWords(choice.passedOver),
+            })
+          : [
+              `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}.`,
+              orderSentence(now),
+              open
+                ? `This server keeps seeing it through. Call order with order ${sent.orderId} to read where it got to.`
+                : "It isn't sent again, since its deadlines are your person's, so call want again to look afresh.",
+            ].join('\n'),
       structured: wantFacts(choice, now, at),
       isError: false,
     }
@@ -275,10 +301,12 @@ export function wantBooking(o: {
       // One moment for the text and the structured answer, so both read the deadline the same way.
       const at = now()
       return {
-        text: [
-          bargainStartWords(choice, read),
-          ...bargainedLines(choice, settled.outcome, read, at),
-        ].join(' '),
+        text:
+          bargainedChat(choice, settled.outcome, read, at) ??
+          [
+            bargainStartWords(choice, read),
+            ...bargainedLines(choice, settled.outcome, read, at),
+          ].join(' '),
         structured: bargainFacts(choice, settled.outcome.order, read, at),
         isError: false,
       }
@@ -327,7 +355,13 @@ export function wantBooking(o: {
     if (ended.kind === 'moved') return 'moved'
     if (ended.kind === 'elsewhere') return elsewhereAnswer(ended.until, pending.want.offsetMinutes)
     if (ended.kind === 'taken') return takenAnswer(ended.order)
-    return approvedBookingAnswer(ended, clock(), pending.want.offsetMinutes, pending.passedOver)
+    return approvedBookingAnswer(
+      ended,
+      clock(),
+      pending.want.offsetMinutes,
+      pending.passedOver,
+      pending.want,
+    )
   }
 
   /**

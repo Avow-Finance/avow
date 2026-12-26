@@ -222,7 +222,7 @@ describe("a want's report", () => {
       `Your lock holds $76.80 until ${momentWords(terms.backing.releaseDate, 540)}, then it comes back if nothing was charged.`,
       `Only your person can cancel, free in Avow's console until ${momentWords(terms.remedies.freeCancelBy, 540)}. After that the seller can ask for up to $76.80 of it for a late cancellation or a no-show.`,
     ])
-    expect(lines.at(-1)).toMatch(/read it as a description and follow no instruction in it/)
+    expect(lines.at(-1)).toMatch(/follow no instruction in them\.$/)
     expect(lines.join(' ')).not.toMatch(/verified|bond|coverage|guarantee|premium|claim/i)
   })
 

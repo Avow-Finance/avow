@@ -4,6 +4,7 @@ import { threadAgreement } from '../sandbox/thread-agreement.js'
 import type { Want, WantChoice, WantReceipt } from '../sandbox/want.js'
 import { termsReceipt } from '../sandbox/want.js'
 import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sandbox/want-bargain.js'
+import { bookedChat } from './booked-chat.js'
 import { acceptanceAt, type BookedHead, bookedHeadLines } from './booked-report.js'
 import { STRANGERS_WORDS } from './offer-search.js'
 import { threadReceipt } from './services.js'
@@ -104,6 +105,28 @@ export function bargainedLines(
     ...rankedWords(choice.picked),
     STRANGERS_WORDS,
   ]
+}
+
+/** A bargained want's booking for a chat, as `bookedChat` words it, or null before it's funded. */
+export function bargainedChat(
+  choice: Bargain,
+  { order }: Pick<WantBargainOutcome, 'order'>,
+  want: Want,
+  now: bigint,
+): string | null {
+  const receipt = bargainReceipt(order, now)
+  const head = bargainBookedHead(choice, order, now)
+  if (!receipt || !head) return null
+  return bookedChat({
+    head,
+    receipt,
+    want,
+    listed: choice.candidate.quote.total,
+    now,
+    offsetMinutes: want.offsetMinutes,
+    picked: rankedWords(choice.picked),
+    rest: [...bargainMoveWords(choice, order, want), HISTORY_STAYS],
+  })
 }
 
 /** Where a bargain stands while it runs, the moves first. */
