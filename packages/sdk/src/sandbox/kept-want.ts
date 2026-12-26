@@ -92,11 +92,28 @@ export function wantClaim(store: SandboxStore, pending: PendingWant, as: TakenAs
     },
     taken: async (orderId) =>
       saveTaken(store, { orderId, as, want: await checkKept(store, pending) }),
+    asked: async (requestId) => {
+      const now = await checkKept(store, pending)
+      await savePendingWant(store, { ...now, heldRequest: requestId })
+    },
     refused: async (orderId) => {
       const taken = await loadTakenWant(store)
       if (taken?.orderId === orderId) await savePendingWant(store, taken.want)
     },
   }
+}
+
+/**
+ * The claim of the kept want whose booking a person decides by `requestId`, for a run that carries
+ * the booking on with no claim of its own, as after a restart. Null when the folder keeps no such
+ * want any more, so the booking they approved still goes out.
+ */
+export async function heldWantClaim(
+  store: SandboxStore,
+  requestId: string,
+): Promise<OrderClaim | null> {
+  const now = await loadPendingWant(store)
+  return now?.heldRequest === requestId ? wantClaim(store, now, 'order') : null
 }
 
 /** The claim of a booking its person approved: the want stays, bound to the order it went out as. */
@@ -109,6 +126,8 @@ function approvedClaim(store: SandboxStore, pending: PendingWant): OrderClaim {
       const now = await checkKept(store, pending)
       await savePendingWant(store, { ...now, order: { id: orderId, ...heldNow(store) } })
     },
+    // Its person approved it already, with the setup, so it never waits on them again.
+    asked: async () => {},
     refused: async (orderId) => {
       const now = await stillKept(store, pending)
       if (now?.order?.id === orderId) await savePendingWant(store, withoutOrder(now))

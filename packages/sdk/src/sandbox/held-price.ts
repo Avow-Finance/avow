@@ -64,6 +64,8 @@ export interface HeldPriceDeps {
   intents: Pick<IntentDesk, 'begin' | 'over' | 'waitsOn' | 'standing'>
   /** The order this folder already sent for a commitment and still sees through, or null. */
   orderFor(commitmentId: Hex): Promise<string | null>
+  /** The claim of the kept want a request's booking is for, or null when the folder keeps none. */
+  claimOf(requestId: string): Promise<OrderClaim | null>
   /** Orders the approved booking and sees it through, as `buy` does for a setup's. */
   buy(
     o: (
@@ -205,6 +207,7 @@ export function heldPrices(deps: HeldPriceDeps) {
         },
       ])
       await deps.intents.waitsOn(commitmentId, requestId)
+      await o.claim?.asked(requestId)
       return waits
     }).catch(async (error: unknown) => {
       await letGo(askId)
@@ -257,6 +260,11 @@ export function heldPrices(deps: HeldPriceDeps) {
       await letGo(kept.askId)
       return { kind: 'unapproved', asked }
     }
+    // A run that stopped as the order went out may have left its want kept.
+    if (sent) {
+      await whileSending(store, async () => (await deps.claimOf(requestId))?.taken(sent))
+    }
+    const lets = claim ?? (await deps.claimOf(requestId))
     const outcome = await deps.buy({
       ...(sent
         ? { resume: sent }
@@ -267,7 +275,7 @@ export function heldPrices(deps: HeldPriceDeps) {
             fixed: { commitmentId: kept.commitmentId, salt: kept.salt },
             purchase: kept.purchaseId,
             ...(kept.chosen === null ? {} : { chosen: kept.chosen }),
-            ...(claim ? { claim } : {}),
+            ...(lets ? { claim: lets } : {}),
             ...(covers ? { humanApproval: covers } : {}),
           }),
       ...see,

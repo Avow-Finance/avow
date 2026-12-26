@@ -8,6 +8,11 @@ export interface OrderClaim {
   check(): Promise<void>
   /** Says the want went out as `orderId`, once the folder keeps that order and before it's sent. */
   taken(orderId: string): Promise<void>
+  /**
+   * Says the want waits on a person as `requestId`, at a price its seller holds, before any order.
+   * The want stays kept and names the request, so whichever run books it later lets the want go.
+   */
+  asked(requestId: string): Promise<void>
   /** Gives the want back when Avow refused `orderId` outright, so nothing holds it any more. */
   refused(orderId: string): Promise<void>
 }
