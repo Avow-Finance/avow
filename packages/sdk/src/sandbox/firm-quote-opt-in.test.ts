@@ -74,6 +74,8 @@ describe("the seller's signed firm quote opt-in", () => {
     expect(off.kind).toBe('kept')
     expect(server.kept()?.message).toMatchObject({ answers: false, signedAt: NOW + 1n })
     expect(firmQuoteOptInSentence(on)).toContain('routes firm quote asks')
+    // Testnet routes a business's asks too, so the line names no deployment that leaves them out.
+    expect(firmQuoteOptInSentence(on)).toMatch(/for such a business up to ten minutes\.$/)
     expect(firmQuoteOptInSentence(off)).toContain('withdrew')
   })
 
