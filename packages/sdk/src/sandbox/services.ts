@@ -71,6 +71,7 @@ import {
   signingRequestKey,
 } from '../http.js'
 import { quoteService } from '../service/quote.js'
+import { keepAcceptAt, keptAcceptAt } from './accept-at.js'
 import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
@@ -834,7 +835,7 @@ export interface SandboxServices {
    * the buyer's open proposal by itself: it accepts at or above the accept-at price, counters
    * halfway between the buyer's price and its own last ask, never under the accept-at price and at
    * that price on the last counter the thread allows, and when it may counter no more it declines
-   * anything under the accept-at price. The accept-at price is `policy.acceptAt`, or one only the
+   * anything under the accept-at price. The accept-at price is `policy.acceptAt`, the one `setAcceptAt` keeps, or one only the
    * seller can work out between the floor and the listing, so no move shows the floor. The floor is
    * the lowest price its seller's mandate in force holds the item to, and only the terms that
    * mandate names as negotiable move.
@@ -850,6 +851,14 @@ export interface SandboxServices {
     onStep?: (step: ThreadSellStep) => void,
     policy?: BargainPolicy,
   ): Promise<void>
+  /**
+   * Keeps the lowest unit price, in micros, the agent accepts when a buyer bargains over the item
+   * named, or forgets it when `price` is null. `sellThread`, `listenThreads` and `sellFirmQuote` use
+   * it wherever their policy gives no `acceptAt`, held between the lowest price in the seller's
+   * mandate and the listed one as any other is. It stays in the store, and no buyer, listing or
+   * request to the administrator carries it.
+   */
+  setAcceptAt(item: string, price: bigint | null): Promise<void>
   /**
    * Reads the thread inbox every few seconds and takes each thread's next step with `sellThread`,
    * until the signal stops it. Nothing wakes this when it isn't running.
@@ -2668,7 +2677,20 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     })
   }
 
-  const sellFirmQuote = (ask: FirmQuoteAskStanding, policy: BargainPolicy = {}) => {
+  /** The policy with the accept-at price the folder keeps for the item, where none was given. */
+  const policyFor = async (item: string, policy: BargainPolicy = {}): Promise<BargainPolicy> => {
+    if (policy.acceptAt !== undefined) return policy
+    const acceptAt = await keptAcceptAt(store, item)
+    return acceptAt === undefined ? policy : { ...policy, acceptAt }
+  }
+
+  const sellThread: SandboxServices['sellThread'] = async (order, onStep, policy) =>
+    sellingThreads.sellThread(order, onStep, await policyFor(order.thread.base.item.name, policy))
+
+  const sellFirmQuote = async (ask: FirmQuoteAskStanding, given: BargainPolicy = {}) => {
+    // An agent that answers no firm quote reads nothing for one.
+    const policy =
+      given.firmQuotes === true ? await policyFor(ask.ask.offer.item.name, given) : given
     const { asSupplier, signing } = context.needSupplier()
     return answerFirmQuote(
       {
@@ -2776,7 +2798,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ...rest,
       inbox: threadInbox,
       rest: restingOn(watched.threads),
-      sell: (order, onStep) => sellingThreads.sellThread(order, onStep, policy),
+      sell: (order, onStep) => sellThread(order, onStep, policy),
     })
     // A seller that never opted in reads no firm quote ask, and so answers none.
     if (policy?.firmQuotes !== true) return threads
@@ -2899,7 +2921,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ),
     listen,
     threadInbox,
-    sellThread: sellingThreads.sellThread,
+    sellThread,
+    setAcceptAt: (item, price) => keepAcceptAt(store, item, price),
     listenThreads,
     firmQuoteInbox,
     untilNews,

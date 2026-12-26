@@ -313,6 +313,32 @@ beforeEach(() => {
 })
 
 describe('a negotiation between two SDK agents', () => {
+  it('holds to the accept-at price its person set, names it to no one, and goes back to its own', async () => {
+    for (const [set, countered] of [
+      [dollars(46), dollars(46)],
+      // Under the floor the mandate holds, the rule still never goes below it.
+      [dollars(1), dollars(40)],
+      [null, privateAcceptAt(dollars(40), dollars(50), MANDATE_ID, 'Transcript')],
+    ] as const) {
+      const two = await twoAgents()
+      const { version } = await two.selling.publish(draft)
+      await two.selling.setAcceptAt('Transcript', dollars(47))
+      await two.selling.setAcceptAt('Transcript', set)
+      const opened = await two.buying.openThread({
+        offer: version as ServiceOfferVersion,
+        quantity: 2,
+        terms: { unitPrice: dollars(20) },
+      })
+      expect(await sellerStep(two)).toMatchObject({
+        step: 'countered',
+        change: { unitPrice: countered },
+      })
+      // The buyer reads one counter-offer, and nothing that says it's the seller's limit.
+      const { order } = await two.buying.readThread(opened.orderId)
+      expect(JSON.stringify(toWire(order))).not.toMatch(/accept-?at/i)
+    }
+  })
+
   it('bargains from the buyer’s proposal to a backed commitment the seller accepts on the lock', async () => {
     const two = await twoAgents()
     const { version } = await two.selling.publish(draft)

@@ -20,6 +20,7 @@ import { SERVICE_ORDERS_UNSERVED, sandboxServices } from '../sandbox/services.js
 import { savedSetup } from '../sandbox/setup-request.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import type { ThreadSellStep } from '../sandbox/thread-selling.js'
+import { readAcceptAt, setAcceptAt } from './accept-at.js'
 import { type AgentPlace, agentPlaceOf, placeOf, runOn } from './agent-home.js'
 import { UNNAMED_AGENT } from './agent-name.js'
 import { askLines, GUIDED_COMMAND, guidedSetup, soldCategory } from './guided-setup.js'
@@ -387,6 +388,7 @@ type Services = Pick<
   | 'takeWaitedOrders'
   | 'termsToSell'
   | 'askToSell'
+  | 'setAcceptAt'
   | 'awaitSellRequest'
 >
 
@@ -797,25 +799,47 @@ export function firmQuoteOptInSentence(step: FirmQuoteOptInStep | null): string 
 /** The flag that has `listen` answer firm quote asks, which only a developer turns on. */
 export const ANSWER_FIRM_QUOTES_FLAG = '--answer-firm-quotes'
 
+/** The flag that sets the price the agent accepts in a bargain, kept until it's set again. */
+export const ACCEPT_AT_FLAG = '--accept-at'
+
 /** What `avow-sandbox listen` takes, read from its arguments, or why it can't run. */
-export function readListenArgs(args: readonly string[]): BargainPolicy | { error: string } {
-  const unknown = args.filter((a) => a !== ANSWER_FIRM_QUOTES_FLAG)
-  if (unknown.length > 0) {
-    return { error: `listen takes ${ANSWER_FIRM_QUOTES_FLAG} and nothing else.` }
+export function readListenArgs(
+  args: readonly string[],
+): { policy: BargainPolicy; acceptAt: string | null } | { error: string } {
+  const policy: BargainPolicy = {}
+  let acceptAt: string | null = null
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === ANSWER_FIRM_QUOTES_FLAG) policy.firmQuotes = true
+    else if (args[i] === ACCEPT_AT_FLAG) {
+      acceptAt = args[++i] ?? ''
+      const read = readAcceptAt(acceptAt)
+      if ('error' in read) return read
+    } else {
+      return { error: `listen takes ${ANSWER_FIRM_QUOTES_FLAG} and ${ACCEPT_AT_FLAG} <dollars>.` }
+    }
   }
-  return args.includes(ANSWER_FIRM_QUOTES_FLAG) ? { firmQuotes: true } : {}
+  return { policy, acceptAt }
 }
 
 /** `avow-sandbox listen` from a terminal or a process manager, which exits with the stop's code. */
 export async function listenCommand(args: readonly string[] = []): Promise<void> {
-  const policy = readListenArgs(args)
-  if ('error' in policy) {
-    console.error(policy.error)
+  const read = readListenArgs(args)
+  if ('error' in read) {
+    console.error(read.error)
     process.exit(1)
   }
   const stop = new AbortController()
   for (const name of STOP_SIGNALS) process.once(name, () => stop.abort(name))
   const store = fileStore()
+  // An agent no business approved sells nothing, which the listener says, so nothing is set.
+  if (read.acceptAt !== null && (await notConnectedWords(store, agentPlaceOf())) === null) {
+    const set = await setAcceptAt(await sandboxServices({ store }), read.acceptAt)
+    if ('stop' in set) {
+      console.error(set.stop)
+      process.exit(1)
+    }
+    console.log(set.said)
+  }
   // Guided setup's questions are asked on a terminal, and nowhere else.
   const lines = process.stdin.isTTY
     ? createInterface({ input: process.stdin, output: process.stdout })
@@ -842,7 +866,7 @@ export async function listenCommand(args: readonly string[] = []): Promise<void>
     },
     out: processOutput(),
     signal: stop.signal,
-    policy,
+    policy: read.policy,
   })
   process.exit(LISTEN_EXIT[ended.code])
 }

@@ -75,6 +75,7 @@ import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
+import { setAcceptAt } from './accept-at.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { askedRequests, keepAsked } from './asked-requests.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
@@ -86,12 +87,19 @@ import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
 import { eventSentence } from './event-words.js'
-import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
+import {
+  type BargainAsk,
+  bargainAsk,
+  bargainWayOut,
+  ignoredWords,
+  openedByAll,
+} from './guided-bargain.js'
 import {
   askLines,
   GUIDED_TOOL,
   type GuidedInput,
   guidedNeeds,
+  keepAnswered,
   problemWords,
   readGuidedInput,
   soldCategory,
@@ -1186,11 +1194,23 @@ export function mcpAgentOn(host: McpHost) {
    * Guided setup from a tool. A model can't ask its person a question here, so answers still
    * missing come back named, with the exact call to make, and nothing is asked until all are in.
    */
-  async function guidedTerms(input: GuidedInput) {
+  async function guidedTerms(
+    input: GuidedInput,
+  ): Promise<BargainAsk | { needs: ReturnType<typeof guidedNeeds> }> {
     const mine = await services()
     // Under a mandate in force, guided setup asks only for one that replaces it and lets the
     // agent bargain over the terms the person named, with every other limit as it stands.
     const standing = await mine.sellerStanding()
+    // The accept-at price is the folder's own, so with no mandate to ask for it's set by itself.
+    const { accept_at: acceptAt, ...others } = input
+    if (standing.state !== 'missing' && acceptAt !== undefined) {
+      const set = await setAcceptAt(mine, acceptAt)
+      if ('stop' in set || Object.values(others).every((v) => v === undefined)) return set
+      const next: Awaited<ReturnType<typeof guidedTerms>> = await guidedTerms(others)
+      if ('shown' in next) return { ...next, shown: [set.said, ...next.shown] }
+      if ('said' in next) return { said: `${set.said} ${next.said}` }
+      return 'stop' in next ? { stop: `${set.said} ${next.stop}` } : next
+    }
     if (standing.state === 'in_force' && input.may_bargain !== undefined) {
       const ignored = (Object.keys(input) as (keyof GuidedInput)[]).filter(
         (key) => key !== 'may_bargain' && input[key] !== undefined,
@@ -1215,9 +1235,12 @@ export function mcpAgentOn(host: McpHost) {
     if ('error' in read) throw new RangeError(read.error)
     if (!read.ok) return { needs: guidedNeeds(input, selling, read.missing) }
     const built = await mine.termsToSell(read.answers, category)
-    return built.ok
-      ? { terms: built.terms, shown: termsLines(built.terms, selling) }
-      : { stop: problemWords(built) }
+    if (!built.ok) return { stop: problemWords(built) }
+    const kept = await keepAnswered(mine, selling, read.acceptAt)
+    return {
+      terms: built.terms,
+      shown: [...termsLines(built.terms, selling), ...(kept ? [kept] : [])],
+    }
   }
 
   async function requestSellerMandate(args: Record<string, unknown>): Promise<ToolAnswer> {

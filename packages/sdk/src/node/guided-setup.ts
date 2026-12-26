@@ -27,6 +27,13 @@ import {
 } from '../sandbox/seller-terms.js'
 import { type SandboxServices, SellAskWaiting, sandboxServices } from '../sandbox/services.js'
 import { saidTerms } from '../sandbox/words.js'
+import {
+  ACCEPT_AT_DOES,
+  acceptAtProblem,
+  acceptAtSaid,
+  readAcceptAt,
+  setAcceptAt,
+} from './accept-at.js'
 import { readOpenTerms } from './bargain.js'
 import { bargainAsk, ignoredWords, openedByAll, TERMS_COMMAND } from './guided-bargain.js'
 import { fileStore } from './platform.js'
@@ -67,6 +74,7 @@ export interface GuidedInput {
   buyers?: unknown
   decides?: unknown
   may_bargain?: unknown
+  accept_at?: unknown
 }
 type Key = keyof GuidedInput
 
@@ -84,6 +92,7 @@ export const GUIDED_FLAGS = {
   '--buyers': 'buyers',
   '--decides': 'decides',
   '--may-bargain': 'may_bargain',
+  '--accept-at': 'accept_at',
 } as const satisfies Record<string, Key>
 const flagOf = (key: Key) =>
   (Object.entries(GUIDED_FLAGS).find(([, k]) => k === key) as [string, Key])[0]
@@ -106,8 +115,15 @@ const whoDecides = (selling: Selling) =>
     ? `${AGENT_DECIDES}. ${NO_PERSON_FOR_A_JOB}`
     : `Type person and your administrator approves every sale, so the sale that's waiting needs a second approval after the mandate is signed, which this agent asks your administrator for, one sale at a time. ${AGENT_DECIDES}`
 
+/** A question guided setup asks. One that's optional says what leaving it out does. */
+interface Question {
+  key: Key
+  ask: string
+  optional?: true
+}
+
 /** What each question asks, in order, with what it says of the offer the folder publishes. */
-function questions(selling: Selling): { key: Key; ask: string }[] {
+function questions(selling: Selling): Question[] {
   const { offer } = selling
   const job = selling.category === JOB_CATEGORY
   const one = job ? 'job' : 'unit'
@@ -115,7 +131,7 @@ function questions(selling: Selling): { key: Key; ask: string }[] {
   const name = offer ? (isJobOfferVersion(offer) ? offer.work.kind : offer.item.name) : null
   const listed = offer ? (isJobOfferVersion(offer) ? offer.price : offer.unitPrice) : null
   const open = openedBy(offer)
-  const all: { key: Key; ask: string }[] = [
+  const all: Question[] = [
     {
       key: 'sells',
       ask:
@@ -152,11 +168,14 @@ function questions(selling: Selling): { key: Key; ask: string }[] {
       key: 'may_bargain',
       ask: `Your offer opens ${saidTerms(open)} to bargaining. May your agent bargain over ${open.length === 1 ? 'it' : 'them'}? Type yes or no. A mandate that keeps any of them fixed stops the agent selling this offer, so no means publishing a version of the offer without them first`,
     },
+    { key: 'accept_at', ask: ACCEPT_AT_DOES, optional: true },
   ]
   // Bargaining is asked only about an offer that opens a term, since there is nothing else to move.
   return all.filter(
     (q) =>
-      (offer === null || !UNLISTED.includes(q.key)) && (q.key !== 'may_bargain' || open.length > 0),
+      (offer === null || !UNLISTED.includes(q.key)) &&
+      (q.key !== 'may_bargain' || open.length > 0) &&
+      (q.key !== 'accept_at' || open.includes('unitPrice')),
   )
 }
 
@@ -270,6 +289,16 @@ const READ = {
     }
     return listed.value.length === open.length ? listed : { stop: keptFixed(open) }
   },
+  accept_at: (v: unknown, selling: Selling): Read<bigint | null> => {
+    const read = readAcceptAt(v)
+    if ('error' in read || read.value === null) return read
+    const { offer } = selling
+    if (offer === null || isJobOfferVersion(offer) || !openedBy(offer).includes('unitPrice')) {
+      return { error: 'Your offer keeps its price fixed, so it takes no accept-at price.' }
+    }
+    const problem = acceptAtProblem(read.value, null, offer.unitPrice)
+    return problem ? { error: problem } : read
+  },
 } satisfies { [K in Key]: (v: unknown, selling: Selling, now: bigint) => Read<unknown> }
 
 type Values = { [K in Key]: Extract<ReturnType<(typeof READ)[K]>, { value: unknown }>['value'] }
@@ -277,6 +306,10 @@ type Values = { [K in Key]: Extract<ReturnType<(typeof READ)[K]>, { value: unkno
 /** Why guided setup ends at an answer that keeps fixed a term the offer opens. */
 const keptFixed = (open: readonly OpenTerm[]) =>
   `Your offer opens ${saidTerms(open)} to bargaining, and a seller's mandate that keeps any of them fixed stops the agent selling it, so nothing was asked. Publish a version of the offer without the terms it may not bargain over, then run guided setup again.`
+
+/** Why an accept-at price is under the lowest price answered, or null. */
+const underLowest = (acceptAt: bigint, lowest: bigint): string | null =>
+  acceptAtProblem(acceptAt, lowest, acceptAt)
 
 /**
  * Reads the answers given so far into what the terms take, or says which are missing, or why one
@@ -287,15 +320,21 @@ export function readGuidedInput(
   input: GuidedInput,
   selling: Selling,
   now: bigint,
-): { ok: true; answers: SellerTermsAnswers } | { ok: false; missing: Key[] } | { error: string } {
+):
+  | { ok: true; answers: SellerTermsAnswers; acceptAt: bigint | null }
+  | { ok: false; missing: Key[] }
+  | { error: string } {
   const asked = questions(selling)
-  const missing = asked.filter((q) => input[q.key] === undefined).map((q) => q.key)
+  const missing = asked.filter((q) => !q.optional && input[q.key] === undefined).map((q) => q.key)
   if (missing.length > 0) return { ok: false, missing }
   const got: Partial<Record<Key, unknown>> = {}
   const bargains = asked.some((q) => q.key === 'may_bargain')
   // An answer to a question not asked is ignored, except one that names a term to bargain over
   // when the offer opens none, since the person meant the agent to bargain and it can't.
-  const keys = [...asked.map((q) => q.key), ...(bargains ? [] : (['may_bargain'] as const))]
+  const unasked = (['may_bargain', 'accept_at'] as const).filter(
+    (key) => !asked.some((q) => q.key === key),
+  )
+  const keys = [...asked.map((q) => q.key), ...unasked]
   for (const key of keys) {
     if (input[key] === undefined) continue
     const read = READ[key](input[key], selling, now)
@@ -304,8 +343,12 @@ export function readGuidedInput(
     got[key] = read.value
   }
   const v = got as Values
+  const acceptAt = v.accept_at ?? null
+  const outside = selling.offer && acceptAt !== null ? underLowest(acceptAt, v.lowest_price) : null
+  if (outside) return { error: outside }
   return {
     ok: true,
+    acceptAt,
     answers: {
       item: v.sells,
       minUnitPrice: v.lowest_price,
@@ -376,14 +419,22 @@ export function guidedNeeds(input: GuidedInput, selling: Selling, missing: reado
   )
   const needed = Object.fromEntries(missing.map((key) => [key, `<${key}>`]))
   const answers = missingAnswers(selling, missing)
+  const optional = questions(selling).filter((q) => q.optional && input[q.key] === undefined)
   const call = { tool: GUIDED_TOOL, arguments: { guided: { ...given, ...needed } } }
   return {
     text: [
       "Guided setup. Avow holds no seller's mandate for this agent, so it sells nothing until its business's administrator signs one. Ask your person for each of these answers, and never choose one yourself.",
       ...answers.map((a) => `${a.key}: ${a.ask}.`),
+      ...optional.map((q) => `Your person may also give ${q.key}. ${q.ask}.`),
       `Then call ${GUIDED_TOOL} with ${JSON.stringify(call.arguments)}, each placeholder replaced by your person's answer. It asks the administrator and answers with the link to send them.`,
     ].join(' '),
-    structured: { missing: answers, call },
+    structured: {
+      missing: answers,
+      ...(optional.length > 0
+        ? { optional: optional.map((q) => ({ key: q.key, ask: q.ask })) }
+        : {}),
+      call,
+    },
   }
 }
 
@@ -494,7 +545,7 @@ export function waitingAskLines(asked: AskedChange, terms: SellerMandateTerms): 
 
 type Services = Pick<
   SandboxServices,
-  'sellerStanding' | 'keptSellAsk' | 'termsToSell' | 'askToSell' | 'published'
+  'sellerStanding' | 'keptSellAsk' | 'termsToSell' | 'askToSell' | 'published' | 'setAcceptAt'
 >
 
 /** What guided setup needs from whoever runs it. */
@@ -543,6 +594,15 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
   const { services, log } = deps
   const how = `run ${GUIDED_COMMAND}`
   const standing = await services.sellerStanding()
+  // The accept-at price is the folder's own, so with no mandate to ask for it's set by itself.
+  const { accept_at: acceptAt, ...others } = deps.input
+  if (standing.state !== 'missing' && acceptAt !== undefined) {
+    const set = await setAcceptAt(services, acceptAt)
+    if ('stop' in set) return refuse(deps, set.stop)
+    log(set.said)
+    if (Object.values(others).every((v) => v === undefined)) return { at: 'ready' }
+    return guidedSetup({ ...deps, input: others })
+  }
   // A mandate in force is replaced, never set up again, and the one change guided setup asks
   // for then is to let the agent bargain over terms the person names.
   if (standing.state === 'in_force' && deps.input.may_bargain !== undefined) {
@@ -617,11 +677,21 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
       while (ask) {
         const typed = (await ask(`${q.ask}: `))?.trim()
         if (typed === undefined) ask = null
+        else if (q.optional && typed === '') break
         else {
           const read = READ[q.key](typed, selling, deps.now())
           if ('stop' in read) return refuse(deps, read.stop)
           if ('error' in read) log(read.error)
           else {
+            const lowest = READ.lowest_price(input.lowest_price)
+            const under =
+              q.key === 'accept_at' && typeof read.value === 'bigint' && 'value' in lowest
+                ? underLowest(read.value, lowest.value)
+                : null
+            if (under) {
+              log(under)
+              continue
+            }
             input[q.key] = typed
             break
           }
@@ -641,8 +711,27 @@ export async function guidedSetup(deps: GuidedDeps): Promise<GuidedEnd> {
     if (!built.ok) return refuse(deps, problemWords(built))
     terms = built.terms
     for (const line of termsLines(terms, selling)) log(line)
+    const kept = await keepAnswered(services, selling, read.acceptAt)
+    if (kept) log(kept)
   }
   return sendAsk(deps, terms)
+}
+
+/**
+ * Keeps the accept-at price a person answered, or forgets an earlier one when they left it out, and
+ * says which, or null for an offer whose price is fixed. It's no part of what the administrator signs.
+ */
+export async function keepAnswered(
+  services: Pick<SandboxServices, 'setAcceptAt'>,
+  selling: Selling,
+  acceptAt: bigint | null,
+): Promise<string | null> {
+  const { offer } = selling
+  if (offer === null || isJobOfferVersion(offer) || !openedBy(offer).includes('unitPrice')) {
+    return null
+  }
+  await services.setAcceptAt(offer.item.name, acceptAt)
+  return acceptAtSaid(offer.item.name, acceptAt)
 }
 
 /** Asks the administrator for these terms, and says where the ask stands or why none was taken. */
