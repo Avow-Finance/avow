@@ -29,7 +29,7 @@ import { setup as wantSetup } from '../test/quoted-want.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
-import type { SetupProposal } from './setup-request.js'
+import { type SetupProposal, SetupStillOpen } from './setup-request.js'
 import { loadAgentItem, memoryStore } from './store.js'
 import { momentWords } from './time-words.js'
 
@@ -374,9 +374,9 @@ describe('a setup that asks above a price', () => {
 })
 
 describe("a setup that leaves out the business's name or country", () => {
-  it('is sent as it is where Avow takes one, and is told by the name the page shows', async () => {
+  it('is sent as it is where Avow takes one, and is told with no name for a setup with no booking', async () => {
     const world = avow({ businessOptional: true })
-    const names: string[] = []
+    const names: (string | null)[] = []
     await setUpAvow({
       proposal: { ...proposal, business: {} },
       store: memoryStore(),
@@ -389,7 +389,25 @@ describe("a setup that leaves out the business's name or country", () => {
     expect(world.asks[0]?.body).toMatchObject({ terms: { business: {} } })
     const sent = setupAskJson.parse(world.asks[0]?.body)
     expect(sent.terms.business).toEqual({})
-    expect(names).toEqual(['Test business ABAB'])
+    expect(names).toEqual([null])
+  })
+
+  it('is named, while still open, only as its page names it', () => {
+    const open = (state: string, terms: object) =>
+      new SetupStillOpen({
+        request: {
+          id: 'ab'.repeat(16),
+          status: { state },
+          expiresAt: NOW,
+          terms: { business: {}, ...terms },
+        },
+        link: 'https://example.test/#setup-x',
+        pairingCode: 'AB-12',
+      } as never).message
+    expect(open('waiting', { booking: {} })).toContain('setting up "Test business ABAB"')
+    expect(open('waiting', {})).toContain('setting up a new business')
+    // The name the person approved can be another than the page offered.
+    expect(open('executing', { booking: {} })).toContain('Avow is setting up a new business for it')
   })
 
   it('stops before a key is made or anything is sent where Avow needs them, naming what', async () => {

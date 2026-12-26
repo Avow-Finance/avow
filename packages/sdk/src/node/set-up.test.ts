@@ -27,6 +27,16 @@ describe('set-up status', () => {
     expect(line).toContain('Sat 12 Dec, 1:30 pm (UTC+9)')
   })
 
+  it('names the business only where its page does', () => {
+    const unnamed = (terms: object) =>
+      standingLines({
+        ...waiting,
+        request: { ...waiting.request, id: 'ab'.repeat(16), terms: { business: {}, ...terms } },
+      } as never)[0]
+    expect(unnamed({ booking: {} })).toMatch(/^The setup of "Test business ABAB" waits/)
+    expect(unnamed({})).toMatch(/^The setup of a new business waits/)
+  })
+
   it('ends a setup Avow failed with what to do next, and a lapsed one with its own words alone', () => {
     const ended = (status: unknown) => standingLines({ ...waiting, request: { status } } as never)
     const [failed] = ended({ state: 'failed', at: EXPIRES, reason: 'setup.proof_reverted' })

@@ -5,7 +5,6 @@ import {
   type SetupBudget,
   type SetupBuyer,
   type SetupRequest,
-  setupBusinessName,
   type TestSeller,
 } from '@avow-finance/spec'
 import type { JsonFacts } from '../json-facts.js'
@@ -27,6 +26,7 @@ import {
   setupLinkWaitsSentence,
   setupMoved,
 } from '../sandbox/setup-request.js'
+import { setupNameWords, shownSetupName } from '../sandbox/setup-words.js'
 import { loadAgentItem, type SandboxStore } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestSellers } from '../sandbox/test-sellers.js'
@@ -119,7 +119,8 @@ export type SetupState =
       at: 'waiting'
       requestId: string
       label: string
-      businessName: string
+      /** Null where the person chooses the name on the setup page, as `shownSetupName` says. */
+      businessName: string | null
       pairingCode: string
       link: string
       expiresAt: number
@@ -175,7 +176,7 @@ function stateOf(s: SetupStanding): SetupState {
       at: 'waiting',
       requestId: r.id,
       label: r.terms.label,
-      businessName: setupBusinessName(r),
+      businessName: shownSetupName(r),
       pairingCode: s.pairingCode,
       link: s.link,
       expiresAt: Number(r.expiresAt),
@@ -255,7 +256,8 @@ export function setupAnswer(
       )
     case 'waiting':
       return answer([
-        `Proposed setting up ${quotedText(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
+        `Proposed setting up ${setupNameWords(s.businessName)}, with this agent as ${quotedText(s.label)} and pairing code ${s.pairingCode}.`,
+        ...(s.businessName === null ? ['Your person can choose its name on the setup page.'] : []),
         opened
           ? `${openedSentence(s.link)} They create the business's passkey there, check the code, review the card and approve.`
           : `Send your person this link, on their phone or anywhere else. They create the business's passkey there, check the code, review the card and approve: ${s.link}`,
