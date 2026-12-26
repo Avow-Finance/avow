@@ -634,11 +634,17 @@ These are the refusals and errors a new developer meets first.
 
 **What to do.** Leave `pick` out unless your person said how to pick, and when they did, put their own words for it in `asked_in_words`, such as "just get the cheapest".
 
+### `want.seller_missing`
+
+**What happened.** The `want` call didn't say whether the person named a seller, so a name they gave could have been lost. Nothing was booked or sent.
+
+**What to do.** Call `want` again with `seller` holding the name exactly as your person said it, or "nobody named" when they named no one.
+
 ### `want.seller_unsaid`
 
-**What happened.** The want named a seller that isn't in the person's words, or the words said "from" someone and the want named no seller. Nothing was booked or sent.
+**What happened.** The want named a seller that isn't in the person's words, or gave part of a longer name they said, or their words name a seller and the want named none. Nothing was booked or sent.
 
-**What to do.** When your person named who to buy from, give that name as `seller` and keep it in `asked_in_words` as they said it. When they named nobody, leave `seller` out and say the request without "from".
+**What to do.** When your person named who to buy from, give that whole name as `seller` and keep it in `asked_in_words` as they said it. When two sellers could be meant, ask them which. When they named nobody, say the request without that name.
 
 ### `want.seller_unclear`
 

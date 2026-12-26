@@ -681,11 +681,17 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       "The want gave `pick`, and the person's words in `asked_in_words` don't plainly say to pick that way, such as the cheapest or the soonest. The person won't choose between sellers for this want, as when the agent holds authority and books alone, so nothing was booked, sent or kept. Where the setup page shows the person the bookings to choose from, the want goes on without the pick, and its answer says so.",
     next: 'Leave `pick` out unless your person said how to pick, and when they did, put their own words for it in `asked_in_words`, such as "just get the cheapest".',
   },
+  'want.seller_missing': {
+    area: 'want',
+    happened:
+      "The `want` call didn't say whether the person named a seller, so a name they gave could have been lost. Nothing was booked or sent.",
+    next: 'Call `want` again with `seller` holding the name exactly as your person said it, or "nobody named" when they named no one.',
+  },
   'want.seller_unsaid': {
     area: 'want',
     happened:
-      'The want named a seller that isn\'t in the person\'s words, or the words said "from" someone and the want named no seller. Nothing was booked or sent.',
-    next: 'When your person named who to buy from, give that name as `seller` and keep it in `asked_in_words` as they said it. When they named nobody, leave `seller` out and say the request without "from".',
+      "The want named a seller that isn't in the person's words, or gave part of a longer name they said, or their words name a seller and the want named none. Nothing was booked or sent.",
+    next: 'When your person named who to buy from, give that whole name as `seller` and keep it in `asked_in_words` as they said it. When two sellers could be meant, ask them which. When they named nobody, say the request without that name.',
   },
   'want.seller_unclear': {
     area: 'want',
