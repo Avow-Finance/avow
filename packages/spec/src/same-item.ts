@@ -55,7 +55,7 @@ export type SameItemAsk =
   | {
       because: 'adds_up'
       /** The booking's price with what was booked unasked in the last hour, or null for an agent
-       * that didn't book all of it, since what another agent bought isn't its to read. */
+       * that didn't book all of it. It isn't hidden: trying prices finds it. */
       total: bigint | null
       /** The price the mandate asks above. */
       above: bigint
