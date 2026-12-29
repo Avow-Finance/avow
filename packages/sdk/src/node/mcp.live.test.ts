@@ -19,6 +19,12 @@ import { fileStore } from './platform.js'
  * and held in a folder made for it. Runs when AVOW_LIVE_TEMPO=1.
  */
 const live = process.env.AVOW_LIVE_TEMPO === '1'
+/**
+ * The GPUs this file books, a number no other live file asks for. Every live file buys for the run's
+ * one business, and Avow answers an agent that asks for what another agent of the business bought
+ * within the hour with that purchase, so the starter's 8 H100s would be found here and not booked.
+ */
+const GPUS = 4
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'node', 'mcp.js')
 
 describe.skipIf(!live)('the MCP agent on Moderato', () => {
@@ -66,7 +72,10 @@ describe.skipIf(!live)('the MCP agent on Moderato', () => {
           heldAtOnce: { limit: 500, left: 500 },
           movedPerDay: { limit: 1000, left: 1000 },
         })
-        const first = await client.callTool({ name: 'book', arguments: { reserve: 200 } })
+        const first = await client.callTool({
+          name: 'book',
+          arguments: { reserve: 200, count: GPUS },
+        })
         expect(first.isError, said(first)).toBe(false)
         expect(first.structuredContent).toMatchObject({
           status: 'committed',
@@ -86,12 +95,15 @@ describe.skipIf(!live)('the MCP agent on Moderato', () => {
         const checks = (first.structuredContent as { checks: { passed: boolean }[] }).checks
         expect(checks.every((c) => c.passed)).toBe(true)
         // The same booking asked for again is read back, and a person's word books another.
-        const again = await client.callTool({ name: 'book', arguments: { reserve: 200 } })
+        const again = await client.callTool({
+          name: 'book',
+          arguments: { reserve: 200, count: GPUS },
+        })
         expect(again.structuredContent).toMatchObject({ status: 'already_bought' })
         const { alreadyBought } = again.structuredContent as { alreadyBought: { another: string } }
         const second = await client.callTool({
           name: 'book',
-          arguments: { reserve: 400, another: alreadyBought.another },
+          arguments: { reserve: 400, count: GPUS, another: alreadyBought.another },
         })
         expect(second.structuredContent).toMatchObject({
           status: 'refused',
