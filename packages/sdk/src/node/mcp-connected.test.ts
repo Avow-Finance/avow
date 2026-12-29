@@ -274,6 +274,25 @@ describe("a connected app's tools", () => {
     await a.served.stop()
   })
 
+  it('starts a run again that stopped with nobody reading it', async () => {
+    const a = await app()
+    await a.call('want', want())
+    await a.served.stop()
+    a.passkeySends('active')
+    chain.onLock = null
+    const next = serving(a)
+    await next.served.carryOn()
+    // The run gives up on a lock that shows nothing yet, and no tool call hears of it.
+    await new Promise((r) => setTimeout(r, 1_500))
+    expect(await next.served.open()).toBe(1)
+    chain.onLock = { state: 'reserved' }
+    await vi.waitFor(async () => {
+      await next.served.carryOn()
+      expect(await next.served.open()).toBe(0)
+    }, 10_000)
+    await next.served.stop()
+  })
+
   it('names a page its person changes the limits on, and no request it cannot make', async () => {
     const a = await app({ perCommitment: 10_000_000n, atOnce: 10_000_000n })
     const refused = await a.call('want', want())
