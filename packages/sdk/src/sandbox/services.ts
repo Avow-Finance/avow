@@ -1953,10 +1953,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         if (!decided) return { ok: false, reason: 'approval.human_required' }
         if (!decided.fundedIn) {
           // Somebody else's transaction funds this reserve, so the request's word isn't enough to say
-          // nothing was reserved: the lock is read, and an approval the page got can still land.
+          // nothing was reserved: the lock is read, and an approval the page got can still land. Where
+          // Avow's record doesn't say it gave none, only the chain does.
           if (await context.held(commitmentId)) return recorded(null)
           const given = await intents.approvedAtAvow(commitmentId)
-          if (given === true && !(await intents.neverLands(commitmentId, acceptBy))) {
+          if (given !== false && !(await intents.neverLands(commitmentId, acceptBy))) {
             throw new PurchaseUnsettled(commitmentId)
           }
           return unapproved(decided.asked)

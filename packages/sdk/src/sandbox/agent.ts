@@ -1542,14 +1542,15 @@ function booker(m: {
     },
 
     async commitments() {
+      const { hash, earlier } = await current()
       // A booking its person's passkey funded names no agent's key on the lock. It names the mandate
-      // it was agreed under, and each mandate is one agent's alone.
-      const isOwn = (b: LockedBacking, mandateHash: Hex) =>
+      // it was agreed under, and each mandate is one agent's alone, so it has to be one this agent
+      // holds or held. The folder's own record can be of an agent that was here before it.
+      const own = new Set([hash, ...earlier].map((x) => x.toLowerCase()))
+      const isOwn = (b: LockedBacking) =>
         isAddressEqual(b.fundingKey, m.agentKey.accessKeyAddress) ||
-        (isAddressEqual(b.fundingKey, PASSKEY_FUNDING_KEY) &&
-          b.mandateHash.toLowerCase() === mandateHash.toLowerCase())
+        (isAddressEqual(b.fundingKey, PASSKEY_FUNDING_KEY) && own.has(b.mandateHash.toLowerCase()))
       const stored = onLock(await loadCommitments(m.store), here).commitments
-      const { hash } = await current()
       const read = await Promise.all(
         stored.map(async (c) => {
           const backing = await readBacking(client, lock, c.reference.commitmentId, 'buyer').catch(
@@ -1558,7 +1559,7 @@ function booker(m: {
           return {
             c,
             backing,
-            mine: backing ? isOwn(backing, c.mandateHash) : null,
+            mine: backing ? isOwn(backing) : null,
             cancellation: backing ? cancellationStanding(backing, systemClock()) : null,
           }
         }),

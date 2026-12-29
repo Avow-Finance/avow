@@ -38,7 +38,9 @@ vi.mock('../moderato.js', async (original) => ({
       call.functionName === 'getRemainingLimitWithPeriod'
         ? [1_000_000_000n, 0n]
         : (keychainAnswers(chain, call.functionName) ?? LOCK),
-    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+    getBlock: async () => ({
+      timestamp: chain.finalized || BigInt(Math.floor(Date.now() / 1000)),
+    }),
   }),
 }))
 vi.mock('../lock.js', async (original) => ({
@@ -74,6 +76,7 @@ vi.mock('./mailbox-context.js', async (original) => {
 beforeEach(() => {
   chain.onLock = null
   chain.signsOnly = false
+  chain.finalized = 0n
 })
 
 /** The buyer's folder with a seller that quotes each order as it comes. */
@@ -659,6 +662,7 @@ describe('a booking at a held price from a key that only signs', () => {
 
   it('reserves nothing when they decline', async () => {
     const w = await signsOnly()
+    chain.finalized = now() + 3_600n
     expect(await w.buy('declined')).toMatchObject({
       kind: 'unapproved',
       asked: { request: { status: { state: 'declined' } } },

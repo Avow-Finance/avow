@@ -143,7 +143,7 @@ async function booked(
     ...held,
     ...(o.past ? { freeCancelBy: now() - 60n } : {}),
     fundingKey: o.funder ?? (await loadAgentItem(store))?.mandate.message.agentKey ?? LOCK,
-    mandateHash: o.mandate ?? `0x${'cd'.repeat(32)}`,
+    mandateHash: o.mandate ?? (await loadAgentItem(store))?.mandateHash,
     state: 'accepted',
     amount: terms.backing.amount,
     held: o.held ?? terms.backing.amount,
@@ -253,11 +253,13 @@ describe('the commitments tool', () => {
   it("counts a booking its person's passkey funded, under this agent's own mandate alone", async () => {
     const { store, agent } = await folder()
     await booked(store, 'a1', { funder: PASSKEY_FUNDING_KEY })
-    await booked(store, 'b2', { funder: PASSKEY_FUNDING_KEY, mandate: `0x${'ef'.repeat(32)}` })
+    // One this folder recorded for an agent that was here before, under that agent's mandate.
+    await booked(store, 'b2', { funder: PASSKEY_FUNDING_KEY, mandate: `0x${'cd'.repeat(32)}` })
     const told = await agent().call('commitments', {})
     expect(told.structured).toMatchObject({ held: { amount: 1 }, otherKeys: 1, total: 1 })
     // The lock names no agent for the other, so there's no agent's page to send anyone to.
     expect(told.structured.otherKeyPages).toEqual([])
+    expect(told.text).toContain('on the page of the agent that booked it')
   })
 
   it('counts one commitment once, however often the folder records it', async () => {

@@ -583,6 +583,9 @@ describe('a bargain the mandate hands to a person', () => {
   })
 })
 
+/** A finalized block past the time any seller here could still accept. */
+const PAST_ACCEPTANCE = () => BigInt(Math.floor(Date.now() / 1000)) + 3_600n
+
 describe('an order from a key that only signs', () => {
   const signsOnly = () => {
     chain.signsOnly = true
@@ -649,6 +652,7 @@ describe('an order from a key that only signs', () => {
     ['failed', 'chain.reserve_missing'],
   ] as const)('reserves nothing once the request %s', async (state, reason) => {
     const w = await signsOnly()
+    chain.finalized = PAST_ACCEPTANCE()
     const outcome = await w.buying.buy({
       resume: w.orderId,
       pollEvery: 1,
@@ -661,6 +665,17 @@ describe('an order from a key that only signs', () => {
     expect(outcome).toMatchObject({ ok: false, reason })
     expect(w.seen.reserves).toEqual([])
     expect(await w.buying.unfinished()).toEqual([])
+  })
+
+  it('keeps the order after a no while nothing says that no approval was given', async () => {
+    const w = await signsOnly()
+    const run = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => s.step === 'asked' && w.decide('declined'),
+    })
+    await expect(run).rejects.toMatchObject({ reason: 'purchase.unsettled' })
+    expect(await w.buying.unfinished()).toHaveLength(1)
   })
 
   it.each(['declined', 'failed'] as const)(
