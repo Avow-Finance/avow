@@ -168,7 +168,7 @@ export function heldBookings(o: {
     async carryOn(
       requestId: string,
       /** Whether to answer with the person's link at once, as for a booking just put to them. */
-      how: { linkFirst?: boolean } = {},
+      how: { linkFirst?: boolean; wait?: number } = {},
     ): Promise<HeldAnswer | null> {
       let run = runs.get(requestId)
       // One that stopped on an error is picked up from the folder again.
@@ -183,7 +183,7 @@ export function heldBookings(o: {
       }
       const at = run
       const asked = () => how.linkFirst === true && at.asked !== null
-      await until(() => !!(at.orderId || at.failed || at.result || asked()), o.wait)
+      await until(() => !!(at.orderId || at.failed || at.result || asked()), how.wait ?? o.wait)
       return answerOf(at)
     },
   }

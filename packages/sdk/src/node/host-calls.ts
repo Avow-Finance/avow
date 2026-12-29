@@ -11,8 +11,11 @@ import { TOOL_SET_OF } from './tool-sets.js'
 /** Whether a server has a tool, by name. */
 export type HasTool = (name: string) => boolean
 
-/** The most one `request_status` call waits, as the step that names it says. */
-const WAIT = 50
+/**
+ * The longest a connected app's `request_status` takes in all, in seconds. Some apps give a call a
+ * minute, and what holds the call open may stop a little before that, so an answer has to come first.
+ */
+export const CONNECTED_WAIT = 45
 
 /** The calls that carry work on, each with the one that does the same where a server lacks it. */
 const CARRY_ON: readonly { lacks: string; uses: string; from: RegExp; to: string }[] = [
@@ -20,7 +23,7 @@ const CARRY_ON: readonly { lacks: string; uses: string; from: RegExp; to: string
     lacks: 'confirm_booking',
     uses: 'request_status',
     from: /\bconfirm_booking with request ([0-9a-f]{32})\b/g,
-    to: `request_status with id $1 and wait_seconds ${WAIT}`,
+    to: `request_status with id $1 and wait_seconds ${CONNECTED_WAIT}`,
   },
   {
     lacks: 'negotiate',

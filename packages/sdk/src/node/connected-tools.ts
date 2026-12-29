@@ -1,4 +1,4 @@
-import type { HasTool } from './host-calls.js'
+import { CONNECTED_WAIT, type HasTool } from './host-calls.js'
 import type { GuidedTool } from './tool-description.js'
 
 /**
@@ -50,6 +50,8 @@ const FIELD_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = 
   },
 }
 
+const WAIT_WORDS = `A whole number of seconds from 0 to ${CONNECTED_WAIT} to wait for your person, answering as soon as they decide. Leave it out to answer at once.`
+
 /** One of the SDK's tools as a connected app lists it. */
 export function connectedTool<T extends GuidedTool & { name: string }>(tool: T): T {
   const { name } = tool
@@ -60,7 +62,9 @@ export function connectedTool<T extends GuidedTool & { name: string }>(tool: T):
       .filter(([field]) => keeps === undefined || keeps.includes(field))
       .map(([field, value]) => {
         const description = FIELD_WORDS[name]?.[field]
-        return [field, description === undefined ? value : { ...value, description }]
+        const shown = description === undefined ? value : { ...value, description }
+        if (field !== 'wait_seconds') return [field, shown]
+        return [field, { ...shown, maximum: CONNECTED_WAIT, description: WAIT_WORDS }]
       }),
   )
   return {

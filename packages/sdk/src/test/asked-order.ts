@@ -160,6 +160,8 @@ export async function askingFolder(
     tampers: false,
     holds: true,
     answersOrders: false,
+    /** Whether it takes a reported reserve at once, or only when the test has it accept. */
+    acceptsAtOnce: true,
     soldOut: false,
     /** How Avow shows the seller a withdrawn thread: as it is, still open, or as another buyer's. */
     threadShown: 'withdrawn' as 'withdrawn' | 'open' | 'strangers',
@@ -209,12 +211,10 @@ export async function askingFolder(
           },
         }
       : {}),
-    ...(status === 'accepted'
-      ? {
-          reserve: { fundedIn: null, amount: String(dollars(50)), acceptBy: '1900000000' },
-          acceptedIn: zeroHash.replace('00', 'bb'),
-        }
+    ...(status === 'accepted' || status === 'reserved'
+      ? { reserve: { fundedIn: null, amount: String(dollars(50)), acceptBy: '1900000000' } }
       : {}),
+    ...(status === 'accepted' ? { acceptedIn: zeroHash.replace('00', 'bb') } : {}),
   })
   const sellersMandate = opens ? await bargainingMandate(seller) : null
   const mailbox = threadMailbox(BUYER, {
@@ -356,7 +356,7 @@ export async function askingFolder(
           409,
         )
       }
-      status = 'accepted'
+      status = sellerAct.acceptsAtOnce ? 'accepted' : 'reserved'
       return json(order())
     }
     if (path === SANDBOX_PATHS.approvalRequests) {
@@ -443,15 +443,26 @@ export async function askingFolder(
      * The person's passkey sent the reserve itself, and it's on its way, on the lock or never
      * landed. Avow holds no approval of theirs beside that transaction.
      */
-    passkeySends(state: 'executing' | 'active' | 'failed') {
+    passkeySends(state: 'executing' | 'active' | 'failed', transaction = PASSKEY_TRANSACTION) {
       if (!asked) throw new Error('nothing was asked')
       const at = Math.floor(Date.now() / 1000).toString()
-      const how =
-        state === 'failed'
-          ? { reason: 'chain.reserve_missing' }
-          : { transaction: PASSKEY_TRANSACTION }
+      const how = state === 'failed' ? { reason: 'chain.reserve_missing' } : { transaction }
       asked = { ...asked, status: { state, at, ...how } }
       if (state === 'active') chain.onLock = { state: 'reserved' }
+    },
+    /** The account's root key, which stands for its person's passkey. */
+    root: buyer.root,
+    /** The request as Avow holds it. */
+    request() {
+      const read = parseApprovalRequest(asked)
+      if (!read.ok || read.value.kind !== 'booking') throw new Error('nothing was asked')
+      return read.value
+    },
+    /** The seller accepts the reserve on the lock, some time after it landed. */
+    sellerAccepts() {
+      if (status !== 'reserved') throw new Error('no reserve to accept')
+      status = 'accepted'
+      chain.onLock = { state: 'accepted' }
     },
     /** The administrator's answer, as Avow then holds it on the request. */
     decide(state: 'approved' | 'declined') {

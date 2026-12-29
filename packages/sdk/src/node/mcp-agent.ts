@@ -115,7 +115,7 @@ import {
   termsLines,
   waitingAskLines,
 } from './guided-setup.js'
-import { inHostCalls } from './host-calls.js'
+import { CONNECTED_WAIT, inHostCalls } from './host-calls.js'
 import { alreadyBoughtAnswer, readIntentArgs } from './intent-input.js'
 import { AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import { CARDS, type ServedCard } from './mcp-cards.js'
@@ -1557,7 +1557,9 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const waitMs = readWait(args)
+    const connected = isConnectedApp(has)
+    const asksToWait = readWait(args)
+    const waitMs = connected ? Math.min(asksToWait, CONNECTED_WAIT * 1000) : asksToWait
     const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
     const read = (id: string) => agentRequest(id, calls)
     const found = await requestToRead(args.id, read)
@@ -1578,7 +1580,8 @@ export function mcpAgentOn(host: McpHost) {
     if (asked.request.kind === 'booking' && !has('confirm_booking')) {
       const { state } = asked.request.status
       if (state !== 'waiting' && state !== 'declined') {
-        const carried = await carryBooking(asked.request.id)
+        // Waiting on the person and then on the seller comes out of the one wait asked for.
+        const carried = await carryBooking(asked.request.id, Math.max(1000, until - Date.now()))
         if (carried) return carried
       }
     }
@@ -1628,8 +1631,12 @@ export function mcpAgentOn(host: McpHost) {
   })
 
   /** Carries on the order or the thread a request asked about, or null when the folder keeps none. */
-  async function carryBooking(requestId: string): Promise<ToolAnswer | null> {
-    const held = await carryHeld(requestId)
+  async function carryBooking(
+    requestId: string,
+    /** How long it may wait on the booking, in milliseconds. */
+    wait?: number,
+  ): Promise<ToolAnswer | null> {
+    const held = await carryHeld(requestId, wait)
     if (held) return held
     const item = await loadAgentItem(store)
     const domain = item && {
@@ -1642,7 +1649,7 @@ export function mcpAgentOn(host: McpHost) {
     const id = kept.agreement.message.commitmentId.toLowerCase()
     const mine = await services()
     const sent = (await mine.unfinished()).find((r) => r.commitmentId.toLowerCase() === id)
-    if (sent) return order({ order: sent.orderId })
+    if (sent) return order({ order: sent.orderId }, wait)
     const thread = (await mine.threads()).find(
       (r) => r.proposal.move.commitmentId.toLowerCase() === id,
     )
@@ -2045,9 +2052,12 @@ export function mcpAgentOn(host: McpHost) {
   })
 
   /** Where the booking a request asked about at a held price stands, or null when it's no such one. */
-  async function carryHeld(requestId: string): Promise<ToolAnswer | null> {
-    const at = await heldTools.carryOn(requestId)
-    return at && ('orderId' in at ? order({ order: at.orderId }) : at.answer)
+  async function carryHeld(requestId: string, wait?: number): Promise<ToolAnswer | null> {
+    const until = Date.now() + (wait ?? 0)
+    const at = await heldTools.carryOn(requestId, wait === undefined ? {} : { wait })
+    if (!at || 'answer' in at) return at && at.answer
+    const left = wait === undefined ? undefined : Math.max(0, until - Date.now())
+    return order({ order: at.orderId }, left)
   }
 
   const orderFacts = (order: ServiceOrder) => {
@@ -2068,7 +2078,11 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
-  async function order(args: Record<string, unknown>): Promise<ToolAnswer> {
+  async function order(
+    args: Record<string, unknown>,
+    /** How long it may wait on an order it carries on, in milliseconds. */
+    most = options.orderWait ?? ORDER_WAIT_MS,
+  ): Promise<ToolAnswer> {
     if (args.order === undefined && orderNamesConstraints(args)) {
       // A card is confirmed with confirm_booking, so without it a limit here could hold nothing.
       if (has('confirm_booking')) return tools.quoteOrder(args)
@@ -2130,7 +2144,7 @@ export function mcpAgentOn(host: McpHost) {
     const run = buying.get(orderId) ?? (known ? seeThrough(mine, orderId) : null)
     if (run) {
       const started = Date.now()
-      const wait = options.orderWait ?? ORDER_WAIT_MS
+      const wait = most
       // The person has to hear of a new ask at once, and a later call waits on their answer.
       const told = run.asked?.request.id
       const news = () => run.asked !== null && run.asked.request.id !== told

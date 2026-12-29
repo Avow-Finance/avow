@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mcpServed, placeWords } from '../mcp-entry.js'
 import { wire } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, keychainAnswers, REQUEST } from '../test/asked-order.js'
+import { approveOnPage } from '../test/passkey-page.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { TOOL_SET_OF } from './tool-sets.js'
 
@@ -149,7 +150,7 @@ describe("a connected app's tools", () => {
       purchase: expect.stringMatching(/^[0-9a-f]{32}$/),
       approval: { request: REQUEST },
     })
-    expect(asked.text).toContain(`Call request_status with id ${REQUEST} and wait_seconds 50`)
+    expect(asked.text).toContain(`Call request_status with id ${REQUEST} and wait_seconds 45`)
     expect(await a.served.open()).toBe(1)
     const { purchase } = asked.structured
     const waits = await a.call('request_status', { id: REQUEST })
@@ -167,6 +168,74 @@ describe("a connected app's tools", () => {
     expect(a.seen.asks).toHaveLength(1)
     expect(a.seen.reserves).toEqual([])
     expect(lackingIn(a.said.join(' '))).toEqual([])
+    await a.served.stop()
+  })
+
+  it.each([
+    ['at the listed price', want(), false],
+    ['bargained', want({ max_total: 90, asked_in_words: '2 transcripts, at most $90' }), true],
+  ] as const)(
+    "sees a booking from a sentence to the seller's yes, %s, with the chat closed and the server restarted twice",
+    async (_how, sentence, opens) => {
+      const a = await app(undefined, opens)
+      if (opens) a.sellerBargains({ acceptAt: 44_000_000n })
+      a.seller.acceptsAtOnce = false
+      const asked = await a.call('want', sentence)
+      const { purchase } = asked.structured
+      const link = (asked.structured.approval as { link: string }).link
+      expect(asked.text).toContain(link)
+
+      // The chat closes with the link sent, and the server goes down before anyone decides.
+      await a.served.stop()
+      const page = await approveOnPage(a, chain)
+
+      // The next one starts while the passkey's transaction is on its way. Nobody calls a tool.
+      const second = serving(a)
+      expect(await second.served.open()).toBe(1)
+      await second.served.carryOn()
+      expect(a.seen.reports).toBe(0)
+      page.lands()
+      await vi.waitFor(() => expect(a.seen.reports).toBe(1), 10_000)
+      expect(a.seen.reportedIn).toBe(page.transaction)
+
+      // It goes down too, between the reserve and the seller's yes.
+      await second.served.stop()
+      const third = serving(a)
+      expect(await third.served.open()).toBe(1)
+      await third.served.carryOn()
+      const waits = await third.call('request_status', { id: REQUEST })
+      expect(waits.structured).toMatchObject({ acceptance: 'awaited', purchase })
+      expect(waits.text).not.toMatch(/^Booked/)
+      a.sellerAccepts()
+      await vi.waitFor(async () => {
+        await third.served.carryOn()
+        expect(await third.served.open()).toBe(0)
+      }, 10_000)
+
+      // The person opens the chat again and asks for the same thing, so it says what they have.
+      const back = await third.call('want', sentence)
+      expect(back.structured).toMatchObject({
+        purchase,
+        alreadyBought: { state: 'booked', accepted: true },
+      })
+      // One order, one ask and one reserve, which the agent never sent or asked Avow for.
+      expect(a.seen.orders).toHaveLength(1)
+      expect(a.seen.asks).toHaveLength(1)
+      expect(a.seen.reserves).toEqual([])
+      expect(lackingIn([...a.said, ...third.said].join(' '))).toEqual([])
+      await third.served.stop()
+    },
+  )
+
+  it('answers inside 45 seconds in all, however long it is asked to wait', async () => {
+    const a = await app()
+    await a.call('want', want())
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const waiting = a.call('request_status', { id: REQUEST, wait_seconds: 50 })
+    await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(45_000))
+    a.decide('declined')
+    expect((await waiting).structured).toMatchObject({ state: 'declined' })
+    timeout.mockRestore()
     await a.served.stop()
   })
 
