@@ -53,6 +53,7 @@ import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
+import { openWork } from '../sandbox/open-work.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
   type AskedChange,
@@ -93,6 +94,7 @@ import { maybeTestBusiness, type Namer, namerFrom } from './business-words.js'
 import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
+import { connectedTool, isConnectedApp } from './connected-tools.js'
 import { eventSentence } from './event-words.js'
 import {
   type BargainAsk,
@@ -113,6 +115,7 @@ import {
   termsLines,
   waitingAskLines,
 } from './guided-setup.js'
+import { inHostCalls } from './host-calls.js'
 import { alreadyBoughtAnswer, readIntentArgs } from './intent-input.js'
 import { AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import { CARDS, type ServedCard } from './mcp-cards.js'
@@ -537,6 +540,7 @@ export function mcpAgentOn(host: McpHost) {
     store,
     clock,
     anotherAgent: words.anotherAgent,
+    asksChange: () => has('request_change'),
     services: () => services(),
     sendOnce,
     order,
@@ -1570,6 +1574,14 @@ export function mcpAgentOn(host: McpHost) {
               new Promise((r) => setTimeout(r, Math.min(pauseMs, Math.max(0, until - Date.now())))),
             signal: AbortSignal.timeout(waitMs),
           })
+    // Without confirm_booking this is the call that carries a decided booking on, or hears it did.
+    if (asked.request.kind === 'booking' && !has('confirm_booking')) {
+      const { state } = asked.request.status
+      if (state !== 'waiting' && state !== 'declined') {
+        const carried = await carryBooking(asked.request.id)
+        if (carried) return carried
+      }
+    }
     // A booking turned down is named, so the person hears which one.
     const sentence =
       asked.request.kind === 'booking' && asked.request.status.state === 'declined'
@@ -1962,13 +1974,33 @@ export function mcpAgentOn(host: McpHost) {
    */
   async function namingPurchase(name: string, answer: ToolAnswer): Promise<ToolAnswer> {
     if (!BUYING_TOOLS.has(name)) return answer
-    const { order: sent, reference } = answer.structured as {
+    const {
+      order: sent,
+      reference,
+      approval,
+      id,
+      alreadyBought,
+    } = answer.structured as {
+      alreadyBought?: { purchase?: unknown }
       order?: unknown
       reference?: { commitmentId?: unknown }
+      approval?: { request?: unknown }
+      id?: unknown
     }
     const made = [sent, reference?.commitmentId].find((id) => typeof id === 'string')
-    if (made === undefined) return answer
-    const purchase = await (await services()).purchaseId(made).catch(() => null)
+    // One bought before names its purchase beside the rest of what it was.
+    const before = alreadyBought?.purchase
+    if (typeof before === 'string') {
+      return { ...answer, structured: { ...answer.structured, purchase: before } }
+    }
+    const request = approval?.request ?? (name === 'request_status' ? id : undefined)
+    const asked = typeof request === 'string' ? request : null
+    if (made === undefined && asked === null) return answer
+    const mine = await services()
+    const purchase = await (made !== undefined
+      ? mine.purchaseId(made)
+      : mine.heldPriceBooking(asked ?? '').then((b) => b?.purchaseId ?? null)
+    ).catch(() => null)
     return purchase === null
       ? answer
       : { ...answer, structured: { ...answer.structured, purchase } }
@@ -2037,9 +2069,19 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   async function order(args: Record<string, unknown>): Promise<ToolAnswer> {
-    if (args.order === undefined && orderNamesConstraints(args)) return tools.quoteOrder(args)
+    if (args.order === undefined && orderNamesConstraints(args)) {
+      // A card is confirmed with confirm_booking, so without it a limit here could hold nothing.
+      if (has('confirm_booking')) return tools.quoteOrder(args)
+      throw new RangeError(
+        'order takes no price or delivery limit here. Call want with what your person said, which holds the booking to it.',
+      )
+    }
     const mine = await services()
     let orderId = typeof args.order === 'string' ? args.order.trim() : ''
+    // A bargain is an order too, so its id carries it on here.
+    if (orderId !== '' && (await mine.threads()).some((r) => r.orderId === orderId)) {
+      return threadTools.negotiate({ order: orderId })
+    }
     const said: string[] = []
     if (orderId === '') {
       const offer = readSharedOffer(args.offer)
@@ -2426,6 +2468,7 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   const threadTools = threadMoveTools(services, {
+    stopping: stopping.signal,
     readOffer: readSharedOffer,
     askLead,
     telling,
@@ -2564,8 +2607,30 @@ export function mcpAgentOn(host: McpHost) {
      */
     async stop(): Promise<void> {
       stopping.abort()
-      await Promise.allSettled([...seeing])
+      await Promise.allSettled([...seeing, ...threadTools.runs()])
       await workers?.stop()
+    },
+    /**
+     * Sees through everything the store keeps unfinished: orders, bargains and bookings a person
+     * decides while a seller holds the price. Work this server already follows is left to its run,
+     * and a run that stopped on an error is started again, so a caller can ask as often as it likes.
+     * Nothing new is bought, and a bargain's own next move is never made here.
+     */
+    async carryOn(): Promise<void> {
+      const { orders, threads, asks } = await openWork(store)
+      if (orders.length + threads.length + asks.length === 0) return
+      const mine = await services()
+      for (const id of orders) {
+        const run = buying.get(id)
+        if (!run || run.failed) seeThrough(mine, id)
+      }
+      for (const id of asks) await heldTools.follow(id)
+      for (const id of threads) await threadTools.keepSeeing(id)
+    },
+    /** How many orders, bargains and asks the store keeps unfinished. */
+    async open(): Promise<number> {
+      const { orders, threads, asks } = await openWork(store)
+      return orders.length + threads.length + asks.length
     },
     /**
      * The tool sets listed now: `buying`, the ones the server started with, the ones the folder
@@ -2584,12 +2649,13 @@ export function mcpAgentOn(host: McpHost) {
           t.name === 'test_sellers' ? testSellersTool(has) : t,
         ]),
       )
-      return toolsIn(await agentSets())
+      // A server that names its tools lists every one of them, whichever set each is in.
+      return toolsIn(options.tools ? TOOL_SETS : await agentSets())
         .flatMap((name) => {
           const t = byName.get(name)
           return t ? [t] : []
         })
-        .map((t) => words.tool(listedTool(t)))
+        .map((t) => words.tool(listedTool(isConnectedApp(has) ? connectedTool(t) : t)))
     },
     /** The cards the tools this server has are shown on, and no others. */
     cards: (): readonly ServedCard[] =>
@@ -2602,7 +2668,7 @@ export function mcpAgentOn(host: McpHost) {
      * here, so none leaves with facts JSON can't carry.
      */
     async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-      const answer = await namingPurchase(name, await this.answerHere(name, args))
+      const answer = inHostCalls(await namingPurchase(name, await this.answerHere(name, args)), has)
       const next = answer.structured.nextStep
       return sendable(name, {
         ...answer,
@@ -2752,6 +2818,7 @@ const BUYING_TOOLS: ReadonlySet<string> = new Set([
   'book',
   'confirm_booking',
   'order_award',
+  'request_status',
 ])
 
 const unknownTool = (name: string): ToolAnswer => ({

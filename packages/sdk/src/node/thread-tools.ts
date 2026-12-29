@@ -341,6 +341,8 @@ export function threadMoveTools(
      * and a terminal command, which exits once it answers, doesn't.
      */
     carryOn?: boolean
+    /** Stops every thread seen through, with the server. */
+    stopping?: AbortSignal
     /** How an answer about a booking just put to a person opens, with its link. */
     askLead?: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
     /** What the sellers are called and the time where the person is. */
@@ -353,6 +355,9 @@ export function threadMoveTools(
   const carryOn = options.carryOn ?? true
   const telling = options.telling ?? (async () => inTerminal())
 
+  const ends = (stop: AbortController) =>
+    options.stopping ? AbortSignal.any([stop.signal, options.stopping]) : stop.signal
+
   /** Starts seeing a buyer's thread through, unless this server already is. */
   function see(mine: SandboxServices, orderId: string): Run {
     // A run that ended, for good or at the buyer's turn, is started again on the thread as it stands.
@@ -364,7 +369,7 @@ export function threadMoveTools(
     const onStep = (step: ThreadBuyStep) => {
       run.asked = step.step === 'asked' ? step.asked : null
     }
-    run.done = mine.negotiate({ resume: orderId, ...every, onStep, signal: stop.signal }).then(
+    run.done = mine.negotiate({ resume: orderId, ...every, onStep, signal: ends(stop) }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -479,6 +484,8 @@ export function threadMoveTools(
     async keepSeeing(orderId: string): Promise<void> {
       see(await services(), orderId)
     },
+    /** The runs still going, which end soon once the server stops. */
+    runs: () => [...runs.values()].map((run) => run.done),
 
     async negotiate(args: Record<string, unknown>): Promise<ToolAnswer> {
       const mine = await services()

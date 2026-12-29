@@ -134,6 +134,8 @@ export function wantBooking(o: {
   clock: () => bigint
   /** How this agent's host says a person gets another agent. */
   anotherAgent: string
+  /** Whether this agent can ask for a change with `request_change`. */
+  asksChange: () => boolean
   services: () => Promise<SandboxServices>
   /** Sends an order for units of an offer, one send per offer version and quantity at a time. */
   sendOnce: (
@@ -210,7 +212,7 @@ export function wantBooking(o: {
     if (choice.kind !== 'book') {
       return refusedAnswer(
         {
-          text: unsentLines(choice, read, o.anotherAgent).join(' '),
+          text: unsentLines(choice, read, o.anotherAgent, o.asksChange()).join(' '),
           structured: wantFacts(choice, null, clock()),
           isError: false,
         },

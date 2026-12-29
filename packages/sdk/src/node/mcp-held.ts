@@ -152,6 +152,18 @@ export function heldBookings(o: {
     ): Promise<HeldAnswer | null> {
       return firstAnswer(start((see) => mine.orderAtHeldPrice({ ...booking, ...see })))
     },
+    /** Sees a kept request's booking through, unless a run here does. One that failed starts again. */
+    async follow(requestId: string): Promise<void> {
+      const run = runs.get(requestId)
+      if (run && !run.failed) return
+      const mine = await o.services()
+      if (await mine.heldPriceBooking(requestId)) {
+        runs.set(
+          requestId,
+          start((see) => mine.carryHeldPrice(requestId, see)),
+        )
+      }
+    },
     /** Where a request's booking got to, or null when it's about no booking at a held price. */
     async carryOn(
       requestId: string,

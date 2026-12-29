@@ -56,7 +56,7 @@ function readHeld(v: unknown): HeldBooking | null {
 }
 
 /** The bookings a folder keeps at a held price. */
-async function keptHeld(store: SandboxStore): Promise<HeldBooking[]> {
+export async function heldRequests(store: SandboxStore): Promise<HeldBooking[]> {
   const text = await store.read('held-bookings')
   const json = text ? readJson(text, 'held-bookings') : {}
   return (Array.isArray(json.bookings) ? json.bookings : []).flatMap((v) => readHeld(v) ?? [])
@@ -65,7 +65,9 @@ async function keptHeld(store: SandboxStore): Promise<HeldBooking[]> {
 /** Changes the bookings a folder keeps at a held price, one change at a time. */
 export const changeHeld = (store: SandboxStore, next: (kept: HeldBooking[]) => HeldBooking[]) =>
   inTurn(store, async () =>
-    write(store, 'held-bookings', { bookings: next(await keptHeld(store)).map((b) => toWire(b)) }),
+    write(store, 'held-bookings', {
+      bookings: next(await heldRequests(store)).map((b) => toWire(b)),
+    }),
   )
 
 /** The booking a request asked about at a held price, or null when the folder keeps none for it. */
@@ -73,15 +75,16 @@ export const heldBooking = async (
   store: SandboxStore,
   requestId: string,
 ): Promise<HeldBooking | null> =>
-  (await keptHeld(store)).find((b) => b.requestId === requestId) ?? null
+  (await heldRequests(store)).find((b) => b.requestId === requestId) ?? null
 
 /** The request that asks about a commitment at a held price, or null when the folder keeps none. */
 export const heldRequestFor = async (
   store: SandboxStore,
   commitmentId: Hex,
 ): Promise<string | null> =>
-  (await keptHeld(store)).find((b) => b.commitmentId.toLowerCase() === commitmentId.toLowerCase())
-    ?.requestId ?? null
+  (await heldRequests(store)).find(
+    (b) => b.commitmentId.toLowerCase() === commitmentId.toLowerCase(),
+  )?.requestId ?? null
 
 /** Notes that the order for a commitment ended, so carrying its request on orders nothing more. */
 export const heldOrderEnded = async (store: SandboxStore, commitmentId: Hex): Promise<void> => {
