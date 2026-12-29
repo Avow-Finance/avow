@@ -55,6 +55,8 @@ When a different agent of the business asks for the same thing, it's shown the e
 
 It sees the item, the quantity, any start time and place, the seller, when it was bought, where it stands, its purchase and commitment ids, and the receipt once there is one. It never sees the words of the want, even after it carries the purchase on. Avow gives those only to the agent that first asked, and gives any other two fingerprints in their place, one of the want's words and one of the person's whole request, which match only the same text. Someone who guesses the exact text can confirm the guess. The person's whole request never leaves the agent that heard it.
 
+An agent that [joined a business for one booking](/business-activation#allowing-the-booking-for-that-business) sees none of this. It reads only its own purchases, and it's still stopped from buying the same thing twice. Where another agent's purchase is in its way, Avow answers `purchase.already_bought` and says no more, so the agent stops and asks its person. No code buys another there. That lasts until an administrator signs limits the agent can book within by itself.
+
 ## When a run stops part way
 
 | Where it stopped | What the next ask does |
