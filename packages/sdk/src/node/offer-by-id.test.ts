@@ -221,7 +221,12 @@ describe('bargaining from the text of each answer alone', () => {
     await selling.acceptProposal(order)
     await vi.waitFor(() => expect(mailbox.order()?.status).toBe('accepted'))
     const booked = await say('negotiate', { order })
-    expect(booked).toMatch(/^Booked\. The seller accepted on your lock/)
+    // The bargain's report opens as every booking's does, and the moves stay with the model.
+    const [forPerson, forModel] = booked.split('The rest is for you.')
+    expect(forPerson).toMatch(/^\*\*Booked with /)
+    expect(forPerson).toContain('$326.40, down from $384.')
+    expect(forPerson).toMatch(/\[Receipt\]\(http\S+\) · \[Stop this agent\]\(http\S+\)/)
+    expect(forModel).toContain('the receipt leaves it out')
     expect(commits).toHaveBeenCalledTimes(1)
     expect(termsPrice(commits.mock.calls[0]?.[0].terms)).toBe(1_700_000n * 192n)
     expect(mailbox.order()?.status).toBe('accepted')

@@ -87,7 +87,10 @@ export interface PurchaseAsk {
 }
 
 /** What GPU terms buy: how many of which GPU, for how long. */
-export const gpuGoods = (supplier: string, { subject: s }: GpuReservationTerms) => ({
+export const gpuGoods = (
+  supplier: string,
+  { subject: s }: Pick<GpuReservationTerms, 'subject'>,
+) => ({
   supplier,
   item: `${s.resource.gpu} for ${s.windowDuration / 60n} minutes`.slice(-SERVICE_NAME_MAX),
   quantity: s.resource.count,

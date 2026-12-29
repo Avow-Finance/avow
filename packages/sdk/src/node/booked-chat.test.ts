@@ -36,7 +36,6 @@ const chat = (
       acceptance: o.acceptance ?? 'accepted',
       receipt: 'https://try.example/#receipt=x',
       stop: 'https://console.example/#agent-0x1',
-      authorized: {} as never,
     },
     receipt: { ...receipt, ...o.r },
     testBusiness: o.testBusiness ?? false,

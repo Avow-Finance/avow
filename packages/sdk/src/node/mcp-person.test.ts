@@ -5,6 +5,7 @@ import {
   dollars,
   keychainSignatureCheck,
   offerVersionId,
+  parseApprovalRequest,
   SANDBOX_PATHS,
   type ServiceOfferVersion,
   type SignatureCheck,
@@ -15,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { type AskedChain, askingFolder, quotedOrder, REQUEST, SELLER } from '../test/asked-order.js'
 import { LOCK } from '../test/sandbox-business.js'
+import { sandboxBusiness } from './business-words.js'
+import { turnedDownSentence } from './person-words.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 /** The MCP server's words and steps for an order the mandate hands to a person. */
@@ -69,7 +72,8 @@ async function serverAsking() {
     const text = await w.store.read(item)
     if (text !== null) await store.write(item, text)
   }
-  const start = () => mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: 5_000 })
+  const start = (more: { zone?: () => string | null; fetch?: typeof fetch } = {}) =>
+    mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: 5_000, ...more })
   return { ...w, files: store, start, server: start() }
 }
 
@@ -100,7 +104,19 @@ describe('an order a person decides, through the MCP server', () => {
     // No tool confirms it. The server funds what they approved, and the next read says so.
     await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
     const after = await w.server.call('order', { order: w.orderId })
-    expect(after.structured).toMatchObject({ ended: 'accepted' })
+    expect(after.structured).toMatchObject({
+      ended: 'accepted',
+      acceptance: 'accepted',
+      receipt: expect.stringContaining('#receipt='),
+      stop: expect.stringContaining('#agent-0x'),
+    })
+    // It opens as every booking does, with the links by name and no id for the person to read.
+    const [forPerson, forModel] = after.text.split('The rest is for you.')
+    expect(forPerson).toMatch(/^\*\*Booked with sandbox business sandbox-seller, /)
+    expect(forPerson).toContain('2 units of "Transcript", $100.')
+    expect(forPerson).toMatch(/\[Receipt\]\(http\S+\) · \[Stop this agent\]\(http\S+\)/)
+    expect(forPerson?.replace(/\(http[^)]+\)/g, '')).not.toMatch(/[0-9a-f]{16}|\dT\d\d:/)
+    expect(forModel).toContain('Anyone can check the commitment at ')
     expect(after.structured).not.toHaveProperty('approval')
     expect(w.seen.asks).toHaveLength(1)
   })
@@ -110,10 +126,65 @@ describe('an order a person decides, through the MCP server', () => {
     await w.server.call('order', { order: w.orderId })
     w.decide('declined')
     const after = await w.server.call('order', { order: w.orderId })
-    expect(after.text).toContain('Your person declined this booking, so nothing was reserved.')
+    // It names what they turned down, with no order id beside it.
+    expect(after.text).toMatch(
+      /^Your person turned down 2 units of "Transcript" at \$100 from sandbox business sandbox-seller, so nothing was reserved\./,
+    )
+    const status = await w.server.call('request_status', { id: REQUEST })
+    expect(status.text).toMatch(/^Your person turned down 2 units of "Transcript" at \$100 from /)
+    expect(status.structured).toMatchObject({ sentence: status.text })
     expect(after.text).not.toContain('approval.human_required')
     expect(w.seen.reserves).toEqual([])
   })
+
+  it("gives the deadline in the person's own time, and in UTC where nobody knows it", async () => {
+    const w = await serverAsking()
+    const tokyo = await w.start({ zone: () => 'Asia/Tokyo' }).call('order', { order: w.orderId })
+    expect(tokyo.text).toMatch(/They have until \d{1,2}:\d\d [ap]m (today|tomorrow) \(UTC\+9\)\./)
+    expect(tokyo.text).not.toMatch(/\d{4}-\d\d-\d\dT/)
+    const other = await serverAsking()
+    const utc = await other.server.call('order', { order: other.orderId })
+    expect(utc.text).toMatch(/They have until .* \(UTC\)\./)
+  })
+
+  it('says the person just turned the same thing down when it was already bought', async () => {
+    const w = await serverAsking()
+    await w.server.call('order', { order: w.orderId })
+    w.decide('declined')
+    await w.server.call('order', { order: w.orderId })
+    w.seller.answersOrders = true
+    const less = { offer: toWire(w.version), quantity: 1 }
+    const booked = await w.server.call('order', less)
+    expect(booked.structured, booked.text).toMatchObject({ ended: 'accepted' })
+    chain.onLock = { state: 'accepted' }
+    const said = 'Your person turned down 2 units of "Transcript" at $100 from '
+    const again = await w.server.call('order', less)
+    expect(again.structured).toMatchObject({ status: 'already_bought' })
+    expect(again.text).toContain(said)
+    expect(again.text).toMatch(/ so tell them that when you ask\. .*Ask your person/)
+    // Avow not answering leaves the rest of the answer as it was.
+    const down = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).includes(REQUEST)
+        ? new Response(null, { status: 500 })
+        : w.fetch(input, init)) as typeof globalThis.fetch
+    const unread = await w.start({ fetch: down }).call('order', less)
+    expect(unread.text).not.toContain('turned down')
+    expect(unread.text).toContain('Ask your person')
+
+    const read = await w.fetch(`https://api.example${SANDBOX_PATHS.approvalRequest(REQUEST)}`)
+    const no = parseApprovalRequest(await read.json())
+    if (!no.ok) throw new Error('the request parses')
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    const told = { name: sandboxBusiness, now }
+    const about = (item: string, supplier = SELLER, at = now) =>
+      turnedDownSentence([no.value], { item, supplier }, { ...told, now: at })
+    // The item is the same whatever its spacing and case, from that seller, for a day.
+    expect(about(' transcript ')).toContain(said)
+    expect(about('Translation')).toBeNull()
+    expect(about('Transcript', 'sandbox-other')).toBeNull()
+    expect(about('Transcript', SELLER, now + 86_300n)).toContain(said)
+    expect(about('Transcript', SELLER, now + 86_401n)).toBeNull()
+  }, 20_000)
 
   it('carries the order on from confirm_booking with the request, for a server that restarted', async () => {
     const w = await serverAsking()

@@ -17,7 +17,7 @@ import { SELLERS_NAMES } from './offer-search.js'
 const link = (name: string, url: string) => `[${name}](${url})`
 
 export function bookedChat(o: {
-  head: BookedHead
+  head: Omit<BookedHead, 'authorized'>
   receipt: WantReceipt
   /** Whether the seller is one of Avow's test businesses, which bill nobody. */
   testBusiness: boolean
@@ -83,7 +83,7 @@ export const paymentDue = (
 
 /** What the model hears of paying the price, so it never tells its person to pay when nothing's due. */
 function payWords(
-  o: { head: BookedHead; receipt: WantReceipt; testBusiness: boolean },
+  o: { head: Pick<BookedHead, 'acceptance'>; receipt: WantReceipt; testBusiness: boolean },
   near: (unix: bigint) => string,
 ): string[] {
   const { acceptance } = o.head

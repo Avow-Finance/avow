@@ -77,7 +77,9 @@ import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/sh
 import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { offsetsOf } from '../sandbox/time-words.js'
 import { waitingBooking } from '../sandbox/waiting-bookings.js'
+import { wantReceipt } from '../sandbox/want.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
 import { setAcceptAt } from './accept-at.js'
@@ -138,23 +140,31 @@ import { refusalCodeOf, refusedAnswer } from './next-step.js'
 import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
 import { readSearchInput, STRANGERS_WORDS, searchSentences } from './offer-search.js'
 import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
+import { type OrderTelling, orderChat } from './order-chat.js'
 import {
   awaitingPersonSentence,
+  nearWords,
+  personFacts,
+  turnedDownSentence,
+  unapprovedSentence,
+} from './person-words.js'
+import {
   bookingSentence,
   declineSentence,
   declineWaiting,
   type OfferInput,
   offerSentences,
   orderLink,
+  orderReceipt,
   orderSentence,
   outcomeRefusal,
   outcomeSentence,
-  personFacts,
   readOfferInput,
   readSharedOffer,
   SELLER_DECLINE_REASONS,
   SOLD_OUT_WHILE_DECIDING,
   soldOut,
+  threadReceipt,
   unfinishedFor,
 } from './services.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
@@ -179,9 +189,15 @@ import {
   toolsIn,
   WANT_NEEDS_NO_SET,
 } from './tool-sets.js'
+import { bargainReceipt } from './want-bargain.js'
 import { folderNamesDemoGpu, onceConnected, WANT_FIRST } from './want-first.js'
 import { wantSetupTool } from './want-setup.js'
 import { wantTenderTool, withTenderDeferred, withTenderPick } from './want-tender.js'
+
+/** How many of the folder's newest requests an earlier purchase's answer looks through for a no. */
+const TURNED_DOWN_READ = 5
+/** How long that answer waits on those reads, in milliseconds. */
+const TURNED_DOWN_WAIT_MS = 2_000
 
 /** How long a booking waits for the supplier's acceptance before it answers. */
 const ACCEPTANCE_WAIT_MS = 45_000
@@ -524,6 +540,7 @@ export function mcpAgentOn(host: McpHost) {
     followHeld: (requestId, how) => heldTools.carryOn(requestId, how),
     seeThread: (orderId) => threadTools.keepSeeing(orderId),
     askLead,
+    telling,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
     ...(options.wantBargainWait === undefined ? {} : { wantBargainWait: options.wantBargainWait }),
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -1187,6 +1204,16 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
+  /** What an answer needs to name the sellers and say a time as the person reads it. */
+  async function telling(): Promise<OrderTelling> {
+    const { aloud, testName, words } = await namerFrom(() =>
+      sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
+    )
+    const zone = options.zone?.() ?? null
+    const offsetAt = zone === null ? {} : { offsetAt: offsetsOf(zone) }
+    return { name: aloud, testName, words, now: clock(), ...offsetAt }
+  }
+
   /** The change the model asked for, from the tool's arguments, refused when they don't fit. */
   async function asked(agent: SandboxAgent, given: Record<string, unknown>): Promise<AskedChange> {
     const args = readChangeArgs(given)
@@ -1489,6 +1516,26 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
+  /**
+   * What the answer about an earlier purchase says when the person turned down the same item from
+   * the same seller in the last day, by Avow's record of what this folder asked. A read that fails
+   * says nothing, since the answer stands without it.
+   */
+  async function turnedDownBefore(bought: {
+    supplier: string
+    item: string
+  }): Promise<string | null> {
+    const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
+    const ids = (await askedRequests(store)).slice(-TURNED_DOWN_READ).reverse()
+    // A read is tried again for a while when Avow is slow, and the answer never waits that long.
+    const late = new Promise<null>((done) => setTimeout(done, TURNED_DOWN_WAIT_MS, null).unref())
+    const read = await Promise.all(
+      ids.map((id) => Promise.race([agentRequest(id, calls).catch(() => null), late])),
+    )
+    const requests = read.flatMap((r) => (r ? [r.request] : []))
+    return turnedDownSentence(requests, bought, await telling())
+  }
+
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
     const waitMs = readWait(args)
     const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
@@ -1507,7 +1554,13 @@ export function mcpAgentOn(host: McpHost) {
               new Promise((r) => setTimeout(r, Math.min(pauseMs, Math.max(0, until - Date.now())))),
             signal: AbortSignal.timeout(waitMs),
           })
-    const answer = { text: requestSentence(asked), structured: requestFacts(asked), isError: false }
+    // A booking turned down is named, so the person hears which one.
+    const sentence =
+      asked.request.kind === 'booking' && asked.request.status.state === 'declined'
+        ? unapprovedSentence(asked, await telling())
+        : requestSentence(asked)
+    const structured = { ...requestFacts(asked), sentence }
+    const answer = { text: sentence, structured, isError: false }
     const { status } = asked.request
     // A change that failed to land says why, so it ends with what to do next about that code.
     return status.state === 'failed' ? refusedAnswer(answer, status.reason) : answer
@@ -1938,6 +1991,7 @@ export function mcpAgentOn(host: McpHost) {
     buying,
     seeing: (run) => keepSeeing(run(stopping.signal)),
     askLead,
+    telling,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
     wait: options.orderWait ?? ORDER_WAIT_MS,
   })
@@ -2043,22 +2097,63 @@ export function mcpAgentOn(host: McpHost) {
     // A lapsed order from a card isn't sent again, since its deadlines are the person's.
     const fromCard =
       outcome && !again && now.status === 'expired' && (await mine.purchaseOf(orderId))?.fixed
+    const told = await telling()
+    const unapproved = outcome && !outcome.ok && 'asked' in outcome && outcome.asked
+    const seesOn = !open
+      ? ''
+      : run
+        ? `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
+        : "This agent isn't seeing that order through, so this is only where it stands."
+    const checkAt = link ? `Anyone can check the commitment at ${link}` : ''
+    const terms = wantReceipt(now)
+    const receipt = orderReceipt(now)
+    const agent = await loadAgentItem(store)
+    // Once the reserve is on the lock the person reads the report every booking gives.
+    if (terms && receipt && agent) {
+      const { text, facts } = orderChat({
+        order: now,
+        terms,
+        receipt,
+        supplier: now.offer.supplier,
+        agentKey: agent.mandate.message.agentKey,
+        listed: serviceOfferQuote(now.offer, now.quantity).total,
+        told,
+        rest: [
+          ...said,
+          outcome ? (outcome.ok ? '' : outcomeSentence(outcome, told)) : seesOn,
+          checkAt,
+        ].filter(Boolean),
+      })
+      const funded: ToolAnswer = {
+        text,
+        structured: {
+          ...orderFacts(now),
+          ...facts,
+          ended: outcome ? (outcome.ok ? 'accepted' : outcome.reason) : null,
+          againFor: null,
+          orderAgainBefore: null,
+          seeingThrough: run !== null && outcome === null,
+          link,
+        },
+        isError: false,
+      }
+      return outcome ? refusedAnswer(funded, outcomeRefusal(outcome)) : funded
+    }
     const answer: ToolAnswer = {
       text: [
         ...(led ? [`${led.lead}\n\n`] : []),
         ...said,
-        ...(asked ? [awaitingPersonSentence(asked)] : []),
-        orderSentence(now),
+        ...(asked ? [awaitingPersonSentence(asked, told)] : []),
+        // What was turned down is named in the outcome, with no order to act on.
+        ...(unapproved ? [] : [orderSentence(now)]),
         again
-          ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
+          ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${nearWords(again.orderAgainBefore, told)}.`
           : outcome
-            ? `${run?.held && soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
-            : !open
-              ? ''
-              : run
-                ? `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
-                : "This agent isn't seeing that order through, so this is only where it stands.",
-        link ? `Anyone can check the commitment at ${link}` : '',
+            ? `${run?.held && soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome, told)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
+            : seesOn,
+        checkAt,
+        // A name another business wrote stands in what was turned down.
+        ...(unapproved ? told.words() : []),
       ]
         .filter(Boolean)
         .join(' '),
@@ -2313,6 +2408,19 @@ export function mcpAgentOn(host: McpHost) {
   const threadTools = threadMoveTools(services, {
     readOffer: readSharedOffer,
     askLead,
+    telling,
+    bookedChat: async (order, rest) => {
+      const told = await telling()
+      const terms = bargainReceipt(order, told.now)
+      const receipt = threadReceipt(order)
+      const agent = await loadAgentItem(store)
+      if (!terms || !receipt || !agent) return null
+      const { base } = order.thread
+      const { supplier } = base
+      const { agentKey } = agent.mandate.message
+      const listed = serviceOfferQuote(base, terms.quantity).total
+      return orderChat({ order, terms, receipt, supplier, agentKey, listed, told, rest }).text
+    },
     wait: options.orderWait ?? ORDER_WAIT_MS,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
   })
@@ -2404,6 +2512,7 @@ export function mcpAgentOn(host: McpHost) {
     testBusinesses: () => sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
     now: clock,
     askLead,
+    telling,
   })
   // A want's tender orders under its award through `order_award`, so one run sees each order through.
   const wantTender = wantTenderTool({
@@ -2592,7 +2701,8 @@ export function mcpAgentOn(host: McpHost) {
           const { name } = await namerFrom(() =>
             sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
           )
-          return await alreadyBoughtAnswer(error, clock(), name, async (at) => {
+          const refusedToo = await turnedDownBefore(error.earlier.ask)
+          return await alreadyBoughtAnswer(error, clock(), name, refusedToo, async (at) => {
             if (at.kind === 'thread') return threadTools.negotiate({ order: at.orderId })
             if (at.kind === 'service') return order({ order: at.orderId })
             const held = await carryHeld(at.orderId)

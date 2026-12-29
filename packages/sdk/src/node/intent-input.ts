@@ -106,6 +106,8 @@ export async function alreadyBoughtAnswer(
   error: AlreadyBought,
   now: bigint,
   sellerName: BusinessNamer,
+  /** What to say of the same thing turned down lately, or null for nothing. */
+  turnedDown: string | null,
   carryOn: (order: NonNullable<EarlierPurchase['order']>) => Promise<ToolAnswer>,
 ): Promise<ToolAnswer> {
   const { earlier, another } = error
@@ -114,7 +116,7 @@ export async function alreadyBoughtAnswer(
   if (!carriesOn(earlier)) {
     const how = another && `make the same call within ten minutes with another set to ${another}.`
     return {
-      text: `${said} ${anotherSentence(earlier, how)}`,
+      text: [said, turnedDown, anotherSentence(earlier, how)].filter(Boolean).join(' '),
       structured: { status: 'already_bought', ...facts },
       isError: false,
     }

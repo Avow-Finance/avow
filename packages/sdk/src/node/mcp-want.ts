@@ -26,7 +26,8 @@ import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { INTENT_PROPERTIES, type NamedIntent } from './intent-input.js'
 import type { heldBookings } from './mcp-held.js'
 import { refusedAnswer } from './next-step.js'
-import { awaitingPersonSentence, orderSentence, personFacts } from './services.js'
+import { awaitingPersonSentence, personFacts, type Telling } from './person-words.js'
+import { orderSentence } from './services.js'
 import { refused as threadRefused } from './thread-tools.js'
 import type { ToolAnswer } from './tool-answer.js'
 import {
@@ -155,6 +156,8 @@ export function wantBooking(o: {
   seeThread: (orderId: string) => Promise<void>
   /** How an answer about a booking just put to a person opens, with its link. */
   askLead: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
+  /** What the sellers are called and the time where the person is. */
+  telling: () => Promise<Telling>
   pollEvery?: number
   /** How long a want waits on a bargain before it answers, in milliseconds. */
   wantBargainWait?: number
@@ -274,6 +277,12 @@ export function wantBooking(o: {
       structured: wantFacts(choice, now, at),
       isError: false,
     }
+  }
+
+  /** As `telling`, in the time zone the want's person named where they named one. */
+  async function tellingFor({ offsetMinutes }: Want): Promise<Telling> {
+    const told = await o.telling()
+    return offsetMinutes === undefined ? told : { ...told, offsetAt: () => offsetMinutes }
   }
 
   /** How long `want` waits on a bargain before it answers with where the thread stands. */
@@ -397,7 +406,7 @@ export function wantBooking(o: {
           `${lead}\n\n`,
           bargainStartWords(choice, read),
           ...bargainingLines(choice, order, read),
-          awaitingPersonSentence(waiting),
+          awaitingPersonSentence(waiting, await tellingFor(read)),
           `Call negotiate with order ${id} to read where it got to.`,
         ].join(' '),
         structured: {
@@ -483,9 +492,12 @@ export function wantBooking(o: {
       }
     }
     const told = await o.order({ order: orderId })
+    const next = 'For something new, call want with every field.'
+    // A booking's lines for the person come first, and the model hears the rest after them.
+    const booked = told.structured.acceptance !== undefined
     return {
       ...told,
-      text: `${lead} ${told.text} For something new, call want with every field.`,
+      text: booked ? `${told.text} ${lead} ${next}` : `${lead} ${told.text} ${next}`,
       structured: { ...told.structured, status: 'already_ordered', order: orderId },
     }
   }

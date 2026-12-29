@@ -39,7 +39,7 @@ import {
 import { dollarsOf, exactTime } from './booking-input.js'
 import { type BusinessNamer, namerFrom, type TestBusinesses } from './business-words.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
-import { askedLine, awaitingPersonSentence, personFacts } from './services.js'
+import { askedLine, awaitingPersonSentence, personFacts, type Telling } from './person-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -534,6 +534,8 @@ export interface AuctionToolDeps {
   now: () => bigint
   /** How an answer about a booking just put to a person opens, with its link. */
   askLead?: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
+  /** What the sellers are called and the time where the person is. */
+  telling?: () => Promise<Telling>
   /** How long `order_award` waits on its order before it answers, in milliseconds. */
   wait?: number
   pollEvery?: number
@@ -741,7 +743,7 @@ export function auctionTools(deps: AuctionToolDeps) {
         ? await deps.askLead(asked)
         : { lead: askedLine(asked), opened: false }
       return {
-        text: `${lead}\n\n${awaitingPersonSentence(asked)} Call order_award with the notice again to read where it got to.`,
+        text: `${lead}\n\n${awaitingPersonSentence(asked, await deps.telling?.())} Call order_award with the notice again to read where it got to.`,
         structured: {
           notice,
           status: 'ordering',

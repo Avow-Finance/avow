@@ -49,6 +49,7 @@ import { changeInputArgs } from './change-input.js'
 import { exactTimeIn } from './local-time.js'
 import { ANOTHER_FOLDER_AGENT } from './mcp-host.js'
 import { readSearchInput, SELLERS_NAMES } from './offer-search.js'
+import { unapprovedSentence } from './person-words.js'
 import {
   orderLink,
   orderReceipt,
@@ -57,7 +58,6 @@ import {
   outcomeSentence,
   SOLD_OUT_WHILE_DECIDING,
   soldOut,
-  unapprovedSentence,
 } from './services.js'
 import type { ToolAnswer } from './tool-answer.js'
 

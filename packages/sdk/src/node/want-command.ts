@@ -68,15 +68,9 @@ import { namerFrom } from './business-words.js'
 import { alreadyBoughtLines, carriesOn, type NamedIntent, takeIntentFlags } from './intent-input.js'
 import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
+import { askedLine, unapprovedSentence } from './person-words.js'
 import { fileStore } from './platform.js'
-import {
-  askedLine,
-  orderSentence,
-  outcomeSentence,
-  SOLD_OUT_WHILE_DECIDING,
-  soldOut,
-  unapprovedSentence,
-} from './services.js'
+import { orderSentence, outcomeSentence, SOLD_OUT_WHILE_DECIDING, soldOut } from './services.js'
 import { withCancelLine } from './set-up.js'
 import { COMMAND_MOVES } from './thread-commands.js'
 import { threadOutcomeSentence } from './thread-tools.js'

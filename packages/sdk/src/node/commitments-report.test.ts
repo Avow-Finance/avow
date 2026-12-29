@@ -27,7 +27,7 @@ const OPEN: Allowance = {
   dailyLeft: null,
   oneTimeLeft: null,
   period: null,
-  asksFirst: false,
+  asks: { approvalRule: { kind: 'never' } },
 }
 
 let made = 0
@@ -615,6 +615,28 @@ describe('a booking another key funded on the same lock', () => {
   })
 })
 
+describe('when it asks first', () => {
+  const held = (asks: Extract<Allowance, { at: 'open' }>['asks']) =>
+    answer([], { allowance: { ...OPEN, asks } }).answers.heldAndLeft
+  const above = (amount: number) => ({ kind: 'above', amount: dollars(amount) }) as const
+
+  it('names the amount in the mandate, and nothing when it never asks', () => {
+    expect(held({ approvalRule: above(30), approvalAbovePrice: dollars(30) })).toMatch(
+      / It asks you above \$30\.$/,
+    )
+    expect(held({ approvalRule: above(10), approvalAbovePrice: dollars(30) })).toContain(
+      'It asks you above $30, or when a booking holds more than $10.',
+    )
+    expect(held({ approvalRule: above(40) })).toContain(
+      'It asks you before a booking that holds more than $40.',
+    )
+    expect(held({ approvalRule: { kind: 'always' } })).toContain(
+      'It asks you before every booking.',
+    )
+    expect(held({ approvalRule: { kind: 'never' } })).not.toContain('asks you')
+  })
+})
+
 describe('the spoken part', () => {
   const words = (s: string) => s.split(/\s+/).length
   const ALLOWANCES: Allowance[] = [
@@ -622,7 +644,11 @@ describe('the spoken part', () => {
     {
       ...OPEN,
       period: { limit: 600, periodSeconds: 604_800n, committed: 380, from: 'avow' },
-      asksFirst: true,
+      // The longest thing it can say of asking, a price with a tighter reserve beside it.
+      asks: {
+        approvalRule: { kind: 'above', amount: 1_000_250_000n },
+        approvalAbovePrice: 1_200_750_000n,
+      },
     },
     {
       ...OPEN,
