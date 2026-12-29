@@ -31,6 +31,7 @@ export * from './job/customer.js'
 export * from './job/quote.js'
 export * from './lock.js'
 export * from './moderato.js'
+export * from './passkey-reserve.js'
 export * from './report.js'
 export {
   type AccountLock,
