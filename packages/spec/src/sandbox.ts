@@ -281,6 +281,15 @@ export const SANDBOX_PATHS = {
    */
   agentCount: '/v1/sandbox/agents/count',
   /**
+   * Where an agent reads whether a person has to be asked about a booking since the business bought
+   * the same item a moment ago or its person turned it down, as a `SameItemQuery` signed by its
+   * enrolled key. Avow answers with a `SameItemAnswer`, which gives a figure or a time only where all
+   * of it was the agent's own. An answer that asks counts toward the purchases an agent may open in
+   * an hour, and past that limit the read is refused as `purchase.limit_reached`, with status 429. Avow
+   * holds the reserve to the same rule whether or not the agent read it here.
+   */
+  sameItem: '/v1/sandbox/agents/same-item',
+  /**
    * Where a key that hands out a slice posts it, or a new version of it, as a signed `Slice`, with
    * a request the slice's issuer signs: the agent's key, or the key of a worker whose own slice is
    * live. Avow answers with the worker's slices as a `WorkerSlicesAnswer`. It takes a first

@@ -25,7 +25,30 @@ The two go together. The rule on the reserve has to ask above the same amount or
 
 Every limit is checked first. A booking over the most reserved, the price limit or the limit over a period is refused, no person is asked, and an approval never lifts any of them. A booking a person approved counts toward the limit over a period like any other, and Avow checks the limits again when the approval is used.
 
-The SDK and Avow's API ask, and no chain does. The same two hold the limit over a period, so if both failed, the limits left would be the ones the chain holds: the most reserved for one booking, the most held at once and the key's daily limit. An administrator picks those knowing that. A price is the one in the terms both sides signed. A booking split in two is two prices, each read alone, and the limit over a period is what holds them together.
+The SDK and Avow's API ask, and no chain does. The same two hold the limit over a period, so if both failed, the limits left would be the ones the chain holds: the most reserved for one booking, the most held at once and the key's daily limit. An administrator picks those knowing that. A price is the one in the terms both sides signed. A booking split in two is two prices, and [the same item, a moment ago](#the-same-item-a-moment-ago) says when the second one asks.
+
+### The same item, a moment ago
+
+An agent turned down at \$52.80 could book the same thing as two of \$26.40, each under a \$30 question. Two rules catch that, for a mandate that already asks a person about some bookings.
+
+- **It adds up.** For a mandate that asks above a price, Avow adds the new price to what any agent of the business booked of the same item from the same seller in the last hour with nobody asked. The administrator is asked when the sum is above the amount. A booking a person approved doesn't count, and neither does one that never became a commitment, by [the count a period uses](#what-each-booking-counts-toward).
+- **A no lasts a day.** For 24 hours after the administrator turns a booking down, every booking of the same item from the same seller is put to them, whatever its size and whichever agent makes it. A yes to one of those ends it. So does a new mandate, for the agent it's signed for.
+
+A mandate that asks "Never" still never asks. The rules only make a booking ask, and lift no limit.
+
+Two layers hold an agent to them, the SDK's check and Avow's API. No lock or keychain does, and a supplier's verifier can't tell, so it checks the rest of the mandate with `sameItem: 'not_read'`. `sameItemAsk` in `@avow-finance/spec` is the one rule both layers run. The SDK reads Avow's answer from the signed route at `SANDBOX_PATHS.sameItem` before it books, and Avow reads its own record again before it approves the reserve. The answer gives the sum, or the time of the no, only when all of it was that agent's own. An agent that joined a business for one booking hears no reason that rests on another agent's, since it reads only its own purchases, and its mandate puts every booking to a person anyway. Each answer that asks counts toward the 60 purchases an agent may open in an hour.
+
+The same item means the same seller and the same item name, whatever its spacing and capitals, as [buying once](/docs/reference/buying-once) compares it. These get past both rules:
+
+- the same thing from another seller
+- an offer its seller renamed, or sells by another unit
+- GPU time of another length
+- a job, which names no item
+- for the sum, an agent that waits out the hour
+
+The mandate's limit over a period is what caps those, so set one beside a price to ask above. A booking that relies on another commitment is never put to a person, so one of those the rules ask about is refused.
+
+An agent on 0.20 or 0.21 doesn't read this. Its own check passes, Avow refuses the reserve with `approval.human_required`, and the order ends with nothing reserved and nobody asked. Ordering again gets the same answer until the rule no longer asks. Update the agent to 0.22.0 or later, which asks its person. A deployment holds the rules once it serves the route. Testnet doesn't yet.
 
 Leave room for the question to reach a person. With \$400 as `priceCapPerCommitment` too, a dearer booking is refused and nobody is asked. With \$400 as `capPerCommitment`, so is one whose supplier holds the whole price. A setup refuses a price to ask above that is as high as its price limit or its limit over a period, since it could never ask, and `neverAsksProblem` says why in a sentence a page can show.
 

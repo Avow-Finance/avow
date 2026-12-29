@@ -65,6 +65,7 @@ const input = (mandate: Mandate, committedInPeriod: MandateCheckInput['committed
   token: TOKEN,
   openReserves: 0n,
   committedInPeriod,
+  sameItem: 'not_read' as const,
   beganAsBudget: false,
   revoked: false,
   now: NOW,

@@ -1,5 +1,6 @@
 import {
   type AuctionAward,
+  asksAPerson,
   bookingRequestMismatch,
   type CommitmentReference,
   canonicalJson,
@@ -1908,9 +1909,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         { ...signed, ...(humanApproval ? { humanApproval } : {}) },
         acting,
       )
-      // Every limit passed, and the mandate hands this one booking to a person.
+      // Every limit passed, and the mandate hands this one booking to a person. Avow can be the first
+      // to say so, for the same item another agent bought or was refused a moment ago.
       const handed =
-        !result.ok && result.reason === 'approval.human_required' && result.layer === 'sdk'
+        !result.ok &&
+        result.reason === 'approval.human_required' &&
+        (result.layer === 'sdk' || asksAPerson((await acting).current.proof.message))
       if (handed && !humanApproval) {
         const refused = await asks.ask(signed, acting)
         if (refused) return refused
@@ -1995,6 +1999,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           (r) => r.commitmentId.toLowerCase() === commitmentId.toLowerCase(),
         )?.orderId ?? null,
       claimOf: (requestId) => heldWantClaim(store, requestId),
+      sameItem: context.sameItem,
       buy,
       now: systemClock,
     })

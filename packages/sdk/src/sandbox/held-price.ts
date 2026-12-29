@@ -31,6 +31,7 @@ import {
   type RequestContext,
   readOwnRequest,
 } from './requests.js'
+import type { SameItemReader } from './same-item.js'
 import type { ServiceBuyOutcome, ServiceBuyStep } from './services.js'
 import { type SandboxStore, whileSending } from './store.js'
 
@@ -83,6 +84,8 @@ export interface HeldPriceDeps {
       | { resume: string }
     ) & { humanApproval?: Signed<HumanApproval> } & Seeing,
   ): Promise<ServiceBuyOutcome>
+  /** Why the same item asks about bookings, as Avow last answered. */
+  sameItem: Pick<SameItemReader, 'explained' | 'decided'>
   now(): bigint
 }
 
@@ -226,7 +229,7 @@ export function heldPrices(deps: HeldPriceDeps) {
       ])
       await deps.intents.waitsOn(commitmentId, requestId)
       await o.claim?.asked(requestId)
-      return waits
+      return deps.sameItem.explained(waits)
     }).catch(async (error: unknown) => {
       await letGo(askId)
       throw error
@@ -270,12 +273,14 @@ export function heldPrices(deps: HeldPriceDeps) {
     const kept = await heldBooking(store, requestId)
     if (!kept) throw new Error(`This folder keeps no booking at a held price for ${requestId}.`)
     if (kept.ended) throw await orderedBefore(kept)
-    let asked = await readOwnRequest(asking, requestId)
+    const read = async () => deps.sameItem.explained(await readOwnRequest(asking, requestId))
+    let asked = await read()
     if (asked.request.status.state === 'waiting') see.onStep?.({ step: 'asked', asked })
     while (asked.request.status.state === 'waiting') {
       await pause(see.pollEvery ?? 3000, see.signal)
-      asked = await readOwnRequest(asking, requestId)
+      asked = await read()
     }
+    deps.sameItem.decided()
     const { request } = asked
     const forget = () => changeHeld(store, (all) => all.filter((b) => b.requestId !== requestId))
     const { hash } = (await deps.acting()).current

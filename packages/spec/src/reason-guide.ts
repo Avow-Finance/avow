@@ -584,8 +584,8 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'approval.human_required': {
     area: 'mandate',
     happened:
-      "The mandate hands this booking to the business's administrator, for its price or its reserve, so the agent can't fund it by itself.",
-    next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. For an order of a service, `order`, `want` and `negotiate` ask about the one booking the seller's agent quoted and book it once they approve. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms.",
+      "The mandate hands this booking to the business's administrator, so the agent can't fund it by itself. Its price or its reserve is above the amount the mandate asks about, or the same item was booked or turned down a moment ago.",
+    next: "For a GPU booking, `confirm_booking` asks the administrator about this one booking and funds it once they approve. For an order of a service, `order`, `want` and `negotiate` ask about the one booking the seller's agent quoted and book it once they approve. A selling agent whose mandate hands a sale to a person asks with `request_sale_approval`, which `sell` and `listen` do by themselves for a sale on the offer's listed terms. When Avow refuses a reserve with this and nobody was asked, tell your person, and update the agent to 0.22.0 or later. Sending the order again changes nothing.",
   },
   'approval.human_invalid': {
     area: 'mandate',

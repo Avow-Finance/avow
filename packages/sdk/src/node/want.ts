@@ -49,7 +49,7 @@ import { changeInputArgs } from './change-input.js'
 import { exactTimeIn } from './local-time.js'
 import { ANOTHER_FOLDER_AGENT } from './mcp-host.js'
 import { readSearchInput, SELLERS_NAMES } from './offer-search.js'
-import { unapprovedSentence } from './person-words.js'
+import { type Telling, unapprovedSentence } from './person-words.js'
 import {
   orderLink,
   orderReceipt,
@@ -744,10 +744,11 @@ export function wantRefusal(outcome: Exclude<WantOutcome, { kind: 'bargained' }>
 export function unfundedLines(
   choice: Extract<WantChoice, { kind: 'book' }>,
   outcome: ServiceBuyOutcome,
+  told?: Telling,
 ): string[] {
   return [
     `Ordered ${units(choice.terms.subject.quantity)} of ${quotedText(choice.candidate.version.item.name)} from ${sellerWords(choice.candidate)}.`,
-    outcomeSentence(outcome),
+    outcomeSentence(outcome, told),
   ]
 }
 
@@ -852,8 +853,9 @@ export function wantOutcomeLines(
   outcome: Exclude<WantOutcome, { kind: 'bargained' }>,
   want: Want,
   now: bigint,
+  told?: Telling,
 ): string[] {
-  if (outcome.kind === 'unapproved') return [unapprovedSentence(outcome.asked)]
+  if (outcome.kind === 'unapproved') return [unapprovedSentence(outcome.asked, told)]
   if (outcome.kind !== 'booked') {
     return [...sellerLines(outcome), ...unsentLines(outcome, want)]
   }
@@ -861,7 +863,7 @@ export function wantOutcomeLines(
   if (outcome.approved && soldOut(outcome.outcome)) return [SOLD_OUT_WHILE_DECIDING]
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
-    : unfundedLines(choice, outcome.outcome)
+    : unfundedLines(choice, outcome.outcome, told)
 }
 
 /** A fit as an answer's JSON carries it, priced at its listing. */

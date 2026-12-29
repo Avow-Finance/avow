@@ -1,5 +1,6 @@
 import {
   API_PATHS,
+  type ApprovalRule,
   bookingApprovalExpiry,
   bookingApprovalOf,
   computeOfferTerms,
@@ -10,6 +11,7 @@ import {
   parseApprovalAsk,
   parseApprovalRequest,
   SANDBOX_PATHS,
+  type SameItemAsk,
   SUPPLIER_ADAPTER_PATHS,
   termsAgreementTypedData,
   termsPrice,
@@ -86,6 +88,10 @@ function world() {
     mandate: `0x${'33'.repeat(32)}` as Hex,
   }
   /** The commitments Avow counts toward the week, or null where it serves no count. */
+  /** Why Avow says the same item asks, or undefined where it serves no such route. */
+  const same = { asks: undefined as SameItemAsk | null | undefined, reads: 0 }
+  /** Why Avow refuses each reserve. */
+  const refuses = { reason: 'approval.human_invalid' }
   const counts = { held: null as string[] | null, asked: [] as (string | undefined)[] }
   let kept: Record<string, unknown> | null = null as Record<string, unknown> | null
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -99,6 +105,10 @@ function world() {
       return chain.served
         ? json(chain.served)
         : json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    }
+    if (url.pathname === SANDBOX_PATHS.sameItem && same.asks !== undefined) {
+      same.reads++
+      return json(toWire({ mandateHash: seen.mandate, asks: same.asks }))
     }
     if (url.pathname === SANDBOX_PATHS.agentCount && counts.held) {
       counts.asked.push(body.excluding)
@@ -129,7 +139,7 @@ function world() {
     }
     if (url.pathname === API_PATHS.reserveApprovals) {
       seen.reserves.push(body)
-      return json({ ok: false, decisionId: 'dec_1', reason: 'approval.human_invalid' })
+      return json({ ok: false, decisionId: 'dec_1', reason: refuses.reason })
     }
     if (url.pathname === SANDBOX_PATHS.approvalRequests) {
       seen.asks.push(body)
@@ -171,17 +181,18 @@ function world() {
       }),
     }
   }
-  return { fetch, seen, approve, counts }
+  return { fetch, seen, approve, counts, same, refuses }
 }
 
 async function agentAsking(
   fetch: typeof globalThis.fetch,
   period?: { amount: bigint; period: bigint },
+  approvalRule: ApprovalRule = { kind: 'always' },
 ) {
   const { store, root } = await folderWithAgent('sandbox-buyer', {
     suppliers: [supplier.id],
     categories: ['compute'],
-    approvalRule: { kind: 'always' },
+    approvalRule,
     ...(period ? { period } : {}),
   })
   const item = await loadAgentItem(store)
@@ -225,6 +236,43 @@ describe('a booking the mandate hands to the administrator', () => {
     const item = await loadAgentItem(store)
     expect(item?.agentKey).toMatch(/^0x[0-9a-f]{64}$/)
     expect(text).not.toContain(item?.agentKey.toLowerCase().slice(2))
+  })
+
+  it('asks about a GPU booking its price would let through when the same item says to', async () => {
+    const big = { kind: 'above', amount: terms.backing.amount } as const
+    const early = world()
+    early.same.asks = { because: 'turned_down', at: NOW }
+    const first = await agentAsking(early.fetch, undefined, big)
+    await expect(first.agent.bookTerms({ supplier: supplier.id, terms })).rejects.toMatchObject({
+      asked: { because: { because: 'turned_down', at: NOW } },
+    })
+    expect(early.seen.reserves).toHaveLength(0)
+    expect(early.same.reads).toBe(1)
+
+    // Avow can be the first to say it, and then nothing it refused is what they're asked about.
+    const late = world()
+    late.refuses.reason = 'approval.human_required'
+    const second = await agentAsking(late.fetch, undefined, big)
+    late.seen.mandate = second.agent.mandateHash
+    const booked = second.agent.bookTerms({ supplier: supplier.id, terms })
+    await expect(booked).rejects.toBeInstanceOf(AwaitingAdministrator)
+    expect(late.seen.asks).toHaveLength(1)
+    const { commitmentId } = (late.seen.asks[0] as { terms: { commitmentId: string } }).terms
+    const refused = late.seen.reserves[0] as { request: { commitmentId: string } }
+    expect(commitmentId).not.toBe(refused.request.commitmentId)
+    late.approve()
+    late.refuses.reason = 'approval.human_invalid'
+    await expect(second.agent.confirmBooking(REQUEST)).rejects.toMatchObject({ layer: 'avow' })
+    expect(late.seen.reserves).toHaveLength(2)
+
+    // A mandate that never asks hears Avow's refusal and asks nobody.
+    const never = world()
+    never.refuses.reason = 'approval.human_required'
+    const third = await agentAsking(never.fetch, undefined, { kind: 'never' })
+    await expect(third.agent.bookTerms({ supplier: supplier.id, terms })).rejects.toMatchObject({
+      code: 'approval.human_required',
+    })
+    expect(never.seen.asks).toHaveLength(0)
   })
 
   it('funds nothing while the request waits, or for a request this folder holds no booking for', async () => {

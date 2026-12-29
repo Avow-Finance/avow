@@ -257,6 +257,7 @@ export function setupBudgetPreview(i: SetupBudgetPreviewInput): SetupBudgetCase[
       token: i.token,
       openReserves,
       committedInPeriod: committed,
+      sameItem: 'not_read',
       beganAsBudget: isSetupBudgetMandate(mandate),
       revoked: false,
       now: i.now,

@@ -192,6 +192,7 @@ export function mandateDeps(o: {
         token: TOKEN,
         openReserves: o.open,
         committedInPeriod: m.pricePeriodLimit ? committed : 'not_counted',
+        sameItem: 'not_read',
         beganAsBudget: false,
         revoked: false,
         now: builtAt,

@@ -12,6 +12,7 @@ import {
   parseOfferSearch,
   parseServiceOrder,
   SANDBOX_PATHS,
+  type SameItemAsk,
   SERVICE_CATEGORY,
   type SellerMandate,
   type ServiceOfferVersion,
@@ -135,6 +136,8 @@ export async function askingFolder(
     /** The firm quote asks sent, the ones withdrawn, and the orders. */
     holds: [] as Record<string, unknown>[],
     letGo: [] as string[],
+    /** What the agent asked about the same item. */
+    sameItem: [] as Record<string, unknown>[],
     orders: [] as Record<string, unknown>[],
     /** The header each read of the seller's firm quote inbox said it reads a buyer's business with. */
     inboxReads: [] as (string | null)[],
@@ -161,6 +164,8 @@ export async function askingFolder(
     reportsLate: false,
     /** Whether Avow finds a reserve on the lock to take a report of. */
     finds: true,
+    /** What Avow answers about the same item, or undefined where it serves no such route. */
+    sameItem: undefined as SameItemAsk | null | undefined,
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
     reserve: 'lands' as 'lands' | 'on_its_way' | 'human_required' | 'unread' | 'too_late',
   }
@@ -299,6 +304,10 @@ export async function askingFolder(
       quote = body
       status = 'quoted'
       return json(order())
+    }
+    if (path === SANDBOX_PATHS.sameItem && avow.sameItem !== undefined) {
+      seen.sameItem.push(body)
+      return json(wire({ mandateHash: item.mandateHash, asks: avow.sameItem }))
     }
     if (path === API_PATHS.reserveApprovals) {
       seen.reserves.push(body)

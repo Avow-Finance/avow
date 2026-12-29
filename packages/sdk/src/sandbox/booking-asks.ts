@@ -55,7 +55,10 @@ export interface AskSeeing {
 }
 
 export function bookingAsks(o: {
-  context: Pick<MailboxContext, 'agentKey' | 'deployment' | 'send' | 'prepareQuote' | 'acting'>
+  context: Pick<
+    MailboxContext,
+    'agentKey' | 'deployment' | 'send' | 'prepareQuote' | 'acting' | 'sameItem'
+  >
   store: SandboxStore
   domain: AvowDomain
   now: () => bigint
@@ -110,12 +113,15 @@ export function bookingAsks(o: {
   async function decided(commitmentId: Hex, see: AskSeeing): Promise<Decided | null> {
     const id = await requestOf(commitmentId)
     if (id === null) return null
-    let asked = await readOwnRequest(asking, id)
+    const read = async () => context.sameItem.explained(await readOwnRequest(asking, id))
+    let asked = await read()
     if (asked.request.status.state === 'waiting') see.onAsked?.(asked)
     while (asked.request.status.state === 'waiting') {
       await pause(see.pollEvery ?? 3000, see.signal)
-      asked = await readOwnRequest(asking, id)
+      asked = await read()
     }
+    // A yes or a no changes what the same item asks, so the next check reads it afresh.
+    context.sameItem.decided()
     const { request } = asked
     if (request.status.state === 'approved') {
       const { hash } = (await context.acting()).current

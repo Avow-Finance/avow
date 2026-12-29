@@ -159,6 +159,8 @@ export function createParentSigner(deps: ParentSignerDeps) {
       openReserves: held.openReserves,
       approvedWithin: held.approvedWithin,
       committedInPeriod: held.committedInPeriod,
+      // Avow reads the same item when it approves the worker's reserve.
+      sameItem: 'not_read',
       beganAsBudget: deps.beganAsBudget,
       revoked: false,
       now: deps.now(),

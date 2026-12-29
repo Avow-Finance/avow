@@ -4,6 +4,7 @@ import { type CommittedInPeriod, checkMandate, type MandateCheck } from './manda
 import { type NegotiationThread, proposalTerms, termsMovedFrom } from './negotiation.js'
 import type { TermsProfile } from './profiles.js'
 import type { RailToken } from './rail.js'
+import type { SameItemRead } from './same-item.js'
 import { checkSellerMandate, type SellerMandateCheckInput } from './seller-mandate-check.js'
 import {
   agreedVersion,
@@ -47,6 +48,8 @@ export interface BuyerMoveInput {
   openReserves: bigint
   /** What the agent's key committed within the mandate's period, as `checkMandate` reads it. */
   committedInPeriod: CommittedInPeriod
+  /** Whether the same item asks a person, as `checkMandate` reads it. */
+  sameItem: SameItemRead
   revoked: boolean
   now: bigint
   profile: TermsProfile
@@ -89,6 +92,7 @@ export function buyerMoveCheck(input: BuyerMoveInput): MandateCheck {
       token: input.token,
       openReserves: input.openReserves,
       committedInPeriod: input.committedInPeriod,
+      sameItem: input.sameItem,
       // A thread agrees a service's version 2 terms, which rely on no other commitment, so the rule
       // for a key that began under a weekly budget can't refuse them here.
       beganAsBudget: false,

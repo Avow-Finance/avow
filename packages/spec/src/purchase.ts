@@ -6,7 +6,8 @@ import { businessIdJson, bytes32, u64 } from './json-fields.js'
 import { SERVICE, SERVICE_NAME_MAX, SERVICE_QUANTITY_MAX } from './service.js'
 import type { SetupAsked } from './setup-asked.js'
 import type { SetupBooking } from './setup-booking.js'
-import type { SectionDisclosure } from './terms.js'
+import type { AnyTerms, SectionDisclosure } from './terms.js'
+import type { ChainedTerms } from './types.js'
 import { type Parsed, parseSectionDisclosure } from './wire.js'
 
 /**
@@ -96,6 +97,19 @@ export const gpuGoods = (
   quantity: s.resource.count,
 })
 
+/** What's bought, or null for terms that name no item, such as a job's. */
+export function goodsOf(
+  supplier: string,
+  terms: AnyTerms | ChainedTerms,
+): { supplier: string; item: string; quantity: number } | null {
+  if (!('template' in terms)) return null
+  if (terms.template === SERVICE) {
+    const { item, quantity } = terms.subject
+    return { supplier, item: item.name, quantity }
+  }
+  return terms.template === GPU_RESERVATION ? gpuGoods(supplier, terms) : null
+}
+
 /**
  * What a booking a setup proposed buys, as the ask its agent would open a purchase with, or null for
  * a booking whose goods can't be told. Avow compares it with what a business bought already before
@@ -107,21 +121,14 @@ export function setupPurchaseAsk(
   asked: Pick<SetupAsked, 'what' | 'words'> | undefined,
 ): PurchaseAsk | null {
   const { supplier, terms } = booking
-  const said = { words: asked?.what ?? null, asked: purchaseTextKey(asked?.words ?? null) }
-  switch (terms.template) {
-    case SERVICE: {
-      const { item, quantity } = terms.subject
-      return { ...said, supplier, item: item.name, quantity, startsAt: null, place: null }
-    }
-    case GPU_RESERVATION:
-      return {
-        ...said,
-        ...gpuGoods(supplier, terms),
-        startsAt: terms.subject.windowStart,
-        place: null,
-      }
-    default:
-      return null
+  const goods = goodsOf(supplier, terms)
+  if (goods === null) return null
+  return {
+    words: asked?.what ?? null,
+    asked: purchaseTextKey(asked?.words ?? null),
+    ...goods,
+    startsAt: terms.template === GPU_RESERVATION ? terms.subject.windowStart : null,
+    place: null,
   }
 }
 

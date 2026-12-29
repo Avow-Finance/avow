@@ -7,6 +7,7 @@ import { bargainSentences, bargainSteps, type WantBargainOutcome } from '../sand
 import { bookedChat } from './booked-chat.js'
 import { acceptanceAt, type BookedHead, bookedHeadLines } from './booked-report.js'
 import { STRANGERS_WORDS } from './offer-search.js'
+import type { Telling } from './person-words.js'
 import { threadReceipt } from './services.js'
 import { HISTORY_STAYS, stands, threadOutcomeSentence } from './thread-tools.js'
 import {
@@ -93,6 +94,7 @@ export function bargainedLines(
   outcome: WantBargainOutcome,
   want: Want,
   now: bigint,
+  told?: Telling,
 ): string[] {
   const { order } = outcome
   const moves = bargainMoveWords(choice, order, want)
@@ -101,7 +103,7 @@ export function bargainedLines(
   if (!r || !head) {
     return [
       ...moves,
-      threadOutcomeSentence(outcome),
+      threadOutcomeSentence(outcome, undefined, told),
       ...passedOverWords(choice.passedOver),
       ...rankedWords(choice.picked),
       STRANGERS_WORDS,

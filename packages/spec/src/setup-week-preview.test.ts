@@ -278,6 +278,7 @@ describe("a budget's cases", () => {
         token: TOKEN,
         openReserves,
         committedInPeriod: dollars(192),
+        sameItem: 'not_read' as const,
         beganAsBudget: true,
         revoked: false,
         now: NOW,
