@@ -36,6 +36,7 @@ import {
   type MandateChangeTerms,
   type MandateProof,
   oneTimeLimitOf,
+  PASSKEY_FUNDING_KEY,
   type PricePeriodLimit,
   type PurchaseAsk,
   purchaseIdOf,
@@ -64,6 +65,7 @@ import {
   toTokenUnits,
 } from '@avow-finance/spec'
 import {
+  type LockedBacking,
   readAgentKey,
   readBacking,
   verifyCommitmentReference,
@@ -1540,6 +1542,12 @@ function booker(m: {
     },
 
     async commitments() {
+      // A booking its person's passkey funded names no agent's key on the lock. It names the mandate
+      // it was agreed under, and each mandate is one agent's alone.
+      const isOwn = (b: LockedBacking, mandateHash: Hex) =>
+        isAddressEqual(b.fundingKey, m.agentKey.accessKeyAddress) ||
+        (isAddressEqual(b.fundingKey, PASSKEY_FUNDING_KEY) &&
+          b.mandateHash.toLowerCase() === mandateHash.toLowerCase())
       const stored = onLock(await loadCommitments(m.store), here).commitments
       const { hash } = await current()
       const read = await Promise.all(
@@ -1550,7 +1558,7 @@ function booker(m: {
           return {
             c,
             backing,
-            mine: backing ? isAddressEqual(backing.fundingKey, m.agentKey.accessKeyAddress) : null,
+            mine: backing ? isOwn(backing, c.mandateHash) : null,
             cancellation: backing ? cancellationStanding(backing, systemClock()) : null,
           }
         }),
@@ -1572,7 +1580,11 @@ function booker(m: {
           madeAt: c.madeAt,
           state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
           mine,
-          fundedBy: backing ? backing.fundingKey : null,
+          // The passkey's own reserve names no agent, so there's none to point at.
+          fundedBy:
+            backing && !isAddressEqual(backing.fundingKey, PASSKEY_FUNDING_KEY)
+              ? backing.fundingKey
+              : null,
           reported: backing === undefined ? null : (backing?.hasReport ?? false),
           held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
           acceptBy: backing ? backing.acceptBy : null,
