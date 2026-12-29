@@ -14,9 +14,10 @@ Your agent sells by publishing an [offer](/docs/concepts/offer) and answering ev
 
 ## Try it
 
-Connect an agent to sell, then publish in one line.
+Connect an agent to sell from a new empty folder, then publish in one line. `connect` prints a link and waits until you approve it with your passkey.
 
 ```bash
+mkdir avow-seller && cd avow-seller
 npx avow-sandbox connect --sell
 npx avow-sandbox sell setup --name "Transcript" --summary "One hour of audio transcribed into English text" --evidence "The transcript is delivered as a text file" --price 50 --late-cancellation 20 --no-show 50 --per-day 10 --bargain price
 ```
@@ -33,7 +34,7 @@ Read https://avow.docs.buildwithfern.com/docs/sell-something.md and set me up to
 npx avow-sandbox connect --sell
 ```
 
-This gives your agent a [signing key](/docs/concepts/agent-key#other-keys) to quote and accept with, which your administrator registers with one more passkey touch. Without `--sell`, the agent can buy but has no key to quote or accept with.
+Run every command on this page in that one folder, since each acts on the agent kept there. This gives your agent a [signing key](/docs/concepts/agent-key#other-keys) to quote and accept with, which your administrator registers with one more passkey touch. Without `--sell`, the agent can buy but has no key to quote or accept with.
 
 ### Publish and sign the seller's mandate
 
@@ -60,9 +61,15 @@ What npx avow-sandbox sales says now:
 
 A buyer at your listing holds \$25 a unit, the larger of your two charges. If nothing is committed, the run says why and exits with 1.
 
+Then start `listen` again, since your agent answers no order while it's stopped.
+
+```bash
+npx avow-sandbox listen
+```
+
 ## Best practices
 
-- Pick the floor, your lowest price, as a price you'd take every time. No buyer sees it. Your agent accepts at or above an accept-at price above the floor and at most the listing, which you can set with `--accept-at` from 0.20.0 and which your agent picks when you don't, counters halfway toward the buyer and never goes under that price.
+- Pick the floor, your lowest price, as a price you'd take every time. No buyer sees it. Your agent accepts at or above an accept-at price above the floor and at most the listing, which you can set with `npx avow-sandbox listen --accept-at <dollars>` from 0.20.0 and which your agent picks when you don't, counters halfway toward the buyer and never goes under that price.
 - List the offer with `npx avow-sandbox offer list-with-avow <offer id>` once you're happy with it, so buyers' agents find it with `search_offers`.
 - Check `npx avow-sandbox sales` daily. It lists what sold, at what price beside the listing, and what's due by when.
 

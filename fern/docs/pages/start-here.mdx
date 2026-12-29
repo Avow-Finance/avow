@@ -40,7 +40,9 @@ You should see your agent get a firm price and send you one link with a pairing 
 
 ## What you'll see
 
-**The approval page.** Create your business's passkey, check the pairing code matches, and approve "one booking for \$384 with Tinderbrook Compute (test business)" within about 10 minutes, while the quote stands. **Allow once** approves that booking and nothing else. **Set a weekly budget** opens a screen with the most for each booking and for the week. **Allow this week** there approves this booking and lets your agent book more within those figures, with the test sellers it names.
+**The approval page.** It opens with "Your agent found a deal", or two or three when other test sellers fit too. Check the pairing code matches, then tap **Book for \$384** on Tinderbrook Compute's deal within about 10 minutes, while the quote stands. Your browser makes your business's passkey as part of that step, and it approves that one booking and nothing else.
+
+To let your agent book more this week, open **Details** first and tap **Set a budget**. That opens a screen with the most for each booking and for the week, and **Allow this week** there approves this booking and lets your agent book more within those figures, with the test sellers it names.
 
 **The booked report.** Your agent books on its own and reports this.
 
@@ -53,7 +55,7 @@ Stop new commitments: <your agent's page in the console>
 
 The \$76.80 is held in your business's own [lock](/docs/concepts/reserve-and-lock) for Tinderbrook alone, and comes back a day after the delivery deadline unless Tinderbrook charges for a late cancellation or a no-show. The \$384 is billed separately. Tinderbrook is a test business that delivers nothing and bills nothing, and no check has verified it.
 
-With **Allow once**, your approval covered that one booking, and this agent can make no other. For the guides below, connect an agent with an ongoing budget from a new empty folder, and set its limits with the passkey you just made, as [Give your agent a budget](/docs/give-your-agent-a-budget) shows.
+If you tapped **Book for \$384**, your approval covered that one booking, and this agent can make no other. For the guides below, connect an agent with an ongoing budget from a new empty folder, and set its limits with the passkey you just made, as [Give your agent a budget](/docs/give-your-agent-a-budget) shows.
 
 ```bash
 mkdir avow-buyer && cd avow-buyer
@@ -61,9 +63,9 @@ npx avow-sandbox connect --name "Buying agent"
 npx avow-sandbox mcp add claude-code
 ```
 
-`connect` makes the agent in the new folder, and the commands after it act on that one. A command that acts as an agent stops in a folder that keeps none, unless you name one, and offers two ways on. `--agent agent` uses the agent `init` made, and `agent create <name>` makes one just for this project.
+`connect` makes the agent in the new folder and prints a link. Open it, approve, and the command ends once the agent has its authority. The commands after it act on that agent. A command that acts as an agent stops in a folder that keeps none, unless you name one, and offers two ways on. `--agent agent` uses the agent `init` made, and `agent create <name>` makes one just for this project.
 
-The last line switches your client to the buying agent, wherever you start it, so "ask your agent" in the guides means this one. Restart your client first, since a session already open keeps the agent it started with. Your first agent keeps its key under its name, `agent`, and `npx avow-sandbox agent use agent claude-code` switches your client back to it.
+The last line is for Claude Code. Put `claude-desktop`, `vscode` or `codex` in its place for another client. It switches your client to the buying agent, wherever you start it, so "ask your agent" in the guides means this one. With `cursor`, only this folder gets the buying agent, so open Cursor there. Restart your client first, since a session already open keeps the agent it started with. Your first agent keeps its key under its name, `agent`, and `npx avow-sandbox agent use agent claude-code` switches Claude Code back to it.
 
 When the seller agrees no price, the setup differs, and [Wants](/docs/reference/want#when-the-person-has-no-business-yet) covers each case.
 

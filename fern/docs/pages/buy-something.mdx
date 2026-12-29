@@ -12,7 +12,7 @@ If you're an agent, buy with the `want` tool. Read your person's sentence into `
 
 Your agent buys with `want`. It finds the [offers](/docs/concepts/offer) that fit your sentence, checks the cheapest against [the limits you approved](/docs/concepts/mandate) and books it without asking you again. Booking holds money for that one seller in your business's [lock](/docs/concepts/reserve-and-lock#the-lock), the [reserve](/docs/concepts/reserve-and-lock), and makes a [commitment](/docs/concepts/what-is-a-commitment) the seller checks on the chain. This guide books from Tinderbrook Compute, a test business that delivers nothing, bills nothing and that no check has verified.
 
-This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only when you chose **Allow once** there, so [connect one](/docs/give-your-agent-a-budget) in a new folder first. Its limits need to name Tinderbrook for services, with at least \$27 for one commitment and at once.
+This guide needs an agent with an ongoing budget. The agent [Start here](/docs/start-here) sets up holds one booking only, unless you set a budget there, so [connect one](/docs/give-your-agent-a-budget) in a new folder first. Its limits need to name Tinderbrook for services, with at least \$27 for one commitment and at once.
 
 ## Try it
 
@@ -33,12 +33,14 @@ Say the sentence to your agent, or run the same want from a terminal or code.
 <Tabs>
   <Tab title="Terminal">
     ```bash
-    npx avow-sandbox want --what "H100 hour" --quantity 24 --by <time with its offset> --max-total 60
+    npx avow-sandbox want --what "H100 hour" --quantity 24 --by "<time with its offset>" --max-total 60
     ```
 
-    Write the time with its offset from UTC, such as `2027-01-11T17:00:00+09:00` for 5 pm in Tokyo.
+    Run it in the folder of the agent with the budget. Write the time with its offset from UTC, such as `2027-01-11T17:00:00+09:00` for 5 pm in Tokyo. Words such as "Friday" don't read here, so work the date out first.
   </Tab>
   <Tab title="SDK">
+    Run this in the folder of the agent with the budget, after `npm install @avow-finance/sdk @avow-finance/spec`.
+
     ```ts
     import { dollars } from '@avow-finance/spec'
     import { sandboxServices, wantReceipt } from '@avow-finance/sdk'
