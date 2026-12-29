@@ -495,6 +495,19 @@ describe('the setup tools', () => {
     await expect(tools.call('setup_status', { wait_seconds: 51 })).rejects.toThrow('wait_seconds')
   })
 
+  it('says a setup joined a business its person has only where it did', () => {
+    const at = {
+      at: 'connected',
+      businessId: 'sandbox-acme',
+      agentId: 'agt_1',
+      expiry: NOW,
+    } as const
+    expect(setupAnswer(at).text).toMatch(/^Set up and connected to sandbox-acme/)
+    const joined = setupAnswer({ ...at, joined: true }).text
+    expect(joined).toMatch(/nothing was set up/)
+    expect(joined).not.toMatch(/Set up and connected/)
+  })
+
   it('tells the model to carry on once connected, within the limits its person signed', () => {
     const told = setupAnswer({
       at: 'connected',

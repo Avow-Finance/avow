@@ -146,7 +146,14 @@ export type SetupState =
       /** What came of withdrawing each firm quote the setup carried, once this server read it. */
       withdrawn?: WantWithdrawal[]
     }
-  | { at: 'connected'; businessId: string; agentId: string; expiry: number }
+  | {
+      at: 'connected'
+      businessId: string
+      agentId: string
+      expiry: number
+      /** True when this server saw the agent join a business its person already had. */
+      joined?: true
+    }
   /** `failed` when Avow failed the setup or it can never apply, rather than a cancel, decline or lapse. */
   | {
       at: 'ended'
@@ -284,7 +291,7 @@ export function setupAnswer(
       ])
     case 'connected':
       return answer(
-        `Set up and connected to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. ${carryOn(demoGpu)}`,
+        `${s.joined ? `Your person allowed the booking for a business they already have, so nothing was set up. This agent joined it for that one booking, connected` : 'Set up and connected'} to ${s.businessId} as ${s.agentId}, under a mandate that runs until ${when(s.expiry)} unless the business revokes it first. ${carryOn(demoGpu)}`,
       )
     case 'ended':
       // A cancel that worked, a decline or a lapse says where the setup stands, so it's no error.
@@ -333,6 +340,8 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
     const mine = runs
     /** Whether no later setup took this one's place, after which it says nothing of where things stand. */
     const current = () => mine === runs
+    /** Whether this setup joined a business its person already had. */
+    let joined = false
     return new Promise((resolve, reject) => {
       let answered = false
       const tell = (s: SetupState) => {
@@ -369,6 +378,8 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
             })
           } else if (e.type === 'executing' && latest?.at === 'waiting') {
             latest = { at: 'executing', requestId: latest.requestId }
+          } else if (e.type === 'active') {
+            joined = e.joined
           } else if (e.type === 'moved') {
             tell({
               at: 'moved',
@@ -387,6 +398,7 @@ export function mcpSetup(o: { store: SandboxStore; fetch?: typeof fetch; pollEve
             businessId: m.businessId,
             agentId: m.agentId,
             expiry: Number(m.expiry),
+            ...(joined ? { joined } : {}),
           })
         })
         .catch((error: unknown) => {

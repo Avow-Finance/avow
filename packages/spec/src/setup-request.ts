@@ -673,19 +673,31 @@ export const setupCountryProblem = (business: SetupDraftBusiness): SetupProblem 
  * `setupTermsProblem`, ceilings and all, beside the person's ask the agent proposed, which the
  * person can't change.
  */
-export function setupApprovedProblem(
-  proposed: Pick<
-    SetupTerms,
-    'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives' | 'readsMandateVersions'
-  >,
+export const setupApprovedProblem = (
+  proposed: ProposedChoices,
   approved: SetupApproved,
+  c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
+): SetupProblem | null =>
+  // The person's page can fill in or change the country, so it's held to the list here, before their
+  // passkey's approval of it is taken.
+  setupCountryProblem(approved.business) ?? setupChoicesProblem(proposed, approved, c)
+
+/** What a setup proposed that its person's choices are held to. */
+type ProposedChoices = Pick<
+  SetupTerms,
+  'buyer' | 'seller' | 'booking' | 'asked' | 'budget' | 'alternatives' | 'readsMandateVersions'
+>
+
+/**
+ * `setupApprovedProblem` for everything but the business, which a join reads for a business that
+ * exists already, since its name and country are Avow's own record.
+ */
+export function setupChoicesProblem(
+  proposed: ProposedChoices,
+  approved: Omit<SetupApproved, 'business'>,
   c: { agentKey: Address; now: bigint; ceilings: SetupCeilings },
 ): SetupProblem | null {
   const no = (detail: string): SetupProblem => ({ code: 'setup.approval_mismatch', detail })
-  // The person's page can fill in or change the country, so it's held to the list here, before their
-  // passkey's approval of it is taken.
-  const country = setupCountryProblem(approved.business)
-  if (country) return country
   if (approved.buyer !== null && proposed.buyer === null) {
     return no("The agent didn't propose a buyer's mandate")
   }

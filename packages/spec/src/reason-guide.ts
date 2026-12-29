@@ -137,7 +137,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'setup.business_exists': {
     area: 'setup',
     happened:
-      'The account already has a business, and a setup only ever makes a new one, so nothing was set up.',
+      'The account already has a business, and this approval only ever makes a new one, so nothing was set up.',
     next: 'Connect to the business that exists, with `connect` or `npx avow-sandbox connect`. Its administrator approves the agent.',
   },
   'setup.buyer_required': {
@@ -227,6 +227,30 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     happened:
       "The agent asked with an SDK that can't carry a setup on as connect, so the setup can't move to a business its person already has.",
     next: "Update the agent's SDK with `npx avow-sandbox@latest` and ask again, or the person creates a new business's passkey on the setup page.",
+  },
+  'setup.join_unavailable': {
+    area: 'setup',
+    happened:
+      "The setup can't join a business its person already has. Its agent asked with an earlier SDK, it sells or offers no booking, or the business's lock is from before guarded changes.",
+    next: 'The person signs in and adds the agent to their business instead, or updates the SDK with `npx avow-sandbox@latest` and asks again.',
+  },
+  'setup.join_short': {
+    area: 'setup',
+    happened:
+      "The business's account holds less than the booking's reserve, so the agent didn't join it and nothing was booked.",
+    next: 'The person tops up the business with test dollars in the console, then opens the link again and allows the booking.',
+  },
+  'setup.join_bought': {
+    area: 'setup',
+    happened:
+      "An agent of the business bought or asked for this, or something that may be the same, within the hour, and your person hadn't said to buy another, so nothing was booked.",
+    next: 'Ask your person to look at the setup page again. It shows what was bought and when, and they choose there whether to buy another.',
+  },
+  'setup.join_lapsed': {
+    area: 'setup',
+    happened:
+      "The approval ran out before its transaction reached the business's lock, so nothing was booked.",
+    next: 'Start the setup again and send your person the new link to allow.',
   },
   'setup.proof_replaced': {
     area: 'setup',
@@ -425,6 +449,11 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
     area: 'mandate',
     happened: 'Avow has no record of this business.',
     next: 'Check the business ID. For a new business, start a setup with `set_up_avow` or `npx avow-sandbox set-up`.',
+  },
+  'business.frozen': {
+    area: 'mandate',
+    happened: 'The business stopped all its agents, so none of them commits to anything.',
+    next: "An agent can't change this. Tell your person, whose administrator lifts it in the console.",
   },
   'administrator.no_authority': {
     area: 'mandate',

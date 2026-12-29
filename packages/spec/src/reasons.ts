@@ -200,6 +200,8 @@ export const REASON_CODES = {
   'sponsorship.budget_spent':
     "Paying for the transaction would take one of Avow's relay budgets past the gas it allows in 24 hours",
   'business.unknown': 'Avow has no record of this business',
+  'business.frozen':
+    "The business froze its agents, so Avow takes no enrollment, order, offer, bid, reserve or sponsored fee from them. Stop and tell your person. It ends when the business's administrator lifts the freeze with their passkey, and an agent whose key was revoked has to connect again with a new one",
   'supplier.unknown': 'Avow has no profile for this supplier',
   'supplier.mandate_unread':
     "Avow can't tell yet whether this supplier can read the buyer's mandate, so nothing was booked",
@@ -442,7 +444,7 @@ export const REASON_CODES = {
   'setup.budget_past_week':
     "The booking's reserve is released after a week, so a weekly budget can't carry it and the booking can be allowed once only",
   'setup.business_exists':
-    'The account already has a business, and a setup only ever makes a new one, so nothing was set up',
+    'The account already has a business, and this approval only ever makes a new one, so nothing was set up',
   'setup.buyer_required':
     "Avow doesn't take a setup without a buyer's mandate yet, so nothing was asked",
   'setup.approval_used':
@@ -491,6 +493,14 @@ export const REASON_CODES = {
     "The person added the agent to a business they already have, so the setup made nothing and the agent's key asks that business for authority instead",
   'setup.move_unavailable':
     "The agent asked with an SDK that can't carry a setup on as connect, so the setup can't move to a business its person already has. Create the business's passkey on the setup page, or update the agent's SDK and ask again",
+  'setup.join_unavailable':
+    "This setup can't join a business its person already has, since its agent asked with an earlier SDK, it sells or offers no booking, or the business's lock is from before guarded changes",
+  'setup.join_short':
+    "The business's account holds less than the booking's reserve, so the agent didn't join it and nothing was booked",
+  'setup.join_bought':
+    'An agent of the business bought or asked for this, or something that may be the same, within the hour, and the approval names no answer to that, so nothing was booked',
+  'setup.join_lapsed':
+    "The approval ran out before its transaction reached the business's lock, so the agent joined nothing and nothing was booked",
   'setup.proof_replaced':
     "The setup's transaction isn't the one named any more, since another replaced it first, so this changes nothing",
   'setup.proposal_refreshed':
