@@ -101,7 +101,7 @@ import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, processFetch, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
-import { saysRevoked } from './key-standing.js'
+import { saysRevoked, signsOnlyReader } from './key-standing.js'
 import {
   type LateCancellationSeen,
   lateCancellationSeen,
@@ -578,6 +578,11 @@ export interface SandboxAgent {
   /** The mandate the business's root key authorized for the agent. */
   readonly mandate: MandateProof
   readonly mandateHash: Hex
+  /**
+   * Whether the agent's key only signs, so it moves no money and its person's passkey funds each
+   * booking they approve. It throws when the chain couldn't say.
+   */
+  signsOnly(): Promise<boolean>
   /** The authority the agent has left, in dollars, as the lock counts it. */
   left(): Promise<number>
   /**
@@ -1120,9 +1125,16 @@ function booker(m: {
     }
   }
 
-  const dailyLeftUnder = (h: Held) =>
-    dailyLimitOf_(h) === null
-      ? Promise.resolve(null)
+  /**
+   * Whether the key only signs. A person's passkey then funds what it agrees, so the keychain's
+   * limits, which let the key move nothing, say nothing of what can be booked.
+   */
+  const readSignsOnly = signsOnlyReader(client, account, m.agentKey.accessKeyAddress)
+  const signsOnly = (h: Held) => readSignsOnly(h.mandate.message)
+
+  const dailyLeftUnder = async (h: Held) =>
+    dailyLimitOf_(h) === null || (await signsOnly(h))
+      ? null
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
 
   /**
@@ -1144,9 +1156,9 @@ function booker(m: {
    * limit, or null when the mandate sets the key no one-time limit. It never refills, so once a
    * booking spends it nothing more moves with this key.
    */
-  const oneTimeLeftUnder = (h: Held) =>
-    oneTimeLimitOf(h.mandate.message, deployment.token) === null
-      ? Promise.resolve(null)
+  const oneTimeLeftUnder = async (h: Held) =>
+    oneTimeLimitOf(h.mandate.message, deployment.token) === null || (await signsOnly(h))
+      ? null
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
   /** What's left of the key's one-time limit once each reserve on its way is counted, or null. */
   async function oneTimeLeftNow(): Promise<bigint | null> {
@@ -1478,6 +1490,7 @@ function booker(m: {
     get mandateHash() {
       return held.hash
     },
+    signsOnly: async () => signsOnly(await current()),
     left: async () => toDollars(await leftNow()),
     limits: async () => mandateLimitsOf((await current()).mandate.message),
     async askToRaise(raise) {

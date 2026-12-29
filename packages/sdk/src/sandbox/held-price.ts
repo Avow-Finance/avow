@@ -7,6 +7,7 @@ import {
   type HumanApproval,
   heldPriceLapse,
   type MandateChain,
+  passkeyFundedIn,
   proposedVersion,
   type QuotedBooking,
   SERVICE_CATEGORY,
@@ -19,6 +20,7 @@ import {
   termsHash,
 } from '@avow-finance/spec'
 import { type Hex, isAddressEqual, toHex } from 'viem'
+import { isUndecided } from './booking-asks.js'
 import { pause } from './connect.js'
 import type { FirmQuoteAsker } from './firm-quote-buying.js'
 import { changeHeld, type HeldBooking, heldBooking } from './held-bookings.js'
@@ -64,7 +66,9 @@ export interface HeldPriceDeps {
   asker: FirmQuoteAsker
   acting(): Promise<MandateChain>
   supplierProfile(businessId: string): Promise<SupplierProfile>
-  intents: Pick<IntentDesk, 'begin' | 'over' | 'waitsOn' | 'standing'>
+  intents: Pick<IntentDesk, 'begin' | 'over' | 'waitsOn' | 'standing' | 'idOf'>
+  /** Whether the agent's key only signs, so a person's passkey funds every booking it agrees. */
+  signsOnly(): Promise<boolean>
   /** The order this folder already sent for a commitment and still sees through, or null. */
   orderFor(commitmentId: Hex): Promise<string | null>
   /** The claim of a request's booking, which lets the kept want it's for go, if there's one. */
@@ -77,12 +81,13 @@ export interface HeldPriceDeps {
           quantity: number
           builtAt: bigint
           fixed: { commitmentId: Hex; salt: Hex }
-          purchase: string
+          purchase?: string
           chosen?: string
           claim?: OrderClaim
         }
       | { resume: string }
-    ) & { humanApproval?: Signed<HumanApproval> } & Seeing,
+    ) & { humanApproval?: Signed<HumanApproval> } & BuyingIntent &
+      Seeing,
   ): Promise<ServiceBuyOutcome>
   /** Why the same item asks about bookings, as Avow last answered. */
   sameItem: Pick<SameItemReader, 'explained' | 'decided'>
@@ -179,9 +184,14 @@ export function heldPrices(deps: HeldPriceDeps) {
   /**
    * Asks the seller to hold its price, then the administrator to approve that one booking, which the
    * folder keeps for `carryOn`. Null, having asked no person, when the seller holds none.
+   *
+   * An agent whose key only signs orders at that price first and asks with the agreement both sides
+   * signed, since the person's passkey funds the reserve as it approves and nothing could be signed
+   * after it. The seller's agreement then stands as long as its firm quote.
    */
   async function ask(o: HeldAsk, intent: BuyingIntent): Promise<AskedChange | null> {
     await o.claim?.check()
+    const signsOnly = await deps.signsOnly()
     const held = await hold(o)
     if (!held) return null
     const { booking, quote, askId } = held
@@ -190,6 +200,7 @@ export function heldPrices(deps: HeldPriceDeps) {
       await letGo(askId)
       throw error
     })
+    if (signsOnly) return askOnOrder(held, o, intent)
     // One send at a time from a folder, so the same ask made at once finds this one and stops.
     return whileSending(store, async () => {
       // The want can go while the seller answers, and then nobody is asked.
@@ -211,22 +222,7 @@ export function heldPrices(deps: HeldPriceDeps) {
         },
       )
       const requestId = waits.request.id
-      await changeHeld(store, (kept) => [
-        ...kept.filter((b) => b.lapsesAt + KEPT_PAST_LAPSE > deps.now()),
-        {
-          requestId,
-          askId,
-          offer: held.offer,
-          quantity: o.quantity,
-          builtAt: held.builtAt,
-          commitmentId,
-          salt: booking.salt,
-          purchaseId,
-          chosen: o.chosen ?? null,
-          lapsesAt: booking.agreementExpiry,
-          ended: false,
-        },
-      ])
+      await keepHeld({ held, o, requestId, purchaseId })
       await deps.intents.waitsOn(commitmentId, requestId)
       await o.claim?.asked(requestId)
       return deps.sameItem.explained(waits)
@@ -235,6 +231,72 @@ export function heldPrices(deps: HeldPriceDeps) {
       throw error
     })
   }
+
+  /**
+   * Orders the booking at the price its seller holds, and stops once the administrator was asked
+   * about the agreement both sides signed. The order stays kept, and `carryOn` sees it through. Null
+   * when the order ended before anyone was asked, as when the seller turned it down.
+   */
+  async function askOnOrder(
+    held: NonNullable<Awaited<ReturnType<typeof hold>>>,
+    o: HeldAsk,
+    intent: BuyingIntent,
+  ): Promise<AskedChange | null> {
+    const { commitmentId, salt } = held.booking
+    const stop = new AbortController()
+    let asked: AskedChange | null = null
+    try {
+      const outcome = await deps.buy({
+        ...intent,
+        offer: held.offer,
+        quantity: o.quantity,
+        builtAt: held.builtAt,
+        fixed: { commitmentId, salt },
+        ...(o.chosen === undefined ? {} : { chosen: o.chosen }),
+        ...(o.claim ? { claim: o.claim } : {}),
+        onStep: (step) => {
+          if (step.step !== 'asked') return
+          asked = step.asked
+          stop.abort()
+        },
+        signal: stop.signal,
+      })
+      // Decided or ended before this run heard it wait.
+      if (!asked && !outcome.ok && 'asked' in outcome) asked = outcome.asked ?? null
+    } catch (error) {
+      if (!asked) throw error
+    }
+    if (!asked) return null
+    const waits: AskedChange = asked
+    const purchaseId = await deps.intents.idOf(commitmentId)
+    if (purchaseId === null) throw new Error("The order's purchase isn't kept in this folder.")
+    await keepHeld({ held, o, requestId: waits.request.id, purchaseId })
+    return waits
+  }
+
+  /** Keeps the booking a request asks about, and lets go of any past its approval's lapse. */
+  const keepHeld = (k: {
+    held: NonNullable<Awaited<ReturnType<typeof hold>>>
+    o: HeldAsk
+    requestId: string
+    purchaseId: string
+  }) =>
+    changeHeld(store, (kept) => [
+      ...kept.filter((b) => b.lapsesAt + KEPT_PAST_LAPSE > deps.now()),
+      {
+        requestId: k.requestId,
+        askId: k.held.askId,
+        offer: k.held.offer,
+        quantity: k.o.quantity,
+        builtAt: k.held.builtAt,
+        commitmentId: k.held.booking.commitmentId,
+        salt: k.held.booking.salt,
+        purchaseId: k.purchaseId,
+        chosen: k.o.chosen ?? null,
+        lapsesAt: k.held.booking.agreementExpiry,
+        ended: false,
+      },
+    ])
 
   /** Asks as `ask` does and books it once they approve, or answers `no_hold`. */
   async function book(o: HeldAsk, intent: BuyingIntent, see: Seeing = {}): Promise<HeldBuy> {
@@ -276,7 +338,7 @@ export function heldPrices(deps: HeldPriceDeps) {
     const read = async () => deps.sameItem.explained(await readOwnRequest(asking, requestId))
     let asked = await read()
     if (asked.request.status.state === 'waiting') see.onStep?.({ step: 'asked', asked })
-    while (asked.request.status.state === 'waiting') {
+    while (isUndecided(asked.request)) {
       await pause(see.pollEvery ?? 3000, see.signal)
       asked = await read()
     }
@@ -315,6 +377,11 @@ export function heldPrices(deps: HeldPriceDeps) {
           }),
       ...seeing,
     })
+    // An order sent before the person was asked ends with their no, or with nobody's answer.
+    const unapproved = !outcome.ok && 'asked' in outcome ? outcome.asked : undefined
+    if (unapproved && passkeyFundedIn(request) === null && !covers) {
+      return { kind: 'unapproved', asked: unapproved }
+    }
     return { kind: 'ordered', asked, outcome }
   }
 
