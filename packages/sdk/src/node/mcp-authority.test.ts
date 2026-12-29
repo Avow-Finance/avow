@@ -7,7 +7,7 @@ import { folderWithAgent, json, wire } from '../test/agent-folder.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
-const keychain = vi.hoisted(() => ({ signsOnly: false }))
+const keychain = vi.hoisted(() => ({ signsOnly: false, down: false }))
 
 // The lock holds nothing under the agent's mandate, and its key can still move $1,000 today.
 vi.mock('../lock.js', async (original) => ({
@@ -21,7 +21,9 @@ vi.mock('../moderato.js', async (original) => ({
       call.functionName === 'getRemainingLimitWithPeriod'
         ? [keychain.signsOnly ? 0n : 1_000_000_000n, 0n]
         : call.functionName === 'getKey'
-          ? { enforceLimits: true, isRevoked: false }
+          ? keychain.down
+            ? Promise.reject(new Error('offline'))
+            : { enforceLimits: true, isRevoked: false }
           : call.functionName === 'getAllowedCalls'
             ? [true, keychain.signsOnly ? [] : [{ target: LOCK }]]
             : LOCK,
@@ -60,6 +62,17 @@ async function agentWith(
 }
 
 describe('what authority says of a key that only signs', () => {
+  it("never says how much the key moves when the chain can't say what it may do", async () => {
+    keychain.down = true
+    try {
+      const answer = await (await agentWith({ kind: 'always' })).call('authority', {})
+      expect(answer.isError).toBe(true)
+      expect(answer.text).not.toMatch(/Its key moves at most/)
+    } finally {
+      keychain.down = false
+    }
+  })
+
   it("says the person's passkey pays, and never that the key moves money", async () => {
     keychain.signsOnly = true
     try {

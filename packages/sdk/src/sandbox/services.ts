@@ -261,8 +261,8 @@ const HELD_QUOTE_VALIDITY = 540n
 
 /**
  * When the seller's agreement to an order quoted at `now` ends: in two minutes, or as late as its
- * firm quote for exactly this order still holds the price, which it signed already. It never
- * outlasts the order or `HELD_QUOTE_VALIDITY`.
+ * firm quote for exactly this order still holds the price, which it signed already. Past those two
+ * minutes it never outlasts the order or `HELD_QUOTE_VALIDITY`.
  */
 export function agreementEnd(now: bigint, orderEnds: bigint, priceHeldUntil: bigint | null) {
   const short = now + QUOTE_VALIDITY
@@ -1931,7 +1931,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       })
       // An ask an earlier run made is carried on, so nobody is asked twice about one booking.
       const earlier = o.humanApproval ? null : await asks.decided(commitmentId, o)
-      if (earlier && !earlier.humanApproval && !earlier.fundedIn) return unapproved(earlier.asked)
+      if (!signsOnly && earlier && !earlier.humanApproval && !earlier.fundedIn) {
+        return unapproved(earlier.asked)
+      }
       const humanApproval = o.humanApproval ?? earlier?.humanApproval
       let used = earlier?.used === true
       const signed = {
@@ -1949,7 +1951,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           decided = await asks.decided(commitmentId, o)
         }
         if (!decided) return { ok: false, reason: 'approval.human_required' }
-        if (!decided.fundedIn) return unapproved(decided.asked)
+        if (!decided.fundedIn) {
+          // Somebody else's transaction funds this reserve, so the request's word isn't enough to say
+          // nothing was reserved: the lock is read, and an approval the page got can still land.
+          if (await context.held(commitmentId)) return recorded(null)
+          const given = await intents.approvedAtAvow(commitmentId)
+          if (given === true && !(await intents.neverLands(commitmentId, acceptBy))) {
+            throw new PurchaseUnsettled(commitmentId)
+          }
+          return unapproved(decided.asked)
+        }
         // Avow says it read the reserve on the lock. The money is only said to be held once this
         // agent reads it there too, and a node that lags can take a few seconds to show it.
         for (let tries = 1; !(await context.held(commitmentId)); tries++) {

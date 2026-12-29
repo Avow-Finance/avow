@@ -663,6 +663,45 @@ describe('an order from a key that only signs', () => {
     expect(await w.buying.unfinished()).toEqual([])
   })
 
+  it.each(['declined', 'failed'] as const)(
+    'reads the lock before it says nothing was reserved, once the request %s',
+    async (state) => {
+      const w = await signsOnly()
+      const outcome = await w.buying.buy({
+        resume: w.orderId,
+        pollEvery: 1,
+        onStep: (s) => {
+          if (s.step !== 'asked') return
+          if (state === 'failed') w.passkeySends('failed')
+          else w.decide('declined')
+          chain.onLock = { state: 'reserved' }
+        },
+      })
+      expect(outcome.ok).toBe(true)
+      expect(w.seen.reports).toBe(1)
+    },
+  )
+
+  it('keeps an order Avow calls lapsed while the page can still fund it', async () => {
+    const w = await signsOnly()
+    const stop = new AbortController()
+    const stopped = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      signal: stop.signal,
+      onStep: (s) => s.step === 'asked' && stop.abort(new Error('Stopped')),
+    })
+    await expect(stopped).rejects.toThrow('Stopped')
+    w.lapse()
+    const outcome = await w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => s.step === 'asked' && w.passkeySends('active'),
+    })
+    expect(outcome.ok).toBe(true)
+    expect(w.seen.asks).toHaveLength(1)
+  })
+
   it('leaves an ordinary key that asks about every booking to fund its own', async () => {
     const w = await quotedOrder(undefined, 'always')
     const outcome = await w.buying.buy({

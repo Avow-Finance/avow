@@ -68,7 +68,7 @@ export const isUndecided = ({ status }: ApprovalRequest): boolean =>
 export function bookingAsks(o: {
   context: Pick<
     MailboxContext,
-    'agentKey' | 'deployment' | 'send' | 'prepareQuote' | 'acting' | 'sameItem'
+    'agentKey' | 'deployment' | 'send' | 'prepareQuote' | 'acting' | 'sameItem' | 'signsOnly'
   >
   store: SandboxStore
   domain: AvowDomain
@@ -152,13 +152,15 @@ export function bookingAsks(o: {
 
   /**
    * Whether Avow already approved a commitment's reserve on a person's approval of it, or null when
-   * nobody was asked about it.
+   * nobody was asked about it. Where a person's passkey funds the reserve, the page can hold Avow's
+   * approval while the request still waits, so only a request that was used says anything.
    */
   async function used(commitmentId: Hex): Promise<boolean | null> {
     const id = await requestOf(commitmentId)
     if (id === null) return null
     const { state } = (await readOwnRequest(asking, id)).request.status
-    return state === 'active' || state === 'executing'
+    if (state === 'active' || state === 'executing') return true
+    return (await context.signsOnly().catch(() => true)) ? null : false
   }
 
   /** The transaction the person's passkey funded a commitment in, or null for none this folder asked about. */

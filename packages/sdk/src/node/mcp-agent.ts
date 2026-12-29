@@ -701,8 +701,8 @@ export function mcpAgentOn(host: McpHost) {
     // A count Avow couldn't give leaves what the agent can commit unknown, never all of it.
     const now =
       read && reservable({ left, dailyLeft, oneTimeLeft, period: limit && { ...limit, committed } })
-    // A read that fails leaves the key's own limits as the mandate gives them.
-    const signsOnly = await agent.signsOnly().catch(() => false)
+    // Read whole or not at all, so a key that moves nothing is never told as one that spends.
+    const signsOnly = await agent.signsOnly()
     const limits = await agent.limits()
     const named = await namerFrom(() =>
       sandboxTestBusinesses({
@@ -742,8 +742,10 @@ export function mcpAgentOn(host: McpHost) {
       structured: {
         canCommitNow: now,
         heldAtOnce: { limit: agent.authority, left },
-        movedPerDay: { limit: signsOnly ? 0 : agent.dailyLimit, left: signsOnly ? 0 : dailyLeft },
-        ...(signsOnly ? { signsOnly: true } : {}),
+        movedPerDay: signsOnly
+          ? { limit: 0, left: 0 }
+          : { limit: agent.dailyLimit, left: dailyLeft },
+        ...(signsOnly ? { signsOnly } : {}),
         movedOnceLeft: oneTimeLeft,
         countedBy: counted.by,
         pricePerCommitment: priceLimit(agent.priceCapPerCommitment),

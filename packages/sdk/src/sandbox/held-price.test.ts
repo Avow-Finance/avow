@@ -430,6 +430,18 @@ describe('a bargain a person decides', () => {
     expect(w.seen.orders).toHaveLength(1)
   })
 
+  it('says why the bargain ended when the seller turns down the order at its held price', async () => {
+    chain.signsOnly = true
+    const w = await bargaining('always')
+    w.seller.soldOut = true
+    const failed = await w.want().catch((e: unknown) => e)
+    expect(failed).toBeInstanceOf(BargainEnded)
+    expect(String(failed)).toContain('The order at the price the seller held ended')
+    expect(refusalCodeOf(failed)).toBe('capacity.exhausted')
+    expect(w.seen.asks).toEqual([])
+    expect(w.seen.orders).toHaveLength(1)
+  })
+
   it('asks for no hold when the agent may book by itself', async () => {
     const w = await bargaining('never')
     expect((await w.want()).kind).toBe('bargained')

@@ -1,11 +1,13 @@
 import {
   type BookingTerms,
   bookingRequestCovers,
+  describeReason,
   enforceableTerms,
   firmQuoteProblem,
   firmQuoteSignatureProblem,
   type HumanApproval,
   heldPriceLapse,
+  isReasonCode,
   type MandateChain,
   passkeyFundedIn,
   proposedVersion,
@@ -117,6 +119,15 @@ export interface HeldAsk {
    * price was bargained in. When it throws, the held price is let go and nobody is asked.
    */
   onHeld?: () => Promise<void>
+}
+
+/** An order at a held price ended before anyone was asked, with why, such as a seller that sold out. */
+export class HeldOrderEnded extends Error {
+  constructor(readonly reason: string) {
+    const why = isReasonCode(reason) ? describeReason(reason) : reason
+    super(`The order at the price the seller held ended: ${why}.`)
+    this.name = 'HeldOrderEnded'
+  }
 }
 
 const random = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)))
@@ -238,8 +249,10 @@ export function heldPrices(deps: HeldPriceDeps) {
 
   /**
    * Orders the booking at the price its seller holds, and stops once the administrator was asked
-   * about the agreement both sides signed. The order stays kept, and `carryOn` sees it through. Null
-   * when the order ended before anyone was asked, as when the seller turned it down.
+   * about the agreement both sides signed. The order stays kept, and `carryOn` sees it through. When
+   * the order ended before anyone was asked, as when the seller turned it down, it's null, and the
+   * caller buys the usual way. Where `onHeld` ended the thread the price came from, there's no usual
+   * way left, so it throws a `HeldOrderEnded` with the order's own reason.
    */
   async function askOnOrder(
     held: NonNullable<Awaited<ReturnType<typeof hold>>>,
@@ -268,6 +281,7 @@ export function heldPrices(deps: HeldPriceDeps) {
       })
       // Decided or ended before this run heard it wait.
       if (!asked && !outcome.ok && 'asked' in outcome) asked = outcome.asked ?? null
+      if (!asked && !outcome.ok && o.onHeld) throw new HeldOrderEnded(outcome.reason)
     } catch (error) {
       if (!asked) throw error
     }

@@ -1,18 +1,17 @@
 import {
   type Approval,
-  digestCall,
   EXPIRING_NONCE_KEY,
   MESSAGE_VERSIONS,
   PASSKEY_FUNDING_KEY,
   type Signed,
   wrapKeychainV2,
 } from '@avow-finance/spec'
-import { SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo'
+import { KeyAuthorization, SignatureEnvelope, TxEnvelopeTempo } from 'ox/tempo'
 import { type Address, type Hex, keccak256 } from 'viem'
 import { generatePrivateKey, type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
-import { approveSupplierCall, type Call, reserveCalls } from './lock.js'
-import { passkeyBookingCheck, passkeyReserveIn } from './passkey-reserve.js'
+import { type Call, reserveCalls } from './lock.js'
+import { passkeyBookingCheck } from './passkey-reserve.js'
 import { ARBITER, CHAIN_ID, D, id, LOCK, NOW, TOKEN } from './test/fixture.js'
 
 const root = privateKeyToAccount(generatePrivateKey())
@@ -72,6 +71,8 @@ async function signedTx(
     nonceKey?: bigint
     validBefore?: number | null
     feePayer?: boolean
+    /** Any other field of the transaction. */
+    also?: object
   } = {},
 ): Promise<Hex> {
   const tx = TxEnvelopeTempo.from({
@@ -85,6 +86,7 @@ async function signedTx(
     nonceKey: o.nonceKey ?? EXPIRING_NONCE_KEY,
     ...(o.validBefore === null ? {} : { validBefore: o.validBefore ?? VALID_BEFORE }),
     ...(o.feePayer ? { feePayerSignature: null } : {}),
+    ...o.also,
   } as never)
   const key = o.key ?? root
   if (o.asAccessKey) {
@@ -97,73 +99,8 @@ async function signedTx(
   return TxEnvelopeTempo.serialize(tx, { signature: SignatureEnvelope.deserialize(signature) })
 }
 
-/** The calls a setup's one transaction makes before its reserve, standing in for the key's. */
-const setsUp: Call[] = [
-  { to: '0xaaaaaaaa00000000000000000000000000000000', data: '0x12345678' },
-  approveSupplierCall(LOCK, supplier),
-]
-const digest = digestCall({
-  account: root.address,
-  digest: id('setup approval'),
-  token: TOKEN.token,
-})
-
-describe('the reserve in a transaction the passkey signed', () => {
-  const standing = async (calls: Call[], approval = reserve) =>
-    passkeyReserveIn(await signedTx(calls), approval, D)
-
-  it('is carried when the transaction funds exactly the reserve Avow approved, wherever it sits', async () => {
-    expect(await standing(funding)).toBe('carried')
-    expect(await standing([...setsUp, ...funding, digest])).toBe('carried')
-  })
-
-  it("is absent from a setup's transaction that funds nothing", async () => {
-    expect(await standing([...setsUp, digest])).toBe('absent')
-    // The same call on another lock funds nothing in this one.
-    const elsewhere = { ...fund, to: '0x00000000000000000000000000000000000010c5' as Address }
-    expect(await standing([...setsUp, elsewhere, digest])).toBe('absent')
-  })
-
-  it('is altered when the reserve is for other terms than the ones Avow approved', async () => {
-    for (const change of [
-      { amount: 76_800_001n },
-      { termsHash: id('other terms') },
-      { commitmentId: id('commitment-2') },
-      { fundingKey: agent.address },
-      { nonce: 8n },
-    ]) {
-      const other = reserveCalls(approved(change), D)
-      expect(await standing([...setsUp, ...other, digest])).toBe('altered')
-    }
-  })
-
-  it("is altered when the reserve carries other words than Avow's signature", async () => {
-    const forged = reserveCalls({ ...reserve, signature: `0x${'6b'.repeat(65)}` }, D)
-    expect(await standing(forged)).toBe('altered')
-  })
-
-  it('is altered when the token is approved for another amount, or not straight before', async () => {
-    const more = reserveCalls(approved({ amount: 500_000_000n }), D)[0] as Call
-    expect(await standing([more, fund])).toBe('altered')
-    expect(await standing([fund])).toBe('altered')
-    expect(await standing([allow, ...setsUp, fund])).toBe('altered')
-  })
-
-  it('is altered when the transaction funds a second reserve', async () => {
-    const second = reserveCalls(approved({ commitmentId: id('commitment-2'), nonce: 8n }), D)
-    expect(await standing([...funding, ...second])).toBe('altered')
-    expect(await standing([...funding, ...funding])).toBe('altered')
-  })
-
-  it("is altered when the bytes aren't a transaction for this chain", async () => {
-    expect(passkeyReserveIn('0x1234', reserve, D)).toBe('altered')
-    const elsewhere = await signedTx(funding, { chainId: CHAIN_ID + 1 })
-    expect(passkeyReserveIn(elsewhere, reserve, D)).toBe('altered')
-  })
-})
-
 describe('a booking the passkey funds', () => {
-  const c = { reserve, account: root.address, domain: D }
+  const c = { reserve, account: root.address, domain: D, now: NOW }
   const check = async (calls: Call[], o: Parameters<typeof signedTx>[1] = {}) =>
     passkeyBookingCheck({ transaction: await signedTx(calls, o) }, c)
 
@@ -199,6 +136,37 @@ describe('a booking the passkey funds', () => {
       expect(await check(calls)).toMatchObject({
         ok: false,
         detail: expect.stringMatching(/exactly the reserve/),
+      })
+    }
+  })
+
+  it('refuses one that also puts a key on the account, or sends money with a call', async () => {
+    const added = KeyAuthorization.from({
+      address: agent.address,
+      type: 'secp256k1',
+      chainId: BigInt(CHAIN_ID),
+    })
+    const keyAuthorization = KeyAuthorization.from(added, {
+      signature: SignatureEnvelope.from(
+        await root.sign({ hash: KeyAuthorization.getSignPayload(added) }),
+      ) as never,
+    })
+    const paid = funding.map((call) => ({ ...call, value: 1n })) as Call[]
+    for (const sent of [await check(funding, { also: { keyAuthorization } }), await check(paid)]) {
+      expect(sent).toMatchObject({
+        ok: false,
+        detail: expect.stringMatching(/exactly the reserve/),
+      })
+    }
+  })
+
+  it('refuses one good for more than a minute, or too short to land', async () => {
+    const at = (seconds: number) => check(funding, { validBefore: Number(NOW) + seconds })
+    expect((await at(60)).ok).toBe(true)
+    for (const seconds of [61, 3_600, 1]) {
+      expect(await at(seconds)).toMatchObject({
+        ok: false,
+        detail: expect.stringMatching(/stops being good/),
       })
     }
   })
