@@ -269,7 +269,7 @@ describe('the source of every answer', () => {
       '? choice.best.version.item.name',
       'a name quoted where it is said',
     ],
-    ['sdk/src/sandbox/agent.ts', 's.resource.gpu', 'an item a request names, which is signed'],
+    ['spec/src/purchase.ts', 's.resource.gpu', 'an item a request names, which is signed'],
     ['sdk/src/sandbox/terms.ts', 'gpu', "the demo supplier's own stock code"],
     ['spec/src/offer-version.ts', 'v.item.', 'the words a search matches'],
     ['spec/src/offer-version.ts', 'v.work.', 'the words a search matches'],
