@@ -2002,6 +2002,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         return { ok: false, reason: 'chain.reserve_missing' }
       }
       // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
+    } else {
+      // On the lock already, by an earlier run or by the person's passkey, whose transaction the
+      // receipt shows. A read that fails leaves it out.
+      fundedIn = await asks.paidIn(commitmentId).catch(() => null)
     }
     return recorded(fundedIn)
   }
@@ -2696,6 +2700,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       choice: Extract<WantChoice, { kind: 'bargain' }>,
       w: Want,
       claim?: OrderClaim,
+      signal?: AbortSignal,
     ): NonNullable<WantBargainDeps['holdForPerson']> =>
     async ({ orderId, thread }) => {
       const builtAt = systemClock()
@@ -2735,6 +2740,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
               : {}),
           },
           purchase === null ? saidOf(w) : { purchase },
+          signal,
         )
         .catch((error: unknown) => {
           throw ended && !(error instanceof AlreadyBought) ? new BargainEnded(error) : error
@@ -2768,7 +2774,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         counterOffer: moves.counterOffer,
         acceptProposal: moves.acceptProposal,
         withdrawThread,
-        ...(p.holds ? { holdForPerson: holdCounter(choice, w, p.claim) } : {}),
+        ...(p.holds ? { holdForPerson: holdCounter(choice, w, p.claim, p.signal) } : {}),
         now: systemClock,
         secret: () => bargainSecret(store),
       },

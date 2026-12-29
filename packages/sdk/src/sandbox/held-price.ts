@@ -189,7 +189,11 @@ export function heldPrices(deps: HeldPriceDeps) {
    * signed, since the person's passkey funds the reserve as it approves and nothing could be signed
    * after it. The seller's agreement then stands as long as its firm quote.
    */
-  async function ask(o: HeldAsk, intent: BuyingIntent): Promise<AskedChange | null> {
+  async function ask(
+    o: HeldAsk,
+    intent: BuyingIntent,
+    signal?: AbortSignal,
+  ): Promise<AskedChange | null> {
     await o.claim?.check()
     const signsOnly = await deps.signsOnly()
     const held = await hold(o)
@@ -200,7 +204,7 @@ export function heldPrices(deps: HeldPriceDeps) {
       await letGo(askId)
       throw error
     })
-    if (signsOnly) return askOnOrder(held, o, intent)
+    if (signsOnly) return askOnOrder(held, o, intent, signal)
     // One send at a time from a folder, so the same ask made at once finds this one and stops.
     return whileSending(store, async () => {
       // The want can go while the seller answers, and then nobody is asked.
@@ -241,6 +245,7 @@ export function heldPrices(deps: HeldPriceDeps) {
     held: NonNullable<Awaited<ReturnType<typeof hold>>>,
     o: HeldAsk,
     intent: BuyingIntent,
+    signal: AbortSignal | undefined,
   ): Promise<AskedChange | null> {
     const { commitmentId, salt } = held.booking
     const stop = new AbortController()
@@ -259,7 +264,7 @@ export function heldPrices(deps: HeldPriceDeps) {
           asked = step.asked
           stop.abort()
         },
-        signal: stop.signal,
+        signal: signal ? AbortSignal.any([stop.signal, signal]) : stop.signal,
       })
       // Decided or ended before this run heard it wait.
       if (!asked && !outcome.ok && 'asked' in outcome) asked = outcome.asked ?? null
@@ -300,7 +305,7 @@ export function heldPrices(deps: HeldPriceDeps) {
 
   /** Asks as `ask` does and books it once they approve, or answers `no_hold`. */
   async function book(o: HeldAsk, intent: BuyingIntent, see: Seeing = {}): Promise<HeldBuy> {
-    const asked = await ask(o, intent)
+    const asked = await ask(o, intent, see.signal)
     return asked ? carryOn(asked.request.id, see) : { kind: 'no_hold' }
   }
 

@@ -29,6 +29,7 @@ vi.mock('./mailbox-context.js', async (original) => {
       ...(await real.mailboxContext(o)),
       held: async () => onLock,
       commit: commits,
+      signsOnly: async () => false,
       prepareQuote: prepares,
       supplierProfile: async (businessId: string) => ({ businessId }),
     }),

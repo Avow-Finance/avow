@@ -161,6 +161,12 @@ export function bookingAsks(o: {
     return state === 'active' || state === 'executing'
   }
 
+  /** The transaction the person's passkey funded a commitment in, or null for none this folder asked about. */
+  async function paidIn(commitmentId: Hex): Promise<Hex | null> {
+    const id = await requestOf(commitmentId)
+    return id === null ? null : passkeyFundedIn((await readOwnRequest(asking, id)).request)
+  }
+
   /** Lets the ask about a commitment go, once its order or its thread has ended. */
   async function over(commitmentId: Hex): Promise<void> {
     const id = await requestForBooking(store, domain, commitmentId)
@@ -168,5 +174,5 @@ export function bookingAsks(o: {
     await heldOrderEnded(store, commitmentId)
   }
 
-  return { ask, decided, used, over }
+  return { ask, decided, used, paidIn, over }
 }

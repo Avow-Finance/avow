@@ -46,6 +46,15 @@ export interface AskedChain {
   profile: unknown
   /** The finalized block's time, in unix seconds. */
   finalized?: bigint
+  /** Whether the keychain lets the buyer's key only sign. */
+  signsOnly?: boolean
+}
+
+/** What the keychain answers of the buyer's key, or null for any other read. */
+export function keychainAnswers(chain: AskedChain, functionName: string) {
+  if (functionName === 'getKey') return { enforceLimits: true, isRevoked: false }
+  if (functionName === 'getAllowedCalls') return [true, chain.signsOnly ? [] : [{ target: LOCK }]]
+  return null
 }
 
 const BUYER = 'sandbox-buyer'
@@ -69,6 +78,9 @@ const draft = {
   },
 } as const
 
+/** The transaction a person's passkey funds a reserve in. */
+export const PASSKEY_TRANSACTION: Hex = `0x${'7a'.repeat(32)}`
+
 export const QUOTE_ASK = 'd0'.repeat(16)
 
 /** Two units at $50, whose $50 reserve is above the $40 the buyer's agent may reserve by itself. */
@@ -76,7 +88,7 @@ export async function quotedOrder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
   /** Which bookings it asks about: above a $40 reserve, none, or above a price, for an order at $100. */
-  rule: 'above' | 'never' | { askAbove: bigint } = 'above',
+  rule: 'above' | 'never' | 'always' | { askAbove: bigint } = 'above',
 ) {
   const w = await askingFolder(chain, caps, rule)
   const placed = await w.buying.order({ offer: w.version, quantity: 2 })
@@ -101,7 +113,7 @@ export async function openToBargain(...o: Parameters<typeof askingFolder>) {
 export async function askingFolder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
-  rule: 'above' | 'never' | { askAbove: bigint } = 'above',
+  rule: 'above' | 'never' | 'always' | { askAbove: bigint } = 'above',
   /** Whether the seller's offer opens its price, so a want under its listing is bargained for. */
   opens = false,
 ) {
@@ -111,8 +123,7 @@ export async function askingFolder(
     ...(typeof rule === 'object'
       ? { askAbove: rule.askAbove }
       : {
-          approvalRule:
-            rule === 'never' ? { kind: 'never' } : { kind: 'above', amount: dollars(40) },
+          approvalRule: rule === 'above' ? { kind: 'above', amount: dollars(40) } : { kind: rule },
         }),
     ...(caps ? { caps } : {}),
   })
@@ -131,6 +142,8 @@ export async function askingFolder(
     reserves: [] as Record<string, unknown>[],
     /** How many reports of a reserve Avow was sent. */
     reports: 0,
+    /** The transaction the last report named. */
+    reportedIn: null as string | null,
     /** The mandate versions the seller said it reads when it quoted. */
     sellerReads: null as string | null,
     /** The firm quote asks sent, the ones withdrawn, and the orders. */
@@ -335,6 +348,7 @@ export async function askingFolder(
     }
     if (path.endsWith('/reserved')) {
       seen.reports++
+      seen.reportedIn = body.fundedIn
       if (!avow.finds) return json({ error: { reason: 'order.unknown', message: 'None' } }, 404)
       if (avow.reportsLate) {
         return json(
@@ -424,6 +438,20 @@ export async function askingFolder(
       if (!asked) throw new Error('nothing was asked')
       const at = Math.floor(Date.now() / 1000).toString()
       asked = { ...asked, status: { state: 'active', at, transaction: null } }
+    },
+    /**
+     * The person's passkey sent the reserve itself, and it's on its way, on the lock or never
+     * landed. Avow holds no approval of theirs beside that transaction.
+     */
+    passkeySends(state: 'executing' | 'active' | 'failed') {
+      if (!asked) throw new Error('nothing was asked')
+      const at = Math.floor(Date.now() / 1000).toString()
+      const how =
+        state === 'failed'
+          ? { reason: 'chain.reserve_missing' }
+          : { transaction: PASSKEY_TRANSACTION }
+      asked = { ...asked, status: { state, at, ...how } }
+      if (state === 'active') chain.onLock = { state: 'reserved' }
     },
     /** The administrator's answer, as Avow then holds it on the request. */
     decide(state: 'approved' | 'declined') {

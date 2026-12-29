@@ -15,8 +15,10 @@ import { awaitingPersonSentence } from '../node/person-words.js'
 import { outcomeSentence } from '../node/services.js'
 import {
   type AskedChain,
+  keychainAnswers,
   openToBargain,
   quotedOrder as orderOn,
+  PASSKEY_TRANSACTION,
   REQUEST,
   SELLER,
 } from '../test/asked-order.js'
@@ -38,7 +40,9 @@ vi.mock('../moderato.js', async (original) => ({
   moderatoClient: () => ({
     chain: { id: 42431 },
     readContract: async (call: { functionName: string }) =>
-      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
+      call.functionName === 'getRemainingLimitWithPeriod'
+        ? [1_000_000_000n, 0n]
+        : (keychainAnswers(chain, call.functionName) ?? LOCK),
     getBlock: async () => ({ timestamp: chain.finalized }),
   }),
 }))
@@ -75,6 +79,7 @@ beforeEach(() => {
   chain.onLock = null
   chain.finalized = 0n
   chain.neverAccepted = false
+  chain.signsOnly = false
 })
 
 describe('an order the mandate hands to a person', () => {
@@ -575,5 +580,97 @@ describe('a bargain the mandate hands to a person', () => {
     expect(b.ended.ok).toBe(true)
     expect(b.seen.asks).toEqual([])
     expect(b.seen.reserves[0]).not.toHaveProperty('humanApproval')
+  })
+})
+
+describe('an order from a key that only signs', () => {
+  const signsOnly = () => {
+    chain.signsOnly = true
+    return quotedOrder(undefined, 'always')
+  }
+
+  it('asks once, follows the reserve their passkey sends, and asks Avow for none itself', async () => {
+    const w = await signsOnly()
+    const steps: string[] = []
+    const run = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => {
+        steps.push(s.step)
+        if (s.step === 'asked') w.passkeySends('executing')
+      },
+    })
+    await vi.waitFor(() => expect(steps).toContain('asked'))
+    await new Promise((r) => setTimeout(r, 30))
+    // On its way isn't on the lock, so nothing is said to be reserved.
+    expect(steps).toEqual(['ordered', 'quoted', 'asked'])
+    w.passkeySends('active')
+    expect((await run).ok).toBe(true)
+    expect(steps).toEqual(['ordered', 'quoted', 'asked', 'reserved', 'accepted'])
+    expect(w.seen.reserves).toEqual([])
+    expect(w.seen.asks).toHaveLength(1)
+    expect(w.seen.reportedIn).toBe(PASSKEY_TRANSACTION)
+  })
+
+  it('finds a reserve that landed while nothing ran', async () => {
+    const w = await signsOnly()
+    const stop = new AbortController()
+    const stopped = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      signal: stop.signal,
+      onStep: (s) => s.step === 'asked' && stop.abort(new Error('Stopped')),
+    })
+    await expect(stopped).rejects.toThrow('Stopped')
+    w.passkeySends('active')
+    expect((await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).ok).toBe(true)
+    expect(w.seen.asks).toHaveLength(1)
+    expect(w.seen.reserves).toEqual([])
+  })
+
+  it("says nothing is held on Avow's word alone, and keeps the order", async () => {
+    const w = await signsOnly()
+    const run = w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => {
+        if (s.step !== 'asked') return
+        w.passkeySends('active')
+        chain.onLock = null
+      },
+    })
+    await expect(run).rejects.toMatchObject({ reason: 'purchase.unsettled' })
+    expect(w.seen.reports).toBe(0)
+    expect(await w.buying.unfinished()).toHaveLength(1)
+  })
+
+  it.each([
+    ['declined', 'approval.human_required'],
+    ['failed', 'chain.reserve_missing'],
+  ] as const)('reserves nothing once the request %s', async (state, reason) => {
+    const w = await signsOnly()
+    const outcome = await w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => {
+        if (s.step !== 'asked') return
+        if (state === 'failed') w.passkeySends('failed')
+        else w.decide('declined')
+      },
+    })
+    expect(outcome).toMatchObject({ ok: false, reason })
+    expect(w.seen.reserves).toEqual([])
+    expect(await w.buying.unfinished()).toEqual([])
+  })
+
+  it('leaves an ordinary key that asks about every booking to fund its own', async () => {
+    const w = await quotedOrder(undefined, 'always')
+    const outcome = await w.buying.buy({
+      resume: w.orderId,
+      pollEvery: 1,
+      onStep: (s) => s.step === 'asked' && w.decide('approved'),
+    })
+    expect(outcome.ok).toBe(true)
+    expect(w.seen.reserves).toHaveLength(1)
   })
 })
