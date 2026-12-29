@@ -60,7 +60,7 @@ export function commitmentsReport(asked: CommitmentsAsked): ToolAnswer {
     ...ZONE_WORDS[asked.clockFrom],
     ...(otherKeys > 0
       ? [
-          `This agent's folder also records ${otherKeys} booking${otherKeys === 1 ? '' : 's'} that another key funded, another agent's or one this folder held before, so nothing here counts ${otherKeys === 1 ? 'it' : 'them'}. Your person finds ${otherKeys === 1 ? 'it' : 'them'} in Avow's console, at ${otherPages.length === 1 ? 'the link' : 'the links'} in otherKeyPages.`,
+          `This agent's folder also records ${otherKeys} booking${otherKeys === 1 ? '' : 's'} that another key funded, another agent's or one this folder held before, so nothing here counts ${otherKeys === 1 ? 'it' : 'them'}. Your person finds ${otherKeys === 1 ? 'it' : 'them'} in Avow's console, ${otherPages.length === 0 ? 'on the page of the agent that booked it' : otherPages.length === 1 ? 'at the link in otherKeyPages' : 'at the links in otherKeyPages'}.`,
         ]
       : []),
     ...shown.map((r) => rowLine(r, asked)),
