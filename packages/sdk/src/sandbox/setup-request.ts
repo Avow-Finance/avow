@@ -715,6 +715,24 @@ export const setupLandedSentence = (e: { businessId: string; joined: boolean }):
     : `Set up ${e.businessId}.`
 
 /**
+ * Why a setup failed once it was approved. It can have been for a new business or for one its
+ * person already has, which a failed setup doesn't say, so the words fit both. Avow ends one with
+ * `setup.proof_reverted` or `setup.join_lapsed` only once the chain shows the agent's key isn't on
+ * the account, and after any other reason the key may still be there.
+ */
+function failedSentence(reason: ReasonCode): string {
+  const ended = "The setup didn't finish, so nothing was set up and this agent holds no authority."
+  switch (reason) {
+    case 'setup.proof_reverted':
+      return `${ended} ${describeReason(reason)}.`
+    case 'setup.join_lapsed':
+      return `${ended} ${describeReason(reason)}. Start it again for a new link.`
+    default:
+      return `${ended} Its key may still have landed on the account it named, where Avow approves nothing. ${describeReason(reason)}.`
+  }
+}
+
+/**
  * Why a setup that ended without being carried out ended, in words the agent passes on, or null
  * while it can still lead to authority, which a moved setup still can.
  */
@@ -731,7 +749,7 @@ export function setupEndedSentence(request: ApprovalRequest): string | null {
     case 'stale':
       return "This agent's key took on authority some other way since it asked, so the setup can never apply."
     case 'failed':
-      return `The setup didn't finish, so Avow made no business and holds no authority for this agent. Its key may still have landed on the account it named, where Avow approves nothing. ${describeReason(s.reason)}.`
+      return failedSentence(s.reason)
     case 'declined':
       return 'The setup was declined, so nothing was set up.'
     default:

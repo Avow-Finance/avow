@@ -939,7 +939,7 @@ describe('setting a business up from the agent', () => {
     const store = memoryStore()
     const world = avow({ end: 'failed' })
     await expect(setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow(
-      'Avow made no business',
+      'this agent holds no authority',
     )
     await expect(setUpAvow({ proposal, store, fetch: world.fetch, pollEvery: 1 })).rejects.toThrow()
     expect(world.asks).toHaveLength(2)
@@ -1115,6 +1115,21 @@ describe('the words for a setup that ended without being carried out', () => {
     expect(await ended({ state: 'cancelled', at: NOW })).toBe(
       'The setup was cancelled, so nothing was set up. Start it again to ask afresh.',
     )
+  })
+
+  it.each(['setup.proof_reverted', 'setup.join_lapsed'])(
+    'names no business and leaves no doubt about the key after %s, which can end a setup for a business the person has',
+    async (reason) => {
+      const words = await ended({ state: 'failed', at: NOW, reason })
+      expect(words).toMatch(/^The setup didn't finish, so nothing was set up/)
+      expect(words).toMatch(/start it again/i)
+      expect(words).not.toMatch(/made no business|may still/)
+    },
+  )
+
+  it("says the key may still be on the account after a failure that doesn't rule it out", async () => {
+    const words = await ended({ state: 'failed', at: NOW, reason: 'service.unavailable' })
+    expect(words).toContain('Its key may still have landed on the account it named')
   })
 
   it('says nothing ended once its person moved it to a business they have, since it can still lead to authority', async () => {
