@@ -89,7 +89,7 @@ import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-repor
 import { namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
 import { retryFacts } from './booking-words.js'
-import { type Namer, namerFrom } from './business-words.js'
+import { maybeTestBusiness, type Namer, namerFrom } from './business-words.js'
 import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
@@ -1206,12 +1206,15 @@ export function mcpAgentOn(host: McpHost) {
 
   /** What an answer needs to name the sellers and say a time as the person reads it. */
   async function telling(): Promise<OrderTelling> {
-    const { aloud, testName, words } = await namerFrom(() =>
-      sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
+    // The demo GPU supplier is known only from the suppliers the agent was connected with.
+    const suppliers = (await loadAgentItem(store))?.suppliers ?? []
+    const { aloud, testName, unread, words } = await namerFrom(() =>
+      sandboxTestBusinesses({ suppliers, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     )
     const zone = options.zone?.() ?? null
     const offsetAt = zone === null ? {} : { offsetAt: offsetsOf(zone) }
-    return { name: aloud, testName, words, now: clock(), ...offsetAt }
+    const name = unread ? maybeTestBusiness : aloud
+    return { name, testName, unread, words, now: clock(), ...offsetAt }
   }
 
   /** The change the model asked for, from the tool's arguments, refused when they don't fit. */
@@ -2108,8 +2111,12 @@ export function mcpAgentOn(host: McpHost) {
     const terms = wantReceipt(now)
     const receipt = orderReceipt(now)
     const agent = await loadAgentItem(store)
+    // The report is the buyer's, from the agent that sent the order. A seller reads its sale here
+    // too, and so does another agent of the business, whose own key the stop link would name.
+    const sentHere = run !== null || (await mine.purchaseOf(orderId)) !== null
+    const bought = sentHere && now.buyer.businessId === mine.businessId
     // Once the reserve is on the lock the person reads the report every booking gives.
-    if (terms && receipt && agent) {
+    if (terms && receipt && agent && bought) {
       const { text, facts } = orderChat({
         order: now,
         terms,

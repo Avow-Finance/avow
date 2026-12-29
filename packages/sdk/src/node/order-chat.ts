@@ -11,7 +11,7 @@ import type { Telling } from './person-words.js'
  */
 
 /** What the agent's answers know of its businesses and its person's clock. */
-export type OrderTelling = Telling & Pick<Namer, 'testName' | 'words'>
+export type OrderTelling = Telling & Pick<Namer, 'testName' | 'unread' | 'words'>
 
 export function orderChat(o: {
   order: { status: string; reserve?: { acceptBy: bigint } }
@@ -27,7 +27,7 @@ export function orderChat(o: {
   rest: readonly string[]
 }) {
   const { terms, receipt, supplier, told } = o
-  const testBusiness = told.testName(supplier) !== undefined
+  const testBusiness = told.unread ? 'unknown' : told.testName(supplier) !== undefined
   const seller = testBusiness
     ? told.name(supplier)
     : `${sandboxBusiness(supplier)}, which no check has verified`

@@ -137,6 +137,84 @@ describe('an order a person decides, through the MCP server', () => {
     expect(w.seen.reserves).toEqual([])
   })
 
+  it('never gives a seller the report of a buyer, nor one agent the report of another', async () => {
+    const w = await serverAsking()
+    await w.server.call('order', { order: w.orderId })
+    w.decide('approved')
+    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    expect((await w.server.call('order', { order: w.orderId })).text).toContain('**Booked with ')
+    // The seller's folder, and one of the buyer's that never sent the order.
+    for (const from of [w.sellerStore, w.store]) {
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-reads-'))
+      const store = fileStore(join(dir, SANDBOX_DIR))
+      for (const item of ['agent', 'supplier'] as const) {
+        const text = await from.read(item)
+        if (text !== null) await store.write(item, text)
+      }
+      const read = await mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: 50 }).call(
+        'order',
+        { order: w.orderId },
+      )
+      expect(read.isError, read.text).toBe(false)
+      expect(read.text).toMatch(/^Order [0-9a-f]{32}, 2 units of .* is accepted\./)
+      expect(read.text).not.toMatch(/Booked with|cancel free|Stop this agent|price is paid/)
+      expect(read.structured).not.toHaveProperty('stop')
+    }
+  })
+
+  it("says a seller may be a test business when their list can't be read", async () => {
+    const w = await serverAsking()
+    // The deployment reads as ever, and its list of test sellers doesn't.
+    const blind = (async (input: string | URL | Request, init?: RequestInit) => {
+      const answer = await w.fetch(input, init)
+      if (!String(input).endsWith('/config.json')) return answer
+      const file = (await answer.json()) as Record<string, unknown>
+      return new Response(JSON.stringify({ ...file, testSellers: 'unreadable' }))
+    }) as typeof globalThis.fetch
+    const server = w.start({ fetch: blind })
+    await server.call('order', { order: w.orderId })
+    w.decide('declined')
+    const no = await server.call('order', { order: w.orderId })
+    expect(no.text).toContain(
+      'from sandbox business sandbox-seller, which may be a test business, so nothing was reserved.',
+    )
+    const status = await server.call('request_status', { id: REQUEST })
+    expect(status.text).toContain('which may be a test business')
+
+    const paid = await serverAsking()
+    const booking = paid.start({
+      fetch: ((input, init) =>
+        String(input).endsWith('/config.json')
+          ? blind(input, init)
+          : paid.fetch(input, init)) as typeof globalThis.fetch,
+    })
+    await booking.call('order', { order: paid.orderId })
+    paid.decide('approved')
+    const booked = await booking.call('order', { order: paid.orderId })
+    const [forPerson, forModel] = booked.text.split('The rest is for you.')
+    expect(forPerson).toMatch(
+      /^\*\*Booked with sandbox business sandbox-seller, which may be a test/,
+    )
+    expect(forModel).toContain('no payment is due for now')
+    expect(booked.text).not.toContain('The price is paid')
+  })
+
+  it("keeps the label of Avow's demo GPU supplier", async () => {
+    const w = await serverAsking()
+    const agent = JSON.parse((await w.files.read('agent')) ?? '{}')
+    const config = await w.fetch('https://try.example/config.json')
+    const { supplierUrl } = (await config.json()) as { supplierUrl: string }
+    agent.suppliers = [{ ...agent.suppliers[0], id: SELLER, url: supplierUrl }]
+    await w.files.write('agent', JSON.stringify(agent))
+    const server = w.start()
+    await server.call('order', { order: w.orderId })
+    w.decide('declined')
+    const status = await server.call('request_status', { id: REQUEST })
+    expect(status.text).toMatch(
+      /at \$100 from "[^"]+" \(test business\), so nothing was reserved\./,
+    )
+  })
+
   it("gives the deadline in the person's own time, and in UTC where nobody knows it", async () => {
     const w = await serverAsking()
     const tokyo = await w.start({ zone: () => 'Asia/Tokyo' }).call('order', { order: w.orderId })

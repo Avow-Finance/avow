@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { WantReceipt } from '../sandbox/want.js'
-import { businessNamer } from './business-words.js'
+import { businessNamer, maybeTestBusiness } from './business-words.js'
 import { orderChat } from './order-chat.js'
 
 const NOW = 1_800_000_000n
@@ -20,7 +20,7 @@ const terms = {
   releaseDate: NOW + 90_000n,
 } as WantReceipt
 
-const chat = (status: string, o: { now?: bigint; supplier?: string } = {}) => {
+const chat = (status: string, o: { now?: bigint; supplier?: string; unread?: boolean } = {}) => {
   const namer = businessNamer(new Map([['sandbox-t', 'Tinderbrook (test business)']]))
   return orderChat({
     order: { status, reserve: { acceptBy: terms.acceptBy } },
@@ -30,7 +30,8 @@ const chat = (status: string, o: { now?: bigint; supplier?: string } = {}) => {
     agentKey: `0x${'1a'.repeat(20)}`,
     listed: terms.price,
     told: {
-      name: namer.aloud,
+      name: o.unread ? maybeTestBusiness : namer.aloud,
+      unread: o.unread ?? false,
       testName: namer.testName,
       words: namer.words,
       now: o.now ?? NOW,
@@ -56,6 +57,18 @@ describe('a funded order for a chat', () => {
     const missed = chat('reserved', { now: terms.acceptBy + 1n })
     expect(missed.text).toMatch(/^\*\*Not booked\.\*\*/)
     expect(missed.facts).toMatchObject({ acceptance: 'missed' })
+  })
+
+  it('says a seller may be a test business, and that nothing is due, while nobody can tell', () => {
+    const [forPerson, forModel] = chat('accepted', { unread: true }).text.split(
+      'The rest is for you.',
+    )
+    expect(forPerson).toContain(
+      'Booked with sandbox business sandbox-t, which may be a test business.',
+    )
+    expect(forPerson).toContain('so this seller may be one. A test business delivers nothing')
+    expect(forModel).toContain('no payment is due for now')
+    expect(forModel).not.toContain('The price is paid')
   })
 
   it('never calls another business a test business or verified', () => {
