@@ -770,6 +770,12 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
       'Another attempt of the same purchase took its place, so this one takes no reserve. Nothing was reserved for it.',
     next: 'Ask for the same thing again. The answer says where the attempt that took its place stands.',
   },
+  'purchase.already_bought': {
+    area: 'booking',
+    happened:
+      "The business already has a purchase like this one. This agent joined it for one booking, so Avow doesn't say what was bought, when or by whom. Nothing was sent.",
+    next: 'Stop and ask your person. They can see what their business bought in the console.',
+  },
   'purchase.unknown': {
     area: 'booking',
     happened: 'The business has no purchase with that id.',

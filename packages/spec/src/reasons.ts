@@ -223,6 +223,8 @@ export const REASON_CODES = {
     'An order for the same offer and quantity is already open, so a second one was not sent',
   'purchase.superseded':
     'Another attempt of the same purchase took its place, so this one takes no reserve',
+  'purchase.already_bought':
+    'The business already has a purchase like this one, so nothing was sent. Stop and ask your person',
   'purchase.unknown': 'The business has no purchase with that id',
   'purchase.unsettled':
     'Avow approved the reserve and it can still land on the lock, so nothing new was sent',
