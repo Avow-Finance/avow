@@ -10,7 +10,7 @@ import {
 } from './auction-words.js'
 import { type Namer, namerFrom, type TestBusinesses } from './business-words.js'
 import { refusalCodeOf, withNextStep } from './next-step.js'
-import { askedLine } from './services.js'
+import { askedLine } from './person-words.js'
 
 /**
  * The auction commands, `tender`, `auction` and `bid`. Each posts or bids once and exits, and each

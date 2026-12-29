@@ -10,13 +10,8 @@ import {
 import type { SandboxAgent } from '../sandbox/agent.js'
 import type { SandboxServices, ServiceBuyStep } from '../sandbox/services.js'
 import type { SandboxTestSellers } from '../sandbox/test-sellers.js'
-import {
-  askedLine,
-  orderedAgainSentence,
-  orderSentence,
-  outcomeSentence,
-  unfinishedFor,
-} from './services.js'
+import { askedLine } from './person-words.js'
+import { orderedAgainSentence, orderSentence, outcomeSentence, unfinishedFor } from './services.js'
 import { type TryEnd, untilPasses, type WaitDeps } from './try-ask.js'
 
 /**

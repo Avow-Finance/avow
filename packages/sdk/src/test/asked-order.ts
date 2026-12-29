@@ -238,7 +238,10 @@ export async function askingFolder(
       return answer.ok && thread ? json(wire(mailbox.order())) : answer
     }
     if (path === SANDBOX_PATHS.serviceOrders) {
-      if (request.orderId !== body.orderId) seen.orders.push(body)
+      if (request.orderId !== body.orderId) {
+        seen.orders.push(body)
+        status = 'requested'
+      }
       request = body
       if (sellerAct.soldOut) status = 'declined'
       else if (sellerAct.answersOrders && status === 'requested') await sellerQuotes()
@@ -309,7 +312,7 @@ export async function askingFolder(
         return json({ ok: false, decisionId: 'dec_1', reason: 'service.unavailable' })
       }
       // Avow marks the request used in the step that approves the reserve, before it lands.
-      if (asked)
+      if ((asked?.status as { state: string } | undefined)?.state === 'approved')
         asked = {
           ...asked,
           status: {

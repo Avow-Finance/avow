@@ -1,7 +1,12 @@
 import type { HeldBuy, Seeing } from '../sandbox/held-price.js'
 import type { AskedChange } from '../sandbox/requests.js'
 import type { SandboxServices, ServiceBuyOutcome } from '../sandbox/services.js'
-import { awaitingPersonSentence, personFacts, unapprovedSentence } from './services.js'
+import {
+  awaitingPersonSentence,
+  personFacts,
+  type Telling,
+  unapprovedSentence,
+} from './person-words.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /** A buy this server sees through, which a later call reads. */
@@ -36,6 +41,8 @@ export function heldBookings(o: {
   /** Sees a run through past its call, and stops it with the server. */
   seeing: (run: (signal: AbortSignal) => Promise<void>) => void
   askLead: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
+  /** What the sellers are called and the time where the person is. */
+  telling: () => Promise<Telling>
   pollEvery?: number
   /** How long a call waits before it answers with where the booking stands, in milliseconds. */
   wait: number
@@ -93,7 +100,7 @@ export function heldBookings(o: {
       const { asked } = run.result
       return {
         answer: {
-          text: unapprovedSentence(asked),
+          text: unapprovedSentence(asked, await o.telling()),
           structured: { status: 'unapproved', approval: personFacts(asked) },
           isError: false,
         },
@@ -113,7 +120,7 @@ export function heldBookings(o: {
     const { lead, opened } = await o.askLead(asked)
     return {
       answer: {
-        text: `${lead}\n\n${awaitingPersonSentence(asked)} The seller holds its price until then, and holds no stock. Call confirm_booking with request ${asked.request.id} to hear where it got to.`,
+        text: `${lead}\n\n${awaitingPersonSentence(asked, await o.telling())} The seller holds its price until then, and holds no stock. Call confirm_booking with request ${asked.request.id} to hear where it got to.`,
         structured: { status: 'needs_administrator', approval: { ...personFacts(asked), opened } },
         isError: false,
       },

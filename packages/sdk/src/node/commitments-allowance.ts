@@ -1,3 +1,4 @@
+import { formatUsd, type Mandate } from '@avow-finance/spec'
 import type { Counted, SandboxAgent } from '../sandbox/agent.js'
 
 /** What the agent can still reserve, or why nothing says so. */
@@ -23,9 +24,12 @@ export type Allowance =
         committed: number | null
         from: Counted['by']
       } | null
-      /** Whether a person approves some or all of its bookings first. */
-      asksFirst: boolean
+      /** When the mandate in force has a person approve a booking first. */
+      asks: AsksPerson
     }
+
+/** The two terms of a mandate that say when its agent asks a person before a booking. */
+type AsksPerson = Pick<Mandate, 'approvalRule' | 'approvalAbovePrice'>
 
 type OpenAllowance = Extract<Allowance, { at: 'open' }>
 
@@ -44,7 +48,6 @@ export async function readAllowance(
     if (counted.by === 'unread') return { at: 'unread' }
     const { by, committedInPeriod, dailyLeft, oneTimeLeft } = counted
     const period = agent.pricePeriodLimit
-    const { approvalRule: rule, approvalAbovePrice } = agent.mandate.message
     return {
       at: 'open',
       until,
@@ -53,7 +56,7 @@ export async function readAllowance(
       dailyLeft,
       oneTimeLeft,
       period: period && { ...period, committed: committedInPeriod, from: by },
-      asksFirst: rule.kind !== 'never' || approvalAbovePrice !== undefined,
+      asks: agent.mandate.message,
     }
   } catch {
     return { at: 'unread' }
@@ -78,6 +81,33 @@ export const reservable = (
 ): number =>
   pricesLeft(a.period) === 0 ? 0 : Math.min(a.left, a.dailyLeft ?? a.left, a.oneTimeLeft ?? a.left)
 
+/** When the agent asks its person before a booking, said to that person, or null for never. */
+export function asksWords({ approvalRule: rule, approvalAbovePrice: price }: AsksPerson) {
+  if (rule.kind === 'always') return 'It asks you before every booking.'
+  const reserve = rule.kind === 'above' ? rule.amount : null
+  if (price === undefined) {
+    return reserve === null
+      ? null
+      : `It asks you before a booking that holds more than ${formatUsd(reserve)}.`
+  }
+  // A price asked above brings a rule on the reserve, said only where it asks sooner.
+  return reserve === null || reserve >= price
+    ? `It asks you above ${formatUsd(price)}.`
+    : `It asks you above ${formatUsd(price)}, or when a booking holds more than ${formatUsd(reserve)}.`
+}
+
+/** The same for a tool's structured answer, with the amounts in dollars. */
+function asksFacts({ approvalRule: rule, approvalAbovePrice: price }: AsksPerson) {
+  const dollars = (micros: bigint) => Number(micros) / 1_000_000
+  return {
+    asksFirst: rule.kind !== 'never' || price !== undefined,
+    asksAbove: {
+      price: price === undefined ? null : dollars(price),
+      reserve: rule.kind === 'above' ? dollars(rule.amount) : null,
+    },
+  }
+}
+
 /** The allowance as the structured answer gives it. */
 export function allowanceFacts(a: Allowance) {
   switch (a.at) {
@@ -101,7 +131,7 @@ export function allowanceFacts(a: Allowance) {
           left: pricesLeft(a.period),
           from: a.period.from,
         },
-        asksFirst: a.asksFirst,
+        ...asksFacts(a.asks),
       }
   }
 }

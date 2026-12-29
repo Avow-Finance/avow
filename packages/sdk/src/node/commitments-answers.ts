@@ -1,7 +1,7 @@
 import type { Due } from '../sandbox/sales-report.js'
 import { dateWords, dayOf, momentWords, zoneWords } from '../sandbox/time-words.js'
 import { listed } from '../sandbox/words.js'
-import { type Allowance, pricesLeft, reservable } from './commitments-allowance.js'
+import { type Allowance, asksWords, pricesLeft, reservable } from './commitments-allowance.js'
 import {
   cancelledLate,
   isComing,
@@ -279,11 +279,11 @@ export function heldAnswer(a: Counted): string {
     amount === null
       ? [`${unknown}, since I can't account for ${bookings(lost)}.`, `${unknown}.`]
       : [`Your lock holds ${amount === 0 ? 'nothing' : usd(amount)} for this agent's bookings.`]
-  const asks = a.allowance.at === 'open' && a.allowance.asksFirst
+  const asks = a.allowance.at === 'open' ? asksWords(a.allowance.asks) : null
   return spoken(
     holds,
     [leftSentence(a.allowance), ...otherKeySentence(a.otherKeys)],
-    asks ? ['Some or all bookings need your approval first.'] : [],
+    asks === null ? [] : [asks],
   )
 }
 

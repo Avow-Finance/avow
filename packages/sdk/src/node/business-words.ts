@@ -46,14 +46,21 @@ export interface Namer {
   aloud: BusinessNamer
   /** `BUSINESS_NAME_WORDS` once a name was said in quotes, or what the read of names left out. */
   words: () => string[]
+  /** Whether the list of test businesses couldn't be read, so any business may be one. */
+  unread: boolean
   /** The name a test business goes by, or undefined for any other business. */
   testName: (businessId: string) => string | undefined
 }
+
+/** A business said aloud while the list of test businesses can't be read, so it may be one. */
+export const maybeTestBusiness: BusinessNamer = (id) =>
+  `${sandboxBusiness(id)}, which may be a ${TEST_BUSINESS_LABEL}`
 
 /** A namer from the test businesses an answer knows. */
 export function businessNamer(tests: TestBusinesses): Namer {
   let quoted = false
   return {
+    unread: false,
     testName: (id) => tests.get(id),
     name: (id) => {
       const name = tests.get(id)
@@ -80,6 +87,6 @@ export async function namerFrom(read: () => Promise<TestBusinesses>): Promise<Na
   try {
     return businessNamer(await read())
   } catch {
-    return { ...businessNamer(new Map()), words: () => [TEST_SELLERS_UNREAD] }
+    return { ...businessNamer(new Map()), unread: true, words: () => [TEST_SELLERS_UNREAD] }
   }
 }

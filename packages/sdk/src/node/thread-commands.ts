@@ -3,7 +3,7 @@ import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome, ThreadBuyStep } from '../sandbox/thread-buying.js'
 import { takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
-import { askedLine } from './services.js'
+import { askedLine } from './person-words.js'
 import {
   type MoveNames,
   readProposalArgs,

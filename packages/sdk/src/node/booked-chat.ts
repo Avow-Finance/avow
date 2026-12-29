@@ -13,14 +13,21 @@ import { SELLERS_NAMES } from './offer-search.js'
  * and the person doesn't follows in one paragraph for it alone.
  */
 
+/** What the person hears when nobody can say whether the seller is a test business. */
+const MAY_BE_TEST =
+  "Avow's list of test businesses couldn't be read just now, so this seller may be one. A test business delivers nothing and bills nothing."
+
 /** A Markdown link by name. An address of Avow's own holds no bracket or space to escape. */
 const link = (name: string, url: string) => `[${name}](${url})`
 
 export function bookedChat(o: {
-  head: BookedHead
+  head: Omit<BookedHead, 'authorized'>
   receipt: WantReceipt
-  /** Whether the seller is one of Avow's test businesses, which bill nobody. */
-  testBusiness: boolean
+  /**
+   * Whether the seller is one of Avow's test businesses, which bill nobody, or `unknown` when their
+   * list couldn't be read. Then nothing here says a payment is due.
+   */
+  testBusiness: boolean | 'unknown'
   /** What the person asked for, or null where the folder no longer says. */
   want: Pick<Want, 'what' | 'quantity' | 'words'> | null
   /** The price the seller listed, said when the agent agreed less. */
@@ -55,6 +62,7 @@ export function bookedChat(o: {
           `${awaited ? 'Once it accepts, ' : ''}${held} ${awaited ? 'stays' : 'is'} held until ${near(r.releaseDate)}, and what isn't charged comes back.`,
           chargeWords(r, now, near),
         ]),
+    ...(o.testBusiness === 'unknown' ? [MAY_BE_TEST] : []),
     ...(o.picked ?? []),
     `${link('Receipt', head.receipt)} · ${link('Stop this agent', head.stop)}`,
     'Stopping this agent takes your passkey. It ends new commitments and cancels no booking.',
@@ -77,17 +85,26 @@ export function bookedChat(o: {
 export const paymentDue = (
   acceptance: Acceptance | undefined,
   r: WantReceipt | null,
-  testBusiness: boolean,
+  testBusiness: boolean | 'unknown',
 ): WantReceipt['payment'] | null =>
-  r && acceptance === 'accepted' && !testBusiness ? r.payment : null
+  r && acceptance === 'accepted' && testBusiness === false ? r.payment : null
 
 /** What the model hears of paying the price, so it never tells its person to pay when nothing's due. */
 function payWords(
-  o: { head: BookedHead; receipt: WantReceipt; testBusiness: boolean },
+  o: {
+    head: Pick<BookedHead, 'acceptance'>
+    receipt: WantReceipt
+    testBusiness: boolean | 'unknown'
+  },
   near: (unix: bigint) => string,
 ): string[] {
   const { acceptance } = o.head
   if (acceptance === 'missed') return ['Nothing is due, since nothing was booked.']
+  if (o.testBusiness === 'unknown') {
+    return [
+      "Tell your person no payment is due for now, since this may be a test business. Avow's list of test businesses says once it can be read.",
+    ]
+  }
   if (o.testBusiness) {
     return ['Nothing is due, since a test business delivers nothing and bills nothing.']
   }

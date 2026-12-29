@@ -1,7 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
-  type ApprovalRequest,
   type CommitmentReference,
   DECLINE_RETRY_MAX,
   DECLINE_RULES,
@@ -42,7 +41,6 @@ import type { HeldBuy } from '../sandbox/held-price.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
-import type { AskedChange } from '../sandbox/requests.js'
 import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
   canOrderAgain,
@@ -59,6 +57,13 @@ import { bargainWayOut } from './guided-bargain.js'
 import { takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
+import {
+  askAgainWords,
+  askedLine,
+  inTerminal,
+  type Telling,
+  unapprovedSentence,
+} from './person-words.js'
 import { fileStore } from './platform.js'
 import { specSentence } from './spec-sentence.js'
 
@@ -451,12 +456,12 @@ export function orderedAgainSentence(
 }
 
 /** How buying ended, in a sentence. */
-export function outcomeSentence(outcome: ServiceBuyOutcome): string {
+export function outcomeSentence(outcome: ServiceBuyOutcome, told: Telling = inTerminal()): string {
   if (canOrderAgain(outcome)) {
     return `The supplier hasn't answered yet, and nothing was reserved. You can send the same order again for purchase ${outcome.againFor} before ${isoAt(outcome.orderAgainBefore)}.`
   }
   if (outcome.ok) return 'The supplier accepted, so the commitment stands.'
-  if (outcome.asked) return unapprovedSentence(outcome.asked)
+  if (outcome.asked) return unapprovedSentence(outcome.asked, told)
   if (outcome.order.status === 'declined') {
     return `The supplier declined the order, and nothing was reserved. ${declineSentence(outcome.order.decline)}`
   }
@@ -469,29 +474,12 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
   if (outcome.reason === 'approval.human_invalid') return APPROVAL_RAN_OUT
   return outcome.order.status === 'reserved'
     ? `The order stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
-    : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome)}`
+    : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome, told)}`
 }
-
-/** When the agent can ask its person again, for an ask Avow refused as too soon. */
-export const askAgainWords = ({ askAgainAt }: { askAgainAt?: bigint }): string =>
-  askAgainAt === undefined
-    ? ''
-    : ` This agent can ask your person about a booking like it again after ${isoAt(askAgainAt)}.`
 
 /** What a person hears when their approval no longer covered the booking by the time it was funded. */
 export const APPROVAL_RAN_OUT =
   "Not booked. Your person's approval ran out before the seller answered the order, so nothing was reserved. Ask them again if they still want it."
-
-/** What a booking's request came to, for one the administrator can't approve any more. */
-const NOT_APPROVED: Partial<Record<ApprovalRequest['status']['state'], string>> = {
-  declined: 'Your person declined this booking',
-  expired: 'Nobody approved this booking in time',
-  stale: "Your agent's mandate changed after it asked about this booking",
-}
-
-/** Why a booking put to a person ended with nothing reserved, for an order or a thread alike. */
-export const unapprovedSentence = ({ request }: AskedChange): string =>
-  `${NOT_APPROVED[request.status.state] ?? "The approval doesn't cover this booking any more"}, so nothing was reserved. Ask your person before you try again.`
 
 /** What a person hears when they approved a booking its seller could no longer make. */
 export const SOLD_OUT_WHILE_DECIDING =
@@ -502,25 +490,6 @@ export const soldOut = (outcome: ServiceBuyOutcome): boolean =>
   !outcome.ok &&
   outcome.order.status === 'declined' &&
   outcome.order.decline.reason === 'capacity.exhausted'
-
-/**
- * What a booking says while a person decides it, for an order or a thread alike. An approval books
- * this one booking and changes no limit, and the agent funds it by itself once it comes.
- */
-export const awaitingPersonSentence = ({ request }: AskedChange): string =>
-  `Nothing is booked yet. Your person decides this one booking, since your agent's mandate asks them before a booking like it, and it lapses at ${isoAt(request.expiresAt)}. Your agent books it by itself once they approve, and none of its limits change.`
-
-/** What a terminal prints once a booking is put to a person, while the command waits on them. */
-export const askedLine = (asked: AskedChange): string =>
-  `${awaitingPersonSentence(asked)} They approve or decline it with their passkey here, and the link grants nothing by itself: ${asked.link}`
-
-/** A booking's request as an answer's JSON carries it, while it waits and after. */
-export const personFacts = ({ request, link }: AskedChange) => ({
-  request: request.id,
-  state: request.status.state,
-  link,
-  expiresAt: Number(request.expiresAt),
-})
 
 /**
  * The reason code a buy that ended without a commitment names for its buyer: the supplier's reason

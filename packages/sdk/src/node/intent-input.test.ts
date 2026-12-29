@@ -40,7 +40,7 @@ const never = async () => {
 describe('what a tool answers for a purchase already made', () => {
   it('is no error, with the time, the receipt and the step to ask the person', async () => {
     const error = new AlreadyBought(earlier(), NOW, CODE)
-    const answer = await alreadyBoughtAnswer(error, NOW, named, never)
+    const answer = await alreadyBoughtAnswer(error, NOW, named, null, never)
     expect(answer.isError).toBe(false)
     expect(answer.text).toMatch(
       /^You already booked this at \d\d:\d\d\. Here's the receipt: https:\S+ Nothing new was bought\. Ask your person whether they want another one as well\. Only if they say yes, make the same call within ten minutes with another set to one-more-0123456789abcdef\.$/,
@@ -60,11 +60,18 @@ describe('what a tool answers for a purchase already made', () => {
 
   it('names what was booked, when and from whom where the words differ', async () => {
     const error = new AlreadyBought(earlier({ likeness: 'alike', receipt: null }), NOW, CODE)
-    const { text, structured } = await alreadyBoughtAnswer(error, NOW, () => 'Acme', never)
+    const { text, structured } = await alreadyBoughtAnswer(error, NOW, () => 'Acme', null, never)
     expect(text).toMatch(
       /^You booked 2 × "Transcript" from Acme at \d\d:\d\d\. This request is worded differently, so nothing new was bought\. Ask your person whether they want another one as well\./,
     )
     expect(structured).toMatchObject({ alreadyBought: { sameWords: false } })
+  })
+
+  it('says what the person turned down before the step to ask them again', async () => {
+    const no = 'Your person turned down 24 units of "Transcript" at $52.80.'
+    const error = new AlreadyBought(earlier(), NOW, CODE)
+    const { text } = await alreadyBoughtAnswer(error, NOW, named, no, never)
+    expect(text).toContain(`receipt=abc ${no} Nothing new was bought. Ask your person`)
   })
 
   it('carries on the order this folder still sees through, and says where it is now', async () => {
@@ -79,6 +86,7 @@ describe('what a tool answers for a purchase already made', () => {
       new AlreadyBought(open, NOW, null),
       NOW,
       named,
+      null,
       carryOn,
     )
     expect(answer.text).toContain('nothing new was sent. Order efef')
@@ -89,7 +97,9 @@ describe('what a tool answers for a purchase already made', () => {
     expect(JSON.stringify(answer)).not.toContain('another')
     // An open order for what may be another errand is told of and left alone.
     const alike = new AlreadyBought({ ...open, likeness: 'alike' }, NOW, CODE)
-    expect((await alreadyBoughtAnswer(alike, NOW, named, never)).text).toContain('Ask your person')
+    expect((await alreadyBoughtAnswer(alike, NOW, named, null, never)).text).toContain(
+      'Ask your person',
+    )
   })
 
   it('prints the same for a command, with the flag that buys another', () => {

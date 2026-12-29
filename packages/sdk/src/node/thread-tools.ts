@@ -27,13 +27,14 @@ import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { OFFER_ID_PROPERTY } from './offer-by-id.js'
 import {
-  APPROVAL_RAN_OUT,
   askAgainWords,
   awaitingPersonSentence,
+  inTerminal,
   personFacts,
-  threadReceipt,
+  type Telling,
   unapprovedSentence,
-} from './services.js'
+} from './person-words.js'
+import { APPROVAL_RAN_OUT, threadReceipt } from './services.js'
 import { MOVE_AS_AGREED, threadFacts, threadStanding } from './thread-facts.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -289,6 +290,7 @@ const TOOL_MOVES: MoveNames = {
 export function threadOutcomeSentence(
   outcome: ThreadBuyOutcome,
   names: MoveNames = TOOL_MOVES,
+  told: Telling = inTerminal(),
 ): string {
   if (outcome.ok) {
     const receipt = threadReceipt(outcome.order)
@@ -303,7 +305,7 @@ export function threadOutcomeSentence(
     const head = outcome.order.thread.moves.findLast((m) => m.move.kind === 'counter')?.move
     return `The seller countered with ${head ? termsWords(head) : 'other terms'}. The next move is yours: ${names.counter}, ${names.accept}, or ${names.withdraw} to walk away. ${MOVE_AS_AGREED}`
   }
-  if (outcome.asked) return unapprovedSentence(outcome.asked)
+  if (outcome.asked) return unapprovedSentence(outcome.asked, told)
   if (outcome.reason === 'acceptance.missed') {
     return "The seller didn't accept on your lock in time, so the reserve goes back to your business."
   }
@@ -313,7 +315,7 @@ export function threadOutcomeSentence(
   }
   return outcome.order.status === 'reserved'
     ? `The thread stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
-    : `The thread ended with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome)}`
+    : `The thread ended with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome, told)}`
 }
 
 /** The buyer's thread orders this server is seeing through, and how each ended. */
@@ -341,10 +343,15 @@ export function threadMoveTools(
     carryOn?: boolean
     /** How an answer about a booking just put to a person opens, with its link. */
     askLead?: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
+    /** What the sellers are called and the time where the person is. */
+    telling?: () => Promise<Telling>
+    /** A buyer's booked thread as its person reads it, with what only the agent hears after. */
+    bookedChat?: (order: ThreadOrder, rest: readonly string[]) => Promise<string | null>
   } = {},
 ) {
   const runs = new Map<string, Run>()
   const carryOn = options.carryOn ?? true
+  const telling = options.telling ?? (async () => inTerminal())
 
   /** Starts seeing a buyer's thread through, unless this server already is. */
   function see(mine: SandboxServices, orderId: string): Run {
@@ -393,9 +400,15 @@ export function threadMoveTools(
     const outcome = run.ended
     if (outcome) {
       runs.delete(orderId)
+      const history = outcome.ok ? threadHistory(outcome.order) : null
+      const booked = outcome.ok
+        ? await options.bookedChat?.(outcome.order, [...said, ...(history ? [history] : [])])
+        : null
       return refusedAnswer(
         {
-          text: [...said, threadOutcomeSentence(outcome)].join(' '),
+          text:
+            booked ??
+            [...said, threadOutcomeSentence(outcome, TOOL_MOVES, await telling())].join(' '),
           structured: {
             order: orderId,
             status: outcome.order.status,
@@ -423,7 +436,7 @@ export function threadMoveTools(
       text: [
         ...(led ? [`${led.lead}\n\n`] : []),
         ...said,
-        ...(asked ? [awaitingPersonSentence(asked)] : []),
+        ...(asked ? [awaitingPersonSentence(asked, await telling())] : []),
         stands(order),
         `This server keeps seeing it through while it runs. Call negotiate with order ${orderId} to read where it got to.`,
       ].join(' '),

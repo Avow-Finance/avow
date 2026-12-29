@@ -516,7 +516,7 @@ describe('a plain order a person decides', () => {
       const said = await seeOrderThrough(again, order, { pollEvery: 1, onCarriedOn: carried })
       expect(carried).toHaveBeenCalledOnce()
       if (decision === 'approved') expect(said).toBeNull()
-      else expect(said).toContain('Your person declined this booking')
+      else expect(said).toContain('Your person turned down 2 units of "Transcript" at $100 from')
       const booked = decision === 'approved' ? 1 : 0
       expect(w.seen.holds).toHaveLength(1)
       expect(w.seen.asks).toHaveLength(1)
@@ -527,7 +527,9 @@ describe('a plain order a person decides', () => {
 
   it('goes out for nobody when they decline, and says so', async () => {
     const w = await ordering()
-    expect(await w.order('declined')).toContain('Your person declined this booking')
+    expect(await w.order('declined')).toContain(
+      'Your person turned down 2 units of "Transcript" at $100 from',
+    )
     expect(w.seen.orders).toEqual([])
   })
 
