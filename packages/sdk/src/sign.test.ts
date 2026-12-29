@@ -101,6 +101,14 @@ describe('signing for a business account', () => {
       const td = mandateTypedData(signed.message, DOMAIN)
       expect(await isSignedBy(td, signed.signature, account, keychain)).toBe(true)
     }
+    // A price it asks a person above signs at version 5.
+    for (const m of [first, replacement]) {
+      const asks = { ...m, approvalAbovePrice: dollars(100) }
+      const signed = await signMandate(asks, DOMAIN, accountSigner(account, root))
+      expect(signed.schemaVersion).toBe('5')
+      const td = mandateTypedData(signed.message, DOMAIN)
+      expect(await isSignedBy(td, signed.signature, account, keychain)).toBe(true)
+    }
   })
 
   it('produces nothing the keychain accepts when the key signs bare', async () => {

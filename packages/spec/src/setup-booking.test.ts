@@ -8,6 +8,7 @@ import {
 } from './setup-approval.js'
 import {
   BOUND_SIGNATURE,
+  isSetupBookingMandate,
   type SetupBooking,
   sameSetupBooking,
   setupBookingApprovalExpiry,
@@ -178,6 +179,25 @@ describe('the mandate a booking setup lands', () => {
     expect(
       setupBookingMandateProblem({ ...mandate, ...change } as Mandate, booking, TOKEN),
     ).not.toBeNull()
+  })
+})
+
+describe('isSetupBookingMandate', () => {
+  it('reads the mandate a booking setup lands as one', () => {
+    expect(isSetupBookingMandate(mandate)).toBe(true)
+  })
+
+  it.each([
+    ['one that replaced another', { replaces: SALT }],
+    ['a rule of never', { approvalRule: { kind: 'never' } }],
+    ['two suppliers', { suppliers: [...mandate.suppliers, 'sandbox-other'] }],
+    ['more held at once than for one', { capOpenReserves: mandate.capOpenReserves + 1n }],
+    [
+      'a daily limit',
+      { paymentLimits: [{ token: TOKEN.token, amount: booking.reserve, period: DAY }] },
+    ],
+  ] as const)('reads no mandate with %s as one', (_, change) => {
+    expect(isSetupBookingMandate({ ...mandate, ...change } as Mandate)).toBe(false)
   })
 })
 

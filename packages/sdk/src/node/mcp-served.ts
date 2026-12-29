@@ -1,4 +1,5 @@
 import { fetchAsClient } from '../http.js'
+import { processFetch } from '../sandbox/deployment.js'
 import { mcpAgentOn } from './mcp-agent.js'
 import type { McpHost } from './mcp-host.js'
 import { mcpMessages } from './mcp-messages.js'
@@ -27,7 +28,7 @@ export function mcpServed(
   const agent = mcpAgentOn({
     ...host,
     client,
-    fetch: fetchAsClient(host.fetch ?? ((input, init) => fetch(input, init)), label),
+    fetch: fetchAsClient(host.fetch ?? processFetch, label),
   })
   const messages = mcpMessages({
     agent,

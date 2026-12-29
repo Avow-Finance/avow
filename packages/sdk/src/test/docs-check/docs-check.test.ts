@@ -356,7 +356,7 @@ describe('the MCP tools a page names', () => {
     expect(
       toolCallProblem(
         'want',
-        '{ "what": "H100 hour", "quantity": 24, "deliver_by": "2026-12-21T17:00:00+09:00", "max_total": 60, "asked_in_words": "24 H100 hours" }',
+        '{ "what": "H100 hour", "quantity": 24, "deliver_by": "2026-12-21T17:00:00+09:00", "max_total": 60, "seller": "nobody named", "asked_in_words": "24 H100 hours" }',
       ),
     ).toBeNull()
     expect(toolCallProblem('want', '{ "what": "H100 hour", "amount": 24 }')).toBe(
@@ -366,7 +366,7 @@ describe('the MCP tools a page names', () => {
     const by = (time: string) =>
       toolCallProblem(
         'want',
-        `{ "what": "H100 hour", "quantity": 24, "deliver_by": "${time}", "max_total": 60, "asked_in_words": "24 H100 hours" }`,
+        `{ "what": "H100 hour", "quantity": 24, "deliver_by": "${time}", "max_total": 60, "seller": "nobody named", "asked_in_words": "24 H100 hours" }`,
       )
     expect(by("<Friday's date>T17:00:00+09:00")).toBeNull()
     expect(by("<Friday's date> at five")).toMatch(/^The want tool refuses the call/)
@@ -509,6 +509,7 @@ describe('what a review planted and saw pass', () => {
           quantity: 24,
           deliver_by: '2099-12-11T17:00:00+09:00',
           max_total: 60,
+          seller: 'nobody named',
           asked_in_words: '24 H100 hours by Friday',
           ...args,
         }),

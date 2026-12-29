@@ -14,6 +14,7 @@ import {
   type RefusalLayer,
   refusalSentence,
   type SessionEvent,
+  shownText,
   type ToolLimits,
 } from '@avow-finance/spec'
 import { verifyUrl } from '../sandbox/session.js'
@@ -195,7 +196,7 @@ export class Toolbox {
       ctx,
       'read_order',
       true,
-      `Order ${order.orderId}: ${t.subject.work.kind} on ${t.subject.compute.count} ${t.subject.compute.gpu} for ${content.price.split(',')[0]}`,
+      `Order ${order.orderId}: ${shownText(t.subject.work.kind)} on ${t.subject.compute.count} ${shownText(t.subject.compute.gpu)} for ${content.price.split(',')[0]}`,
     )
     return { ok: true, content: json(content) }
   }
@@ -321,7 +322,7 @@ export class Toolbox {
       ctx,
       'book_compute',
       true,
-      `Booked ${quantity} ${offer.gpu} of ${offer.id} as ${booking.id}, reserving ${formatUsd(booking.reserve)}, and ${offer.supplier} accepted`,
+      `Booked ${quantity} ${shownText(offer.gpu)} of ${offer.id} as ${booking.id}, reserving ${formatUsd(booking.reserve)}, and ${offer.supplier} accepted`,
     )
     this.state.recorded.push({
       run: ctx.run,

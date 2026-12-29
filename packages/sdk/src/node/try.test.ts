@@ -877,6 +877,8 @@ describe('try salesperson', () => {
           return { version: published, id: `0x${'0f'.repeat(32)}` as Hex, standing: null }
         },
         published: async () => (published ? [published] : []),
+        setAcceptAt: async () => {},
+        keptAcceptAts: async () => [],
         sellerStanding: async () =>
           ({ state: signed ? 'in_force' : (o.standing ?? 'missing'), notice: '' }) as never,
         keptSellAsk: async () => null,

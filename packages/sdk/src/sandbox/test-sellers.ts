@@ -7,7 +7,7 @@ import {
   type TenderOffer,
   type TestSeller,
 } from '@avow-finance/spec'
-import { deploymentOf, readDeploymentFile } from './deployment.js'
+import { deploymentOf, processFetch, readDeploymentFile } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import type { SandboxSupplier } from './store.js'
 
@@ -38,7 +38,12 @@ export const testSellerIds = (t: SandboxTestSellers): string[] =>
   t.listed ? t.sellers.map((s) => s.businessId) : []
 
 export async function sandboxTestSellers(
-  o: { screenUrl?: string; fetch?: typeof fetch } = {},
+  o: {
+    screenUrl?: string
+    fetch?: typeof fetch
+    /** How old the read may be, for a caller that takes only the sellers' names from it. */
+    maxAge?: number
+  } = {},
 ): Promise<SandboxTestSellers> {
   return (await readTestSellers(o)).sellers
 }
@@ -62,12 +67,23 @@ export async function sandboxTestBusinesses(
   return names
 }
 
-/** The test sellers the deployment file lists, read once, with the demo GPU supplier's URL. */
+/**
+ * How old a read of the test sellers may be, in milliseconds. The file lists what each one sells and
+ * at what price, which can change at any time, so only the steps of one call share a read.
+ */
+const TEST_SELLERS_LAST_MS = 5_000
+
+/** The test sellers the deployment file lists, with the demo GPU supplier's URL. */
 async function readTestSellers(o: {
   screenUrl?: string
   fetch?: typeof fetch
+  maxAge?: number
 }): Promise<{ supplierUrl: string; sellers: SandboxTestSellers }> {
-  const file = await readDeploymentFile(o.screenUrl ?? SANDBOX_SCREEN_URL, o.fetch)
+  const file = await readDeploymentFile(
+    o.screenUrl ?? SANDBOX_SCREEN_URL,
+    o.fetch ?? processFetch,
+    o.maxAge ?? TEST_SELLERS_LAST_MS,
+  )
   // The file has to describe a deployment the SDK would work against at all. That checks the
   // factory the same file names, and says nothing more about who wrote the list.
   const { supplierUrl } = deploymentOf(file)

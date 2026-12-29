@@ -137,6 +137,19 @@ describe('a join', () => {
     expect(setupJoinProblem(request, named, wider, at)?.code).toBe('setup.terms_invalid')
   })
 
+  it('is refused for a price to ask above, which one allowed booking has no use for', () => {
+    const asks = { ...approved, buyer: { ...buyer, approvalAbovePrice: 1n } }
+    const named = { ...join, approved: setupJoinApprovedHash(asks) }
+    const reads = { ...request, terms: { ...terms, readsMandateVersions: ['5'] } }
+    const proposal = approvalTermsHash(reads)
+    for (const [asked, m] of [
+      [request, named],
+      [reads, { ...named, proposal }],
+    ] as const) {
+      expect(setupJoinProblem(asked, m, asks, at)).not.toBeNull()
+    }
+  })
+
   it('never books a business with itself', () => {
     const self = { ...business, businessId: booking.supplier }
     const named = { ...join, businessId: booking.supplier }
@@ -191,6 +204,8 @@ describe("a join's digest", () => {
       bookingApproval: id('x'),
       supplier: ACCOUNT,
       supplierChanges: 2n,
+      restoresSupplier: true,
+      boughtBefore: `0x${'ab'.repeat(16)}`,
       session: id('x'),
       expiry: NOW + 241n,
     }

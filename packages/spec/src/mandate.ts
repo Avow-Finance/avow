@@ -1,4 +1,5 @@
 import { isAddressEqual } from 'viem'
+import { formatPeriod, formatUsd } from './amount-words.js'
 import { type CheckedChainedTerms, isChainedTerms } from './dependencies.js'
 import { termsPrice } from './price.js'
 import type { TermsProfile } from './profiles.js'
@@ -13,7 +14,13 @@ import {
   validateChainedTerms,
   validateTerms,
 } from './terms.js'
-import type { ApprovalRule, ChainedTerms, Mandate, ReserveRequest } from './types.js'
+import type {
+  ApprovalRule,
+  ChainedTerms,
+  Mandate,
+  PricePeriodLimit,
+  ReserveRequest,
+} from './types.js'
 
 /**
  * The layers that hold an agent to its mandate's price limit, in the order they check it. The lock
@@ -99,6 +106,14 @@ export function validateMandate(m: Mandate): ReasonCode | null {
     return 'mandate.invalid'
   }
   if (m.approvalRule.kind === 'above' && m.approvalRule.amount < 0n) return 'mandate.invalid'
+  if (m.approvalAbovePrice !== undefined) {
+    if (m.approvalAbovePrice <= 0n) return 'mandate.invalid'
+    // A rule that asks about every booking leaves nothing for a price to decide. One that never asks
+    // about a reserve, or only above a larger one, would let the agent hold more than the price it
+    // asks above with nobody asked, since nothing ties a GPU booking's reserve to its price.
+    const { approvalRule: rule } = m
+    if (rule.kind !== 'above' || rule.amount > m.approvalAbovePrice) return 'mandate.invalid'
+  }
   return null
 }
 
@@ -127,6 +142,59 @@ export function priceLimitProblem(
 ): 'mandate.over_price_limit' | null {
   if (m.priceCapPerCommitment === undefined) return null
   return termsPrice(terms) > m.priceCapPerCommitment ? 'mandate.over_price_limit' : null
+}
+
+/**
+ * The rule on the reserve that goes with a price a mandate asks above, when nobody named a tighter
+ * one: above the same amount, so the person is asked when either the price or the money held is
+ * more. A service's reserve is never above its price, so for one it asks nothing more.
+ */
+export const reserveRuleBeside = (approvalAbovePrice: bigint): ApprovalRule => ({
+  kind: 'above',
+  amount: approvalAbovePrice,
+})
+
+/**
+ * Whether terms are priced above the amount the mandate asks a person about. A price equal to it
+ * doesn't ask, and a mandate without the rule never asks here. It reads no lock, so version 3
+ * terms come as they are. `checkMandate` makes the same comparison once every limit has passed.
+ */
+export const asksAbovePrice = (
+  m: Pick<Mandate, 'approvalAbovePrice'>,
+  terms: AnyTerms | ChainedTerms,
+): boolean => m.approvalAbovePrice !== undefined && termsPrice(terms) > m.approvalAbovePrice
+
+/**
+ * Why a price a mandate would ask above could never ask beside its price limits, in words, or null
+ * when it could. A booking over a limit is refused before anyone is asked, so with a limit no
+ * higher than the price, nothing is left for the person to approve. A setup is held to it, so
+ * nobody approves a rule that reads as a check and never is one. `validateMandate` isn't, since a
+ * change that brings a limit down under the price only narrows what the agent may do.
+ */
+export function neverAsksProblem(m: {
+  approvalAbovePrice?: bigint | undefined
+  priceLimit?: bigint | undefined
+  pricePeriodLimit: PricePeriodLimit | null
+}): string | null {
+  const ask = m.approvalAbovePrice
+  if (ask === undefined) return null
+  const never = (limit: string, raise: string) =>
+    `${limit}, so it could never ask you about a booking above ${formatUsd(ask)}. ${raise}, or ask about smaller bookings`
+  if (m.priceLimit !== undefined && m.priceLimit <= ask) {
+    return never(
+      `Your agent can only spend ${formatUsd(m.priceLimit)} on one booking`,
+      'Raise the most for one booking',
+    )
+  }
+  const period = m.pricePeriodLimit
+  if (period !== null && period.amount <= ask) {
+    const any = `in any ${formatPeriod(period.period)}`
+    return never(
+      `Your agent can only spend ${formatUsd(period.amount)} ${any}`,
+      `Raise the most ${any}`,
+    )
+  }
+  return null
 }
 
 /**
@@ -231,7 +299,9 @@ export function checkMandate(input: MandateCheckInput): MandateCheck {
   if (overPeriod) return deny(overPeriod)
   if (mandateEndsBeforeWindow(m, enforced)) return deny('mandate.ends_before_window')
 
-  if (handsToPerson(m.approvalRule, amount)) {
+  // The rule on the reserve and the rule on the price stand side by side, and either one asks. The
+  // lock reads neither, so this check, in the SDK and in Avow's API, is all that asks.
+  if (handsToPerson(m.approvalRule, amount) || asksAbovePrice(m, r.terms)) {
     return { result: 'needs_human', reason: 'approval.human_required' }
   }
   return { result: 'approved', reason: 'approved' }

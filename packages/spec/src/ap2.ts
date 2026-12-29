@@ -71,6 +71,8 @@ const avowExtensionJson = z.strictObject({
     z.strictObject({ token: z.string(), amount: z.string(), period_seconds: z.string() }),
   ),
   approval_rule: z.union([z.enum(['never', 'always']), z.strictObject({ above: z.string() })]),
+  /** The price the mandate asks a person above, left out when it has none. */
+  approval_above_price: z.string().exactOptional(),
   nonce: z.string(),
 })
 export type AvowMandateExtension = z.input<typeof avowExtensionJson>
@@ -129,6 +131,9 @@ export function toAp2IntentMandate(
           period_seconds: l.period.toString(),
         })),
         approval_rule: rule.kind === 'above' ? { above: rule.amount.toString() } : rule.kind,
+        ...(m.approvalAbovePrice === undefined
+          ? {}
+          : { approval_above_price: m.approvalAbovePrice.toString() }),
         nonce: m.nonce.toString(),
       },
     },
@@ -189,6 +194,9 @@ export function fromAp2IntentMandate(json: unknown): Parsed<Mandate> {
       period: l.period_seconds,
     })),
     approvalRule: typeof rule === 'string' ? { kind: rule } : { kind: 'above', amount: rule.above },
+    ...(avow.approval_above_price === undefined
+      ? {}
+      : { approvalAbovePrice: avow.approval_above_price }),
     expiry,
     nonce: avow.nonce,
   } satisfies z.input<typeof mandateJson>)

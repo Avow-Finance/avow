@@ -25,8 +25,9 @@ import {
 /**
  * What a buying agent with no business yet asks a seller for once: the listed offer version whole,
  * the units, the unit price it opens at, the lead time, the moment it built the terms at, and the
- * commitment id and salt it fixed. The ask is signed by the agent's own key under the factory,
- * which is the key the quote names. The offer is the buyer's copy, so the seller answers only on a
+ * commitment id and salt it fixed. The ask is signed by the agent's own key,
+ * which is the key the quote names, under the factory, or under its business's own lock when it has
+ * one. An agent with a business asks only about one booking its mandate hands to a person. The offer is the buyer's copy, so the seller answers only on a
  * version it publishes itself.
  */
 export const firmQuoteAskJson = z.strictObject({
@@ -97,6 +98,12 @@ export const firmQuoteAskStandingJson = z.strictObject({
   id: z.string().refine((id) => isApprovalRequestId(id), 'an ask id'),
   buyerKey: address,
   seller: businessIdJson,
+  /**
+   * The buyer's business, as Avow enrolled its agent's key, when the ask is for one booking its
+   * mandate hands to a person. Absent for an agent whose person has no business yet. Avow serves an
+   * ask that names one only to a reader that sends `FIRM_QUOTE_BUYER_HEADER`.
+   */
+  buyer: businessIdJson.optional(),
   ask: firmQuoteAskJson,
   expiresAt: u64,
   answer: z.discriminatedUnion('kind', [
@@ -113,6 +120,18 @@ export const firmQuoteAskStandingJson = z.strictObject({
   ]),
 })
 export type FirmQuoteAskStanding = z.infer<typeof firmQuoteAskStandingJson>
+
+/**
+ * The header a selling agent's request carries when its SDK reads asks that name the buyer's
+ * business. Avow leaves such asks out of the inbox without it, since a reader from before them
+ * refuses the whole inbox.
+ */
+export const FIRM_QUOTE_BUYER_HEADER = 'avow-firm-quote-buyer'
+export const FIRM_QUOTE_BUYER_READ = 'business'
+
+/** Whether a request's header says its SDK reads asks that name the buyer's business. */
+export const readsFirmQuoteBuyer = (header: string | null | undefined): boolean =>
+  header === FIRM_QUOTE_BUYER_READ
 
 /** What Avow answers a selling agent reading its firm quote asks: the asks that wait on it. */
 export const firmQuoteInboxJson = z.strictObject({ asks: z.array(firmQuoteAskStandingJson) })

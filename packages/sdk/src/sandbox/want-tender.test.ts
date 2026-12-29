@@ -140,6 +140,7 @@ function deps(
       ) as ServicePreflight
     },
     agentKey: async () => '0x00000000000000000000000000000000000a6e47',
+    bargainSecret: async () => `0x${'5e'.repeat(32)}`,
   }
   return { deps: d, checked }
 }

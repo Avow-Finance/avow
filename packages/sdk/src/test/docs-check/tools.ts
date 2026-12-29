@@ -1,9 +1,9 @@
 import { readChangeInput } from '../../node/change-input.js'
 import { MCP_TOOLS } from '../../node/mcp.js'
 import { readSetupInput } from '../../node/setup-input.js'
-import { readWantInput } from '../../node/want.js'
+import { readWantInput, sellerGiven } from '../../node/want.js'
 import { readWantDraft } from '../../node/want-setup.js'
-import { readWantWords } from '../../node/want-words.js'
+import { readWantWords, sellerUnanswered } from '../../node/want-words.js'
 import { A_ZONE } from './commands.js'
 import { type Block, type DocPage, isHypothetical, type Problem } from './pages.js'
 
@@ -276,9 +276,12 @@ export const OWN_READERS: Record<string, (args: Record<string, unknown>) => stri
   // business too.
   want: (args) =>
     refusal(() => {
-      const want = readWantInput(args, 0n, A_ZONE)
+      const want = readWantInput({ ...args, seller: sellerGiven(args.seller) }, 0n, A_ZONE)
       if ('error' in want) return want
-      const words = readWantWords(want, args.asked_in_words, true)
+      const unanswered = sellerUnanswered(args.seller)
+      const words = unanswered
+        ? { ok: false as const, answer: unanswered }
+        : readWantWords(want, args.asked_in_words, true)
       return words.ok ? want : { error: words.answer.text }
     }) ??
     (args.business_name === undefined && args.country === undefined

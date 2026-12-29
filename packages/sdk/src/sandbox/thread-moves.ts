@@ -102,6 +102,8 @@ export interface ThreadMoveDeps {
     offer: ServiceOfferVersion
     quantity: number
     builtAt: bigint
+    /** Whether agreed terms the mandate hands to a person can be put to one, so they pass. */
+    forPerson?: true
   }): Promise<ServicePreflight>
   sellerStanding(): Promise<SellerStanding>
   /**
@@ -185,6 +187,7 @@ export function threadMoves(deps: ThreadMoveDeps) {
         offer: proposedVersion(order.thread.base, proposal),
         quantity: proposal.quantity,
         builtAt: proposal.builtAt,
+        forPerson: true,
       })
       if (!checked.passes) {
         throw new ThreadMoveRefusal(

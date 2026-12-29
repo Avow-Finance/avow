@@ -307,6 +307,8 @@ export const mandateJson = z.strictObject({
   categories: z.array(z.string().min(1)),
   paymentLimits: z.array(z.strictObject({ token: address, amount: u256, period: u64 })).min(1),
   approvalRule: approvalRuleJson,
+  /** Asking above nothing is asking about every booking, which the rule `always` says instead. */
+  approvalAbovePrice: u256.refine((v) => v > 0n, 'a price above zero').exactOptional(),
   expiry: u64,
   nonce: u256,
   /** The mandate this one replaces, which is never the zero hash, since that marks a first one. */

@@ -28,17 +28,19 @@ import {
 } from '@avow-finance/spec'
 import { type Hex, toHex } from 'viem'
 import type { AgentKey } from '../agent.js'
-import { AvowApiError, refusedOutright } from '../http.js'
+import { AvowApiError, newReadCursor, type ReadCursor, refusedOutright } from '../http.js'
 import type { ServicePreflight } from './agent.js'
+import type { AskSeeing, Reserved, Unreserved } from './booking-asks.js'
 import { keepChoice } from './choices.js'
-import { pause } from './connect.js'
 import { type BuyingIntent, type IntentDesk, unitsOf } from './intents.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { OrderClaim } from './order-claim.js'
+import type { AskedChange } from './requests.js'
 import type { ReadThread } from './services.js'
 import { inTurn, isRecord, readJson, type SandboxStore, whileSending, write } from './store.js'
 import { threadAgreement } from './thread-agreement.js'
 import { ThreadMoveRefusal } from './thread-moves.js'
+import { pauseUnlessTold } from './told.js'
 
 /**
  * A buyer's agent opening a thread order and seeing it through. The agent proposes terms on a
@@ -82,6 +84,8 @@ export interface ProposedTerms {
 export type ThreadBuyStep =
   | { step: 'opened'; order: ThreadOrder }
   | { step: 'agreed'; order: ThreadOrder }
+  /** The mandate hands the agreed booking to a person, who is asked, and the thread waits on them. */
+  | { step: 'asked'; asked: AskedChange }
   | { step: 'reserved'; fundedIn: Hex | null }
   | { step: 'accepted'; acceptedIn: Hex | null }
 
@@ -100,6 +104,10 @@ export type ThreadBuyOutcome =
       turn: null
       reason: ReasonCode | 'order.expired' | 'acceptance.missed'
       order: ThreadOrder
+      /** The request the administrator declined or left to lapse, when the mandate handed them it. */
+      asked?: AskedChange
+      /** When the agent can ask the administrator again, where Avow refused an ask as too soon. */
+      askAgainAt?: bigint
     }
 
 /** What the buyer's side uses, which `sandboxServices` hands in and a test replaces. */
@@ -112,28 +120,34 @@ export interface ThreadBuyingDeps {
   agentKey: Pick<AgentKey, 'sign' | 'accessKeyAddress'>
   /** Sends the opening request with the agent's key, and answers with Avow's thread order. */
   open(request: ThreadOrderRequest): Promise<ThreadOrder>
-  readThread(orderId: string): Promise<ReadThread>
+  /** Reads a thread. With a cursor, Avow holds the read until the thread changes. */
+  readThread(orderId: string, cursor?: ReadCursor): Promise<ReadThread>
   /** Whether the agent's mandate lets it stand behind units of an offer built at a moment. */
   checkBuyer(o: {
     offer: ServiceOfferVersion
     quantity: number
     builtAt: bigint
+    /** Whether agreed terms the mandate hands to a person can be put to one, so they pass. */
+    forPerson?: true
   }): Promise<ServicePreflight>
   /** Whether the agent's lock already holds a reserve for the commitment. */
   held(commitmentId: Hex): Promise<boolean>
+  /** Whether a reserve Avow approved for a commitment can still land before `acceptBy`. */
+  mayStillLand(commitmentId: Hex, acceptBy: bigint): Promise<boolean>
   /** What holds a thread to one purchase with every other way of buying the same thing. */
   intents: Pick<IntentDesk, 'begin' | 'resume' | 'accepted' | 'over'>
   /**
    * Funds a checked quote as a service order's quote is funded, under the agent's mandate, unless
    * the lock already holds its reserve, and adds the commitment to the ones the agent made.
    */
-  reserve(o: {
-    commitmentId: Hex
-    supplier: string
-    quote: ServiceQuote
-  }): Promise<{ ok: true; fundedIn: Hex | null } | { ok: false; reason: ReasonCode }>
+  reserve(
+    o: { commitmentId: Hex; supplier: string; quote: ServiceQuote } & AskSeeing,
+  ): Promise<Reserved>
   /** Tells the mailbox the reserve landed, and answers with the thread order Avow then holds. */
-  reportReserved(orderId: string, fundedIn: Hex | null, signal?: AbortSignal): Promise<ThreadOrder>
+  reportReserved(
+    orderId: string,
+    of: { commitmentId: Hex; builtAt: bigint; fundedIn: Hex | null; signal?: AbortSignal },
+  ): Promise<ThreadOrder | null>
   now(): bigint
 }
 
@@ -287,6 +301,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       offer: proposedVersion(o.offer, move),
       quantity: move.quantity,
       builtAt: move.builtAt,
+      forPerson: true,
     })
     if (!checked.passes) {
       throw new ThreadMoveRefusal(
@@ -452,8 +467,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    * The thread as Avow holds it, once it replays and opens with the very proposal this agent kept,
    * or the refusal that says why it can't be trusted.
    */
-  async function trusted(mine: ThreadOrderRequest): Promise<ThreadOrder> {
-    const { order, problem } = await readOrSend(mine)
+  async function trusted(mine: ThreadOrderRequest, cursor?: ReadCursor): Promise<ThreadOrder> {
+    const { order, problem } = await readOrSend(mine, cursor)
     if (problem) {
       throw new ThreadCopyRefusal(problem, "Avow's copy of the thread doesn't replay")
     }
@@ -490,13 +505,13 @@ export function threadBuying(deps: ThreadBuyingDeps) {
    * Reads the thread. When Avow holds no thread for the opening this agent kept, since the send
    * ended with no answer before Avow took it, it sends the opening again unchanged first.
    */
-  async function readOrSend(mine: ThreadOrderRequest): Promise<ReadThread> {
+  async function readOrSend(mine: ThreadOrderRequest, cursor?: ReadCursor): Promise<ReadThread> {
     try {
-      return await deps.readThread(mine.orderId)
+      return await deps.readThread(mine.orderId, cursor)
     } catch (error) {
       if (!(error instanceof AvowApiError) || error.status !== 404) throw error
       await send(mine)
-      return deps.readThread(mine.orderId)
+      return deps.readThread(mine.orderId, cursor)
     }
   }
 
@@ -512,8 +527,11 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     mine: ThreadOrderRequest,
     order: ThreadOrder,
     agreed: { proposal: NegotiationMove; quote: ServiceQuote },
-    signal?: AbortSignal,
-  ): Promise<{ order: ThreadOrder; fundedIn: Hex | null } | { reason: ReasonCode }> {
+    seeing: AskSeeing,
+  ): Promise<
+    | { order: ThreadOrder; fundedIn: Hex | null }
+    | (Omit<Unreserved, 'reason'> & { reason: ReasonCode | 'acceptance.missed' })
+  > {
     const { proposal, quote } = agreed
     const commitmentId = mine.proposal.move.commitmentId
     const changed = serviceQuoteProblem(
@@ -527,11 +545,23 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       quote,
       deps.settlement,
     )
-    if (changed) return { reason: changed }
-    const reserved = await deps.reserve({ commitmentId, supplier: mine.base.supplier, quote })
-    if (!reserved.ok) return { reason: reserved.reason }
+    if (changed) return { ok: false, reason: changed }
+    const reserved = await deps.reserve({
+      commitmentId,
+      supplier: mine.base.supplier,
+      quote,
+      ...seeing,
+    })
+    if (!reserved.ok) return reserved
     const { fundedIn } = reserved
-    return { order: await deps.reportReserved(mine.orderId, fundedIn, signal), fundedIn }
+    const { signal } = seeing
+    const reported = await deps.reportReserved(mine.orderId, {
+      commitmentId,
+      builtAt: proposal.builtAt,
+      fundedIn,
+      ...(signal ? { signal } : {}),
+    })
+    return reported ? { order: reported, fundedIn } : { ok: false, reason: 'acceptance.missed' }
   }
 
   /**
@@ -563,12 +593,20 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       if (replaced && !(await deps.held(commitmentId))) await forget(orderId)
       throw error
     })
-    let order = await trusted(mine)
+    // Avow holds each read of the thread until it changes, so the seller's move is heard at once.
+    const cursor = newReadCursor()
+    let order = await trusted(mine, cursor)
     let agreedSaid = false
     for (;;) {
       if (order.status === 'reserved' || order.status === 'accepted') {
         // From the reserve on, the lock's deadlines govern, as for any order.
-        const waited = await awaitAccepted(order, () => trusted(mine), every, p.signal)
+        const waited = await awaitAccepted(
+          order,
+          (_id, at) => trusted(mine, at),
+          every,
+          p.signal,
+          cursor,
+        )
         if (!waited.ok) {
           return ended({ ok: false, turn: null, reason: waited.reason, order: waited.order })
         }
@@ -579,16 +617,20 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       const state = threadStateAt(order.thread, now)
       if (state.status === 'open') {
         if (state.turn === 'buyer') return { ok: false, turn: 'buyer', order }
-        await pause(every, p.signal)
-        order = await trusted(mine)
+        await pauseUnlessTold(cursor, every, p.signal)
+        order = await trusted(mine, cursor)
         continue
       }
       const agreed = threadAgreement(order.thread, now)
       if (state.status === 'closed') {
         // A run that stopped after its reserve landed and before it told Avow leaves the reserve on
         // the lock, where the supplier can still accept it, so it's reported once the agreement
-        // has lapsed too.
-        const landed = agreed !== null && (await deps.held(mine.proposal.move.commitmentId))
+        // has lapsed too. One Avow approved can still be on its way there.
+        const { commitmentId } = mine.proposal.move
+        const landed =
+          agreed !== null &&
+          ((await deps.held(commitmentId)) ||
+            (await deps.mayStillLand(commitmentId, agreed.quote.terms.remedies.acceptBy)))
         if (!landed) {
           const reason: ReasonCode | 'order.expired' =
             state.why === 'declined' ? (state.reason satisfies DeclineReason) : 'order.expired'
@@ -601,9 +643,21 @@ export function threadBuying(deps: ThreadBuyingDeps) {
       // A run asked to stop while it read the thread funds nothing, so a withdrawal that waits on
       // it finds no reserve this run started. One already sent to the lock finishes.
       p.signal?.throwIfAborted()
-      const funded = await fund(mine, order, agreed, p.signal)
+      const funded = await fund(mine, order, agreed, {
+        onAsked: (asked) => p.onStep?.({ step: 'asked', asked }),
+        pollEvery: every,
+        ...(p.signal ? { signal: p.signal } : {}),
+      })
       if ('reason' in funded) {
-        return ended({ ok: false, turn: null, reason: funded.reason, order })
+        const { reason, asked, askAgainAt } = funded
+        return ended({
+          ok: false,
+          turn: null,
+          reason,
+          order,
+          ...(asked ? { asked } : {}),
+          ...(askAgainAt === undefined ? {} : { askAgainAt }),
+        })
       }
       p.onStep?.({ step: 'reserved', fundedIn: funded.fundedIn })
       order = funded.order

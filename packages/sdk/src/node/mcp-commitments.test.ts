@@ -5,6 +5,7 @@ import {
   discloseSection,
   dollars,
   enforceableTerms,
+  SANDBOX_PATHS,
   SERVICE_CATEGORY,
   serviceOfferTerms,
   termsHash,
@@ -66,6 +67,9 @@ const settlement = {
 const SALT: Hex = `0x${'5a'.repeat(32)}`
 const FUNDED: Hex = `0x${'ab'.repeat(32)}`
 
+/** Avow with none of the routes a test doesn't serve itself. */
+const noRoute = () => json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+
 /** A new folder, holding an agent its business approved unless it's to hold none. */
 async function folder(connected = true, oneTimeLimit?: bigint) {
   const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-commitments-'))
@@ -78,15 +82,20 @@ async function folder(connected = true, oneTimeLimit?: bigint) {
     })
     await store.write('agent', (await made.store.read('agent')) ?? '')
   }
-  const noRoute = () =>
-    json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
-  const agent = (api: () => Response = noRoute, zone: string | null = null) =>
+  const agent = (
+    api: (path: string, body: unknown) => Response = noRoute,
+    zone: string | null = null,
+  ) =>
     mcpAgent(dir, {
       zone: () => zone,
-      fetch: (async (input: string | URL | Request) =>
-        new URL(String(input)).pathname === '/config.json'
-          ? json({ ...wire(deployment), testSellers: testSellersList })
-          : api()) as typeof globalThis.fetch,
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname
+        if (path === '/config.json') {
+          return json({ ...wire(deployment), testSellers: testSellersList })
+        }
+        const { body } = init ?? {}
+        return api(path, body ? JSON.parse(await new Response(body).text()) : null)
+      }) as typeof globalThis.fetch,
     })
   return { store, agent }
 }
@@ -95,7 +104,15 @@ async function folder(connected = true, oneTimeLimit?: bigint) {
 async function booked(
   store: SandboxStore,
   id: string,
-  o: { terms?: 'other'; lock?: Hex; amount?: bigint; held?: bigint; funder?: Hex } = {},
+  o: {
+    terms?: 'other'
+    lock?: Hex
+    amount?: bigint
+    held?: bigint
+    funder?: Hex
+    /** Whether free cancellation is over, so a late one may have been recorded. */
+    past?: boolean
+  } = {},
 ) {
   const terms = serviceOfferTerms(testPing, 1, now(), settlement)
   const commitmentId = `0x${id.repeat(32)}` as Hex
@@ -121,6 +138,7 @@ async function booked(
   const held = enforceableTerms(terms)
   lock.backing[commitmentId] = {
     ...held,
+    ...(o.past ? { freeCancelBy: now() - 60n } : {}),
     fundingKey: o.funder ?? (await loadAgentItem(store))?.mandate.message.agentKey ?? LOCK,
     state: 'accepted',
     amount: terms.backing.amount,
@@ -268,6 +286,29 @@ describe('the commitments tool', () => {
     expect(told.text).toMatch(/^This folder holds a record of 1 booking, and I don't know where/)
     expect(told.text).not.toContain("hasn't committed")
   })
+
+  it('asks Avow only for its own bookings past free cancellation, and says what Avow recorded', async () => {
+    const { store, agent } = await folder()
+    await booked(store, 'a1', { past: true })
+    await booked(store, 'b2')
+    await booked(store, 'c3', { past: true, funder: `0x${'77'.repeat(20)}` })
+    const asked: unknown[] = []
+    const avow = (path: string, body: unknown) => {
+      if (path !== SANDBOX_PATHS.lateCancellations) return noRoute()
+      asked.push(body)
+      return json({ cancellations: [] })
+    }
+    const told = await agent(avow).call('commitments', {})
+    expect(asked).toEqual([{ commitmentIds: [`0x${'a1'.repeat(32)}`] }])
+    expect(told.text).not.toContain('cancelled it late')
+    expect(told.text).toContain('2 open bookings')
+    // With no such route, or none that answers, it says it can't see one.
+    for (const api of [noRoute, () => json({ cancellations: 'none' })]) {
+      const unseen = await agent(api).call('commitments', {})
+      expect(unseen.isError).toBe(false)
+      expect(unseen.text).toContain("I can't see that")
+    }
+  }, 60_000)
 
   it('still answers once the agent was stopped, since its commitments stand', async () => {
     const { store, agent } = await folder()

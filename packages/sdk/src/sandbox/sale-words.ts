@@ -1,4 +1,10 @@
-import { formatUsd, SALE_APPROVAL_LASTS, type SaleContent, salePrice } from '@avow-finance/spec'
+import {
+  formatUsd,
+  quotedText,
+  SALE_APPROVAL_LASTS,
+  type SaleContent,
+  salePrice,
+} from '@avow-finance/spec'
 import { duration, percent, span } from './words.js'
 
 /** One fact of a sale a person is asked to approve, in words a card or page can show. */
@@ -14,7 +20,7 @@ type Offer = SaleContent['offer']
  * entry, so a rule added to an offer fails to compile here until it has words.
  */
 const RULE_WORDS: { [K in keyof Offer['rules']]: (o: Offer) => SaleWords | null } = {
-  evidence: (o) => ({ label: 'Counts as delivered when', value: `"${o.rules.evidence}"` }),
+  evidence: (o) => ({ label: 'Counts as delivered when', value: quotedText(o.rules.evidence) }),
   leadTime: (o) => ({ label: 'Delivered within', value: duration(o.rules.leadTime) }),
   maxPerBooking: () => null,
   dailyCapacity: () => null,
@@ -45,8 +51,8 @@ const SALE_WORDS: { [K in keyof SaleContent]: (s: SaleContent) => SaleWords[] } 
   buyer: (s) => [{ label: 'Buyer', value: s.buyer }],
   offer: (s) => [
     { label: 'Sold by', value: s.offer.supplier },
-    { label: 'Sells', value: `${s.units} of the service "${s.offer.item.name}"` },
-    { label: 'Described as', value: `"${s.offer.item.summary}"` },
+    { label: 'Sells', value: `${s.units} of the service ${quotedText(s.offer.item.name)}` },
+    { label: 'Described as', value: quotedText(s.offer.item.summary) },
     { label: 'Price for each', value: `${formatUsd(s.offer.unitPrice)} ${s.offer.currency}` },
     { label: 'Total', value: `${formatUsd(salePrice(s))} ${s.offer.currency}` },
     ...Object.values(RULE_WORDS).flatMap((words) => words(s.offer) ?? []),

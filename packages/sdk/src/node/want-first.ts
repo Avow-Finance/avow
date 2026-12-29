@@ -13,10 +13,10 @@ export const WANT_FIRST = `When your person says what they want to buy, call wan
 
 /**
  * When to give a new business's name and country, said wherever the model is told a setup can carry
- * them. The setup page fills in what's left out, so neither is worth stopping a first run for.
+ * them. Whatever's left out is settled on the setup page, so neither is worth stopping a first run for.
  */
 export const BUSINESS_IF_SAID =
-  "Give the business's name or country only when your person told you it, exactly as they said it. Otherwise leave it out, never ask for it first and never make one up, since the setup page offers a name and reads the country from their browser."
+  "Give the business's name or country only when your person told you it, exactly as they said it. Otherwise leave it out, never ask for it first and never make one up, since your person can choose the name on the setup page, which reads the country from their browser."
 
 /**
  * Where a purchase goes once the agent holds authority. A folder whose mandate, or whose ask,

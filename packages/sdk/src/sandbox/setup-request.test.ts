@@ -30,7 +30,7 @@ import { setup as wantSetup } from '../test/quoted-want.js'
 import { deployment, domain, LOCK, supplier, TOKEN } from '../test/sandbox-business.js'
 import { approvalLink } from './connect.js'
 import { sandboxMandate } from './mandate.js'
-import type { SetupEvent, SetupProposal } from './setup-request.js'
+import { type SetupEvent, type SetupProposal, SetupStillOpen } from './setup-request.js'
 import { loadAgentItem, memoryStore } from './store.js'
 import { momentWords } from './time-words.js'
 
@@ -142,6 +142,8 @@ function avow(
     budgets?: boolean
     /** Whether Avow says it takes a setup with no business name or country. */
     businessOptional?: boolean
+    /** Whether Avow says its pages show a price to ask above. */
+    askAbovePrice?: boolean
     /** The option the setup's page asks to refresh, said with every answer. */
     refreshes?: string
   } = {},
@@ -178,11 +180,12 @@ function avow(
     if (path === SANDBOX_PATHS.setupCeilings && o.ceilings) return json(wire(o.ceilings))
     if (
       path === SANDBOX_PATHS.setupChoices &&
-      (o.budgets !== undefined || o.businessOptional !== undefined)
+      (o.budgets !== undefined || o.businessOptional !== undefined || o.askAbovePrice !== undefined)
     ) {
       return json({
         budget: o.budgets ?? false,
         ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
+        ...(o.askAbovePrice === undefined ? {} : { askAbovePrice: o.askAbovePrice }),
       })
     }
     if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
@@ -353,10 +356,71 @@ describe('a setup its person allowed for a business they already have', () => {
   })
 })
 
+describe('a setup that asks above a price', () => {
+  const asking = (inPeriod: bigint) => ({
+    ...proposal,
+    buyer: proposal.buyer && {
+      ...proposal.buyer,
+      pricePeriodLimit: { amount: inPeriod, period: 7n * 86_400n },
+      approvalAbovePrice: 400_000_000n,
+    },
+    reasons: {
+      ...proposal.reasons,
+      buyer: proposal.reasons.buyer && {
+        ...proposal.reasons.buyer,
+        pricePeriodLimit: 'You said $1,200 a week',
+        approvalAbovePrice: 'You asked to hear about anything above $400',
+      },
+    },
+  })
+  const send = (world: ReturnType<typeof avow>, inPeriod = 1_200_000_000n) =>
+    setUpAvow({
+      proposal: asking(inPeriod),
+      store: memoryStore(),
+      fetch: world.fetch,
+      pollEvery: 1,
+    })
+
+  it('is sent where Avow says its pages show it', async () => {
+    const world = avow({ askAbovePrice: true })
+    await send(world)
+    expect(world.asks[0]?.body).toMatchObject({
+      terms: {
+        buyer: { approvalAbovePrice: '400000000' },
+        readsMandateVersions: ['1', '2', '3', '4', '5'],
+      },
+    })
+  })
+
+  it('says which mandates the agent reads wherever Avow asks, and nowhere else', async () => {
+    for (const askAbovePrice of [true, false]) {
+      const world = avow({ askAbovePrice })
+      await setUpAvow({ proposal, store: memoryStore(), fetch: world.fetch, pollEvery: 1 })
+      const { terms } = setupAskJson.parse(world.asks[0]?.body)
+      expect(terms.readsMandateVersions).toEqual(
+        askAbovePrice ? ['1', '2', '3', '4', '5'] : undefined,
+      )
+    }
+  })
+
+  it('stops before anything is sent where Avow does not, or where it could never ask', async () => {
+    for (const says of [{ askAbovePrice: false }, {}, { budgets: true }]) {
+      const world = avow(says)
+      await expect(send(world)).rejects.toMatchObject({
+        reason: 'approval_request.kind_unavailable',
+      })
+      expect(world.asks).toHaveLength(0)
+    }
+    const world = avow({ askAbovePrice: true })
+    await expect(send(world, 400_000_000n)).rejects.toThrow(/could never ask you/)
+    expect(world.asks).toHaveLength(0)
+  })
+})
+
 describe("a setup that leaves out the business's name or country", () => {
-  it('is sent as it is where Avow takes one, and is told by the name the page shows', async () => {
+  it('is sent as it is where Avow takes one, and is told with no name for a setup with no booking', async () => {
     const world = avow({ businessOptional: true })
-    const names: string[] = []
+    const names: (string | null)[] = []
     await setUpAvow({
       proposal: { ...proposal, business: {} },
       store: memoryStore(),
@@ -369,7 +433,25 @@ describe("a setup that leaves out the business's name or country", () => {
     expect(world.asks[0]?.body).toMatchObject({ terms: { business: {} } })
     const sent = setupAskJson.parse(world.asks[0]?.body)
     expect(sent.terms.business).toEqual({})
-    expect(names).toEqual(['Test business ABAB'])
+    expect(names).toEqual([null])
+  })
+
+  it('is named, while still open, only as its page names it', () => {
+    const open = (state: string, terms: object) =>
+      new SetupStillOpen({
+        request: {
+          id: 'ab'.repeat(16),
+          status: { state },
+          expiresAt: NOW,
+          terms: { business: {}, ...terms },
+        },
+        link: 'https://example.test/#setup-x',
+        pairingCode: 'AB-12',
+      } as never).message
+    expect(open('waiting', { booking: {} })).toContain('setting up "Test business ABAB"')
+    expect(open('waiting', {})).toContain('setting up a new business')
+    // The name the person approved can be another than the page offered.
+    expect(open('executing', { booking: {} })).toContain('Avow is setting up a new business for it')
   })
 
   it('stops before a key is made or anything is sent where Avow needs them, naming what', async () => {
@@ -450,6 +532,24 @@ describe("the deployment's ceilings", () => {
     await expect(refused).rejects.toThrow(/the \$100 a setup may allow here/)
     expect(world.asks).toHaveLength(0)
     expect(await savedSetup(store)).toBeNull()
+  })
+
+  it('refuses a country that names none the same way, with the code to give in its place', async () => {
+    for (const country of ['UK', 'ZZ']) {
+      const store = memoryStore()
+      const world = avow({ ceilings })
+      const business = { ...proposal.business, country }
+      const refused = setUpAvow({
+        proposal: { ...proposal, business },
+        store,
+        fetch: world.fetch,
+        pollEvery: 1,
+      })
+      await expect(refused).rejects.toMatchObject({ reason: 'setup.terms_invalid' })
+      await expect(refused).rejects.toThrow(/or GB for the United Kingdom\.$/)
+      expect(world.asks).toHaveLength(0)
+      expect(await savedSetup(store)).toBeNull()
+    }
   })
 
   it('sends a proposal within them as before', async () => {

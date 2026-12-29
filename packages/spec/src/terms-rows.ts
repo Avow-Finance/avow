@@ -5,6 +5,7 @@ import { JOB } from './job.js'
 import { formatUsd } from './sandbox.js'
 import { SERVICE } from './service.js'
 import { plainTermsOf } from './terms.js'
+import { quotedText, shownText } from './text.js'
 import type { ChainedTerms, Terms } from './types.js'
 
 /**
@@ -81,19 +82,19 @@ export function termsRows(
     case GPU_RESERVATION: {
       const { resource, windowStart, windowDuration } = t.subject
       return [
-        { label: 'GPU', value: resource.gpu },
+        { label: 'GPU', value: shownText(resource.gpu) },
         { label: 'Count', value: String(resource.count) },
         { label: 'Memory', value: 'Not stated in the terms' },
         { label: 'Starts', value: whenIn(windowStart, zone) },
         { label: 'Length', value: lengthOf(windowDuration) },
-        { label: 'Region', value: resource.region },
+        { label: 'Region', value: shownText(resource.region) },
         { label: 'Price per GPU-hour', value: formatUsd(t.consideration.amount) },
         ...common,
       ]
     }
     case SERVICE:
       return [
-        { label: 'Item', value: `"${t.subject.item.name}"` },
+        { label: 'Item', value: quotedText(t.subject.item.name) },
         { label: 'Quantity', value: String(t.subject.quantity) },
         { label: 'Delivery by', value: whenIn(t.subject.delivery.by, zone) },
         { label: 'Price per unit', value: formatUsd(t.consideration.amount) },
@@ -101,7 +102,7 @@ export function termsRows(
       ]
     case JOB:
       return [
-        { label: 'Work', value: `"${t.subject.work.kind}"` },
+        { label: 'Work', value: quotedText(t.subject.work.kind) },
         { label: 'Starts', value: whenIn(t.subject.startsAt, zone) },
         { label: 'Delivery by', value: whenIn(t.subject.deliverBy, zone) },
         ...common,

@@ -3,6 +3,7 @@ import {
   type ApprovalRequest,
   type AvowDomain,
   BOOKING_APPROVAL_WORDS,
+  type BookingTerms,
   enforceableTerms,
   formatPeriod,
   formatUsd,
@@ -17,6 +18,7 @@ import {
   mandateChangeTermsJson,
   type PricePeriodLimit,
   parseApprovalRequest,
+  type QuotedBooking,
   quotedText,
   type RaisableLimit,
   SANDBOX_PATHS,
@@ -29,7 +31,6 @@ import {
   sameEntries,
   samePeriodLimit,
   sellerMandateTermsProblem,
-  setupBusinessName,
   termsRows,
   toWire,
 } from '@avow-finance/spec'
@@ -38,7 +39,7 @@ import { agentRequestKey, avowRequests } from '../http.js'
 import { approvalRequestLink } from './connect.js'
 import { saleWords } from './sale-words.js'
 import { sellerMandateWords } from './seller-mandate-words.js'
-import { setupWords } from './setup-words.js'
+import { setupNameWords, setupWords, shownSetupName } from './setup-words.js'
 import type { SandboxTestSellers } from './test-sellers.js'
 
 /** Where the agent's requests go, and the key it signs them with. */
@@ -114,6 +115,18 @@ export function bookingAsk(p: PreparedBooking): ApprovalAsk {
 }
 
 /**
+ * The ask to approve one booking at a price its seller holds while the person decides: the exact
+ * booking, with the seller's firm quote for it beside the terms. The seller signs its agreement once
+ * the agent orders with the approval.
+ */
+export const heldBookingAsk = (terms: BookingTerms, quote: QuotedBooking): ApprovalAsk => ({
+  kind: 'booking',
+  terms,
+  reason: 'booking_needs_person',
+  quote,
+})
+
+/**
  * The ask for a seller's mandate with exactly these terms: the signing key it would bind and every
  * limit on what the agent sells, without the fields that say which mandate it is and whose. The
  * reason is the fixed code for a first mandate, or for other limits than the ones the key holds,
@@ -153,6 +166,8 @@ export interface MandateChangeInput {
   capOpenReserves?: bigint
   /** Null asks that the mandate hold no limit over a period. */
   pricePeriodLimit?: PricePeriodLimit | null
+  /** The price it asks a person above. Null asks that the mandate ask about no price. */
+  approvalAbovePrice?: bigint | null
   expiry?: bigint
   reasons: MandateChangeReasons
 }
@@ -223,6 +238,10 @@ export function mandateChangeAsk(
     ...wrap('capPerCommitment', changed(current.capPerCommitment, c.capPerCommitment, Object.is)),
     ...wrap('capOpenReserves', changed(current.capOpenReserves, c.capOpenReserves, Object.is)),
     ...wrap('pricePeriodLimit', changed(period, c.pricePeriodLimit, samePeriodLimit)),
+    ...wrap(
+      'approvalAbovePrice',
+      changed<bigint | null>(current.approvalAbovePrice ?? null, c.approvalAbovePrice, Object.is),
+    ),
     ...wrap('expiry', changed(current.expiry, c.expiry, Object.is)),
   }
   const reasons = Object.fromEntries(
@@ -251,11 +270,15 @@ const CHANGE_LABELS: Record<MandateChangeField, string> = {
   capPerCommitment: 'Most per commitment',
   capOpenReserves: 'Most reserved at once',
   pricePeriodLimit: 'Most over a period',
+  approvalAbovePrice: 'Asks you before a booking',
   expiry: 'Ends',
 }
 
 const periodWords = (p: PricePeriodLimit | null) =>
   p === null ? 'No limit' : `${formatUsd(p.amount)} over ${formatPeriod(p.period)}`
+
+const askWords = (price: bigint | null) =>
+  price === null ? 'Never' : `Price or reserve above ${formatUsd(price)}, held by the SDK and Avow`
 
 const day = (at: bigint) => new Date(Number(at) * 1000).toISOString().slice(0, 10)
 
@@ -300,6 +323,12 @@ export function mandateChangeRows(t: MandateChangeTerms): ChangeRow[] {
         label,
         before: periodWords(t.pricePeriodLimit.from),
         after: periodWords(t.pricePeriodLimit.to),
+      })
+    } else if (f === 'approvalAbovePrice' && t.approvalAbovePrice) {
+      rows.push({
+        label,
+        before: askWords(t.approvalAbovePrice.from),
+        after: askWords(t.approvalAbovePrice.to),
       })
     } else if (f === 'expiry' && t.expiry) {
       rows.push({ label, before: day(t.expiry.from), after: day(t.expiry.to) })
@@ -390,7 +419,7 @@ export function changeWords(request: ApprovalRequest): ChangeWords {
     case 'setup':
       // A setup sets no limit that stood before, so each row states a fact once.
       return {
-        title: `Set up ${quotedText(setupBusinessName(request))}`,
+        title: `Set up ${setupNameWords(shownSetupName(request))}`,
         rows: setupWords(request),
       }
     case 'seller_mandate': {

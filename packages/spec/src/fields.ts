@@ -27,7 +27,10 @@ export const LOWER_BYTES32 = /^0x[0-9a-f]{64}$/
 /** An address in lower-case hex, so the same account is never written two ways. */
 export const LOWER_ADDRESS = /^0x[0-9a-f]{40}$/
 
-/** A country as an ISO 3166-1 alpha-2 code in upper case. */
+/**
+ * The form of a country's code, two capital letters, which is all a reader of a stored value asks. A
+ * new business's country is one of `COUNTRIES` as well.
+ */
 export const COUNTRY_CODE = /^[A-Z]{2}$/
 
 /** A business's id as Avow writes one, which is 1 to 100 letters, digits, hyphens and underscores. */

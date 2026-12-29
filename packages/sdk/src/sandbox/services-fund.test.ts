@@ -22,7 +22,10 @@ let onLock: { state: string } | null = null
 
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
-  moderatoClient: () => ({ readContract: async () => LOCK }),
+  moderatoClient: () => ({
+    readContract: async () => LOCK,
+    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+  }),
 }))
 // Funding goes to Avow and the chain, so the tests stand in for the two calls that do.
 vi.mock('./mailbox-context.js', async (original) => {
@@ -262,7 +265,9 @@ describe('an order whose reserve nobody could decide', () => {
     const carryOn = () => two.buying.buy({ resume: placed.orderId, pollEvery: 1 })
     await expect(carryOn()).rejects.toMatchObject({
       reason: 'service.unavailable',
-      message: expect.stringContaining('nothing was reserved. The order is kept.'),
+      message: expect.stringContaining(
+        'The lock shows nothing reserved so far, and the order is kept.',
+      ),
     })
     expect((await two.buying.unfinished()).map((r) => r.orderId)).toEqual([placed.orderId])
     commits.mockResolvedValue({ ok: true, commitment: { reservedIn: FUNDED }, dependencies: [] })

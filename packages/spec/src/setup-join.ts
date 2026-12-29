@@ -16,7 +16,7 @@ import {
   setupBookingJson,
 } from './setup-booking.js'
 import { setupBuyerJson } from './setup-proposal.js'
-import { type SetupCeilings, type SetupProblem, setupApprovedProblem } from './setup-request.js'
+import { type SetupCeilings, type SetupProblem, setupChoicesProblem } from './setup-request.js'
 import { MESSAGE_VERSIONS } from './version.js'
 import { humanApprovalJson, type Parsed } from './wire.js'
 
@@ -196,7 +196,7 @@ export const setupCanJoin = (request: Pick<SetupRequest, 'terms'>): boolean =>
  * Why a join doesn't allow this setup's booking as its person saw it for `business`, or null when
  * it does. It names this request, its agent's key, the proposal it holds, the business by its
  * account, id and name, and a booking and limits that carry out what was proposed, as
- * `setupApprovedProblem` reads them. `business` is Avow's own record. The proof, the mandate, the
+ * `setupChoicesProblem` reads them. `business` is Avow's own record. The proof, the mandate, the
  * seller's account and the lock are each their reader's to check against what this names.
  */
 export function setupJoinProblem(
@@ -229,7 +229,7 @@ export function setupJoinProblem(
   if (approved.booking.supplier === c.business.businessId) {
     return no('A business books nothing from itself')
   }
-  return setupApprovedProblem(
+  return setupChoicesProblem(
     request.terms,
     { ...approved, seller: null },
     { agentKey: request.agentKey, now: c.now, ceilings: c.ceilings },

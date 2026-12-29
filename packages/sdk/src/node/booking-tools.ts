@@ -9,6 +9,7 @@ import {
   type RefusalLayer,
   type SandboxTool,
   type ServiceOfferVersion,
+  shownText,
   toWire,
 } from '@avow-finance/spec'
 import { type JsonFacts, wireFacts } from '../json-facts.js'
@@ -65,6 +66,13 @@ export function bookingTools(deps: {
   ) => Promise<{ orderId: string } | { open: string }>
   /** Carries an order on and sees it through, as `order` with an order's id does. */
   carryOn: (orderId: string) => Promise<ToolAnswer>
+  /**
+   * Carries on the order a request asked a person about, or null for a GPU booking, which is
+   * funded here.
+   */
+  carryBooking: (requestId: string) => Promise<ToolAnswer | null>
+  /** What became of a booking whose approval Avow already took, or null when it took none. */
+  afterReserve: (requestId: string) => Promise<ToolAnswer | null>
   screen: () => string | null
   /**
    * How an answer about a booking just put to the administrator opens, with its link, and whether
@@ -139,7 +147,12 @@ export function bookingTools(deps: {
     const { request, zone } = readServiceRequest(args, clock())
     const builtAt = clock()
     const agent = await open('check')
-    const checked = await agent.checkOrder({ offer, quantity: request.quantity, builtAt })
+    const checked = await agent.checkOrder({
+      offer,
+      quantity: request.quantity,
+      builtAt,
+      forPerson: true,
+    })
     const { terms } = checked
     if (!terms) {
       throw new RangeError(
@@ -160,7 +173,12 @@ export function bookingTools(deps: {
       request,
       offer,
       builtAt,
-      quotes: [{ ...quote, preflight: { passes: true } }],
+      quotes: [
+        {
+          ...quote,
+          preflight: { passes: true, needsAdministrator: checked.needsAdministrator === true },
+        },
+      ],
     })
     return { text: cardSentences(pending), structured: cardOf(pending), isError: false }
   }
@@ -239,6 +257,7 @@ export function bookingTools(deps: {
       offer: p.offer,
       quantity: p.request.quantity,
       builtAt: p.builtAt,
+      forPerson: true,
     })
     if (!again.passes) return refuse(again)
     const sdk = (code: ReasonCode) => refuse({ code, layer: 'sdk', amounts: null })
@@ -314,6 +333,8 @@ export function bookingTools(deps: {
 
   /** Books a booking the administrator approved, from the folder where it waited. */
   async function bookApproved(requestId: string): Promise<ToolAnswer> {
+    const carried = await deps.carryBooking(requestId)
+    if (carried) return carried
     const agent = await open('book')
     try {
       const c = await agent.confirmBooking(requestId)
@@ -329,6 +350,9 @@ export function bookingTools(deps: {
       })
     } catch (error) {
       if (error instanceof BookingNotCovered) {
+        // A used approval means a reserve was approved, so the purchase and the lock say the rest.
+        const after = error.state === 'active' ? await deps.afterReserve(requestId) : null
+        if (after) return after
         return {
           text: `${error.message} Call request_status with request ${requestId} to see where it stands, or book again for a new card.`,
           structured: {
@@ -362,7 +386,7 @@ export function bookingTools(deps: {
     return {
       text: [
         ...bookedHeadLines(head),
-        `${lead}: ${resource.count} ${resource.gpu} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
+        `${lead}: ${resource.count} ${shownText(resource.gpu)} with ${supplier} from ${startAt.local === `${startAt.utc} (UTC)` ? startAt.utc : `${startAt.local}, which is ${startAt.utc}`}, backed by the reserve in your business's lock.`,
         `On this machine the open verifier passed ${passed} of ${checks.length} checks. The supplier accepts on the lock before the window opens, and the commitments tool shows when it does.`,
         `Anyone can check the commitment against the chain at ${c.link}`,
       ].join(' '),

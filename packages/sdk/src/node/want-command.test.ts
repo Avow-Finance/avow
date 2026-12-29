@@ -116,13 +116,13 @@ describe('avow-sandbox want from a folder with no agent', () => {
     })
     const said = out.join('\n')
 
-    // The fit is fixed-price, so the person hears the same seven sentences the MCP server relays, the budget
-    // offered beside the booking among them, and never that they can change the limits of a setup that approves one booking.
-    expect(said).toContain('Send your person the next seven sentences as they are')
+    // The fit is fixed-price, so the person hears the same four sentences the MCP server relays, the
+    // terminal prints what one approval grants after them, and never that they can change the limits of a setup that approves one booking.
+    expect(said).toContain('Send your person the next four sentences as they are')
     expect(said).toMatch(
-      /One approval with a new passkey sets up "Zushi Labs" [^\n]+\n {2}Then it books 192 H100 hours for \$384 in total [^\n]+ so it makes this one booking and no other\./,
+      / {2}Tinderbrook Compute \(test business\), \$384, [^\n]+ \$76\.80 held\.\n[\s\S]+One approval with a new passkey sets up "Zushi Labs" [^\n]+ so it makes this one booking and no other\./,
     )
-    expect(said).toMatch(/Approve it by .+, since the booking lapses after that/)
+    expect(said).toMatch(/This deal lapses at .+, and this agent has to ask again/)
     expect(said).toContain('approves the setup and this one booking with it')
     expect(said).not.toMatch(/change any limit|a day/)
 
@@ -388,7 +388,7 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(said).toContain(
       'The setup lapsed before anyone approved it, so nothing was set up. Start it again for a new link. Proposing a fresh setup for this want.',
     )
-    expect(said).toContain('Send your person the next seven sentences')
+    expect(said).toContain('Send your person the next four sentences')
     expect(fake.asks).toHaveLength(2)
     // Only the booking the new setup approved is ordered, under its own fixed id.
     const terms = fake.asks[1]?.terms as { booking: { commitmentId: string } }
@@ -516,8 +516,10 @@ describe('avow-sandbox want from a folder with no agent', () => {
       },
     )
     await expect(run).rejects.toThrow('stopped')
-    expect(fake.withdrawnAsks).toHaveLength(1)
-    expect(out.join('\n')).toContain("This agent withdrew 1 firm quote it won't take.")
+    // The first quote went back before the agent asked once more, and then the second.
+    expect(fake.quoteAsks).toHaveLength(2)
+    expect(fake.withdrawnAsks).toHaveLength(2)
+    expect(out.join('\n')).toContain("This agent withdrew 2 firm quotes it won't take.")
   })
 
   it('asks the seller for a firm quote on a bargain fit, and funds the booking at the price its agent signed', async () => {
@@ -545,9 +547,12 @@ describe('avow-sandbox want from a folder with no agent', () => {
     })
     const said = out.join('\n')
 
-    // One ask at $1.76 an hour, signed by the key the setup then asks with, before the setup.
+    // One ask, opened under the budget, signed by the key the setup then asks with, before the setup.
     expect(fake.quoteAsks).toHaveLength(1)
-    expect(fake.quoteAsks[0]?.ask.unitPrice).toBe(1_760_000n)
+    // 75% to 80% of the budget's $2.08 an hour, which no seller is shown.
+    const opened = fake.quoteAsks[0]?.ask.unitPrice ?? 0n
+    expect(opened).toBeGreaterThanOrEqual(1_550_000n)
+    expect(opened).toBeLessThanOrEqual(1_660_000n)
     const terms = fake.asks[0]?.terms as Record<string, unknown>
     const proposed = terms.booking as Record<string, string> & {
       quote: { signed: { message: Record<string, unknown> } }
@@ -560,11 +565,10 @@ describe('avow-sandbox want from a folder with no agent', () => {
     expect(proposed.reserve).toBe('76800000')
 
     // The person hears the quote first, and the count of sentences follows it, as the MCP server's.
-    expect(said).toContain('Send your person the next nine sentences as they are')
+    expect(said).toContain('Send your person the next four sentences as they are')
     expect(said).toMatch(
-      /Tinderbrook Compute \(test business\) asked \$422\.40\.\n {2}Its agent agreed \$384\.\n {2}One approval with a new passkey/,
+      /as they are, [^\n]+\n\n {2}Tinderbrook Compute \(test business\), \$384 \(listed \$422\.40\), [^\n]+\$76\.80 held\.\n/,
     )
-    expect(said).toContain('Then it books 192 H100 hours for $384 in total and holds $76.80')
     expect(said).not.toMatch(/verified/)
 
     // The setup's booking is funded through the one path, at the quoted price under its fixed id

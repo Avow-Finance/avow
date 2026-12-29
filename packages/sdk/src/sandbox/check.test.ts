@@ -56,6 +56,8 @@ async function enrolled(
     period?: { amount: bigint; period: bigint }
     /** A one-time limit on the key in place of its daily limit, as a setup with a booking gives. */
     oneTime?: bigint
+    /** Avow's answer to a read of the agent's mandates, no such route when left out. */
+    mandates?: () => Response
     /** Commitments the agent already made, each with its price and how long ago, in seconds. */
     made?: { price: bigint; ago: bigint }[]
     /**
@@ -123,7 +125,7 @@ async function enrolled(
   // the one it was enrolled with.
   const fetch = (async (input: string | URL | Request) => {
     if (String(input).endsWith(SANDBOX_PATHS.agentMandates)) {
-      return NO_ROUTE()
+      return o.mandates?.() ?? NO_ROUTE()
     }
     if (String(input).endsWith(SANDBOX_PATHS.agentCount)) {
       return o.count?.(mandateHash(message, domain)) ?? NO_ROUTE()
@@ -159,6 +161,34 @@ beforeEach(() => {
   chain.periodEnd = 0n
   chain.sent = 0
   chain.toSeller = 0
+})
+
+/** What Avow answers an agent whose key the business revoked. */
+const REVOKED = () =>
+  Response.json(
+    { error: { reason: 'agent.revoked', message: "The agent's key is revoked" } },
+    { status: 403 },
+  )
+
+describe('an agent its business stopped', () => {
+  it.each([
+    ['a read of its mandates', { mandates: REVOKED }],
+    // Its mandates are kept for half a minute, so the count can be the first to hear of it.
+    ['a read of its count', { count: REVOKED }],
+  ])('is refused as revoked, never as Avow being away, when %s says so', async (_, says) => {
+    const agent = await enrolled({ ...says, suppliers: [SELLER, supplier.id] })
+    const refused = { passes: false, code: 'agent.revoked', layer: 'avow' }
+    expect(await agent.check(booking(100))).toMatchObject(refused)
+    expect(await agent.checkOrder({ offer: transcripts(), quantity: 1 })).toMatchObject(refused)
+    expect(chain.sent).toBe(0)
+  })
+
+  it('still reads as unavailable when Avow is only away', async () => {
+    const away = () =>
+      Response.json({ error: { reason: 'request.invalid', message: 'No' } }, { status: 400 })
+    const agent = await enrolled({ mandates: away })
+    expect(await agent.check(booking(100))).toMatchObject({ code: 'service.unavailable' })
+  })
 })
 
 describe("checking a booking before it's made", () => {
@@ -382,6 +412,32 @@ describe("checking a service order before it's sent", () => {
     })
     // It asked Avow whether it knows the seller, and nothing else left the machine.
     expect(chain.toSeller).toBe(1)
+    expect(chain.sent).toBe(0)
+  })
+
+  it('reads limits only a signed mandate raises as though they were signed, and signs nothing', async () => {
+    const agent = await buyer({ priceCap: dollars(150) })
+    const order = { offer: transcripts(), quantity: 4 }
+    chain.leftToday = 0n
+    const price = { priceCapPerCommitment: dollars(200) }
+    expect(await agent.checkOrder({ ...order, assumeSigned: price })).toMatchObject({
+      passes: false,
+      code: 'keychain.over_daily_limit',
+    })
+    // The administrator sets a higher daily limit on the chain with the mandate, so what the key
+    // has left today under the old one no longer counts.
+    const both = { ...price, dailyLimit: dollars(2000) }
+    expect(await agent.checkOrder({ ...order, assumeSigned: both })).toMatchObject({
+      passes: true,
+    })
+    expect(
+      await agent.checkOrder({ ...order, assumeSigned: { ...both, expiry: 1n } }),
+    ).toMatchObject({
+      passes: false,
+      code: 'mandate.expired',
+    })
+    // The next check reads the mandate the agent holds.
+    expect(await agent.checkOrder(order)).toMatchObject({ code: 'mandate.over_price_limit' })
     expect(chain.sent).toBe(0)
   })
 
@@ -610,6 +666,7 @@ describe('a one-time limit the key spent', () => {
     mandate: async () => agent.mandate.message,
     ceilings: async () => NO_SETUP_CEILINGS,
     agentKey: async () => agent.mandate.message.agentKey,
+    bargainSecret: async () => `0x${'5e'.repeat(32)}` as const,
   })
 
   it('refuses an order, and want answers refused with no change to ask for', async () => {

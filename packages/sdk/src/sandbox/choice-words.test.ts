@@ -13,6 +13,9 @@ const seller = (name: string, testBusiness: boolean, total: bigint) => ({
   version: { supplier: 'sandbox-1' },
   quote: { total },
 })
+/** An offer a limit refused, as far as these words read it. */
+const OVER = { refusal: { code: 'mandate.over_commitment_cap' } }
+
 const choice = (o: object) =>
   ({ kind: 'book', candidate: {}, passedOver: [], picked: null, ...o }) as unknown as Chosen
 
@@ -41,7 +44,7 @@ describe('why an agent chose a seller, said to its person', () => {
   })
 
   it('says the usual ranking, the refusals above it and a bargain', () => {
-    const said = wantChosenWords(choice({ kind: 'bargain', passedOver: [{}, {}] }), {
+    const said = wantChosenWords(choice({ kind: 'bargain', passedOver: [OVER, OVER] }), {
       maxTotal: dollars(400),
     })
     expect(said).toContain('by lowest total price and then earliest delivery')

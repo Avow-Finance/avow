@@ -52,6 +52,20 @@ describe('where the agent may open a browser', () => {
     expect(browserProblem({ ...MAC, client: 'claude-code-evil' })).toMatch(/client/)
   })
 
+  it('opens for a chat Claude Desktop passes on only while someone is using this computer', () => {
+    const passed = { ...MAC, client: 'local-agent-mode-avow-sandbox' }
+    const here = { ...passed, atComputer: () => true }
+    expect(browserProblem(here)).toBeNull()
+    expect(browserProblem({ ...passed, atComputer: () => false })).toMatch(/another device/)
+    // Someone at the computer lifts none of the other rules, and lets in no other client.
+    expect(browserProblem({ ...here, env: { [NO_BROWSER_ENV]: '1' } })).toMatch(/AVOW_NO_BROWSER/)
+    expect(browserProblem({ ...here, env: { CI: 'true' } })).toMatch(/CI/)
+    expect(browserProblem({ ...here, env: { SSH_CONNECTION: '1 2 3 4' } })).toMatch(/SSH/)
+    expect(browserProblem({ ...here, client: 'batch-runner' })).toMatch(/client/)
+    // Off macOS nothing says whether anyone is there, so it sends the link.
+    expect(browserProblem({ ...passed, platform: 'win32' })).toMatch(/another device/)
+  })
+
   it("runs the system's own opener with the link as its one argument", () => {
     const link = approvalTargetLink(SETUP)
     expect(openCommand('darwin', {}, link)).toEqual({ command: '/usr/bin/open', args: [link] })

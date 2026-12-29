@@ -28,6 +28,7 @@ const chain = vi.hoisted(() => ({
   witness: null as Hex | null,
   served: null as unknown,
   supplierAsked: 0,
+  revoked: false,
 }))
 vi.mock('../lock.js', async (original) => ({
   ...(await original<typeof import('../lock.js')>()),
@@ -41,12 +42,16 @@ vi.mock('@avow-finance/spec', async (original) => ({
 }))
 vi.mock('@avow-finance/verifier', async (original) => ({
   ...(await original<typeof import('@avow-finance/verifier')>()),
-  readAgentKey: async () => ({ active: true, expiry: null, witness: chain.witness }),
+  readAgentKey: async () =>
+    chain.revoked
+      ? { active: false, expiry: null, witness: null }
+      : { active: true, expiry: null, witness: chain.witness },
 }))
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
     readContract: async (call: { functionName: string }) => {
+      if (call.functionName === 'getKey') return { isRevoked: chain.revoked }
       if (call.functionName === 'getRemainingLimitWithPeriod') return [dollars(5000), 0n]
       throw new Error(`unexpected read ${call.functionName}`)
     },
@@ -161,6 +166,7 @@ beforeEach(async () => {
   chain.witness = firstHash
   chain.served = await served(replacement, first)
   chain.supplierAsked = 0
+  chain.revoked = false
   vi.restoreAllMocks()
 })
 
@@ -210,6 +216,12 @@ describe('an agent whose administrator replaced its mandate', () => {
     const a = await started()
     expect(a.mandateHash).toBe(firstHash)
     await stopped(a)
+  })
+
+  it('says its key is revoked once the chain shows it, before Avow records it', async () => {
+    chain.revoked = true
+    const a = await started()
+    expect(await a.check(booking(100))).toMatchObject({ passes: false, code: 'agent.revoked' })
   })
 
   it('stops when Avow refuses the read, and carries on once a later read succeeds', async () => {

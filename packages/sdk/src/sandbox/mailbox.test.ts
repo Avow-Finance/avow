@@ -1,4 +1,5 @@
 import {
+  chainedTerms,
   dollars,
   GPU_RESERVATION,
   JOB,
@@ -23,6 +24,22 @@ vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({ readContract: async () => LOCK }),
 }))
+/** What the lock holds for every commitment, where a test says, and whether nobody accepted it. */
+const onLock = vi.hoisted(() => ({ state: null as string | null, neverAccepted: false }))
+vi.mock('./mailbox-context.js', async (original) => {
+  const real = await original<typeof import('./mailbox-context.js')>()
+  return {
+    ...real,
+    mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => {
+      const context = await real.mailboxContext(o)
+      return {
+        ...context,
+        held: async (id: Hex) => (onLock.state ? { state: onLock.state } : context.held(id)),
+        unacceptedRelease: async () => onLock.neverAccepted,
+      }
+    },
+  }
+})
 vi.mock('./agent.js', async (original) => ({
   ...(await original<typeof import('./agent.js')>()),
   sandboxAgent: async () => ({ bookTerms: bookings }),
@@ -223,6 +240,60 @@ describe('the sandbox mailbox', () => {
     expect(paths).toEqual([SANDBOX_PATHS.mailboxOrders, SANDBOX_PATHS.mailboxOrder(order.orderId)])
     expect(reads).toBe(1)
     expect(await mailbox.unfinished()).toEqual([])
+  })
+
+  it('ends a job as missed once its reserve went back with nobody accepting it', async () => {
+    const { store } = await agentFolder(BUYER)
+    const order = anOrder(1_800_000_600n)
+    await write(store, 'mailbox', { buying: [order] })
+    const terms = chainedTerms(order.terms, [
+      {
+        on: {
+          kind: 'commitment',
+          chainId: deployment.chainId,
+          lock: LOCK,
+          commitmentId: `0x${'34'.repeat(32)}`,
+          side: 'buyer',
+          termsHash: `0x${'35'.repeat(32)}`,
+        },
+        condition: 'accepted',
+        disclosed: 'subject',
+      },
+    ])
+    const quote = {
+      terms: wire(terms),
+      salt: `0x${'01'.repeat(32)}`,
+      agreement: {
+        commitmentId: order.commitmentId,
+        termsHash: `0x${'02'.repeat(32)}`,
+        category: JOB_CATEGORY,
+        buyerBusinessId: BUYER,
+        supplierBusinessId: SELLER,
+        mandateHash: `0x${'cd'.repeat(32)}`,
+        nonce: '1',
+        expiry: '1800000000',
+      },
+      supplierSignature: `0x${'11'.repeat(65)}`,
+      disclosed: [],
+    }
+    const paths: string[] = []
+    const fetch = (async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/config.json') return json(wire(deployment))
+      paths.push(path)
+      return json(answered(wire(order), 'quoted', { quote }))
+    }) as typeof globalThis.fetch
+    Object.assign(onLock, { state: 'released', neverAccepted: true })
+    try {
+      const mailbox = await sandboxMailbox({ store, fetch })
+      expect(
+        await mailbox.buy({ supplier: SELLER, resume: order.orderId, pollEvery: 1 }),
+      ).toMatchObject({ ok: false, reason: 'acceptance.missed' })
+      expect(paths).not.toContain(SANDBOX_PATHS.mailboxReserved(order.orderId))
+      expect(await mailbox.unfinished()).toEqual([])
+    } finally {
+      Object.assign(onLock, { state: null, neverAccepted: false })
+    }
   })
 
   it('quotes with the booking it kept after a restart, and books nothing new', async () => {

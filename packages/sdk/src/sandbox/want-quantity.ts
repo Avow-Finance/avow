@@ -19,6 +19,7 @@ import {
   times,
   timeUnitOf,
 } from './want-numbers.js'
+import type { SellerFacts } from './want-seller.js'
 
 /**
  * The check that holds a want's quantity to its person's own words before anything is ordered,
@@ -73,13 +74,21 @@ import {
  *   more, as in "an interview transcription for 5 founders" sent as 1 interview transcription.
  */
 
-/** Why a want's quantity doesn't account for its person's words, said to the agent. */
+/**
+ * Why a want doesn't hold up against its person's words, said to the agent: its quantity doesn't
+ * account for them, or the seller they name can't be settled on, as `want-seller.ts` says.
+ */
 export interface WantWordsProblem {
   code: Extract<
     WantReason,
-    'want.unit_missing' | 'want.length_unclear' | 'want.quantity_unaccounted'
+    | 'want.unit_missing'
+    | 'want.length_unclear'
+    | 'want.quantity_unaccounted'
+    | `want.seller_${string}`
   >
   detail: string
+  /** The sellers the person's words could mean, for `want.seller_unclear`. */
+  sellers?: SellerFacts[]
 }
 
 /** The most counts and lengths whose products the check tries, so long words can't make it slow. */

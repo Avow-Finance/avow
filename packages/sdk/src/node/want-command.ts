@@ -69,12 +69,19 @@ import { alreadyBoughtLines, carriesOn, type NamedIntent, takeIntentFlags } from
 import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
-import { orderSentence, outcomeSentence } from './services.js'
+import {
+  askedLine,
+  orderSentence,
+  outcomeSentence,
+  SOLD_OUT_WHILE_DECIDING,
+  soldOut,
+  unapprovedSentence,
+} from './services.js'
 import { withCancelLine } from './set-up.js'
 import { COMMAND_MOVES } from './thread-commands.js'
 import { threadOutcomeSentence } from './thread-tools.js'
 import { NEVER_HEARD } from './unheard-want.js'
-import { candidateWords, readWantArgs, wantOutcomeLines, wantRefusal } from './want.js'
+import { candidateWords, readWantArgs, sellerLines, wantOutcomeLines, wantRefusal } from './want.js'
 import { bargainedLines, bargainReceipt, bargainStartWords } from './want-bargain.js'
 import {
   approvedBookingAnswer,
@@ -85,6 +92,7 @@ import {
   readWantDraft,
   relayLines,
   setupBooksLines,
+  setupFactLines,
   unproposedLines,
 } from './want-setup.js'
 import { tenderEndLines, tenderPostedLines } from './want-tender.js'
@@ -129,13 +137,15 @@ export interface WantCommandIo {
 
 /** What `avow-sandbox want` prints at each step of its order. */
 const stepLine = (step: ServiceBuyStep): string =>
-  step.step === 'ordered' || step.step === 'ordered_again'
-    ? orderSentence(step.order)
-    : step.step === 'quoted'
-      ? 'Quoted. Checking the terms against the order.'
-      : step.step === 'reserved'
-        ? 'Funded. Waiting for the seller to accept.'
-        : 'Accepted.'
+  step.step === 'asked'
+    ? askedLine(step.asked)
+    : step.step === 'ordered' || step.step === 'ordered_again'
+      ? orderSentence(step.order)
+      : step.step === 'quoted'
+        ? 'Quoted. Checking the terms against the order.'
+        : step.step === 'reserved'
+          ? 'Funded. Waiting for the seller to accept.'
+          : 'Accepted.'
 
 /**
  * What `avow-sandbox want` prints once the person approved, as the setup is carried out, or once
@@ -201,7 +211,7 @@ const waitingLinkLines = (
   '',
   `  Pairing code  ${s.pairingCode}`,
   '',
-  `If your person doesn't have the link, send them this. Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link grants nothing by itself.`,
+  `If your person doesn't have the link, send them this. Open ${s.link} and check it shows pairing code ${s.pairingCode}. The link approves nothing by itself.`,
 ]
 
 /**
@@ -294,19 +304,22 @@ async function setUpForWant(
             return
           }
           // Said only once Avow took this setup, so it never stands above another one's link.
-          io.out(`The best fit is this. ${candidateWords(choice.candidate, want)}`)
           // A firm quote's outcome comes first in what the person hears, so the count follows it.
-          const relay = relayLines(choice, want, event)
+          const relay = relayLines(choice, want, {
+            ...event,
+            now: BigInt(Math.floor(Date.now() / 1000)),
+          })
           io.out(
             [
               '',
               `  Pairing code  ${event.pairingCode}`,
               '',
-              `Send your person ${nextSentences(relay)} as they are, and wait while they approve.`,
+              `Send your person ${nextSentences(relay)} as they are, each on its own line, and wait while they approve.`,
               '',
               ...relay.map((line) => `  ${line}`),
               '',
               ...withdrawnWords(choice.withdrawn),
+              ...setupFactLines(choice, want, event),
               `${pageWords(choice.booked !== null)} ${setupLinkWaitsSentence(event.earlierLink, event.expiresAt, want.offsetMinutes)} ${
                 choice.booked
                   ? "Once it's approved, this funds that one booking and no other, with the mandate check run again first."
@@ -458,8 +471,25 @@ async function carryOnEarlier(
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
   }
   const { kind, orderId } = earlier.order
-  if (kind === 'thread') {
-    const outcome = await services.negotiate({ resume: orderId, ...seeing })
+  if (kind === 'held') {
+    const decided = await services.carryHeldPrice(orderId, {
+      ...seeing,
+      onStep: (step) => io.out(stepLine(step)),
+    })
+    const outcome = decided.kind === 'ordered' ? decided.outcome : null
+    if (!outcome?.ok) {
+      if (decided.kind === 'unapproved') io.out(unapprovedSentence(decided.asked))
+      if (outcome) io.out(soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome))
+      return false
+    }
+  } else if (kind === 'thread') {
+    const outcome = await services.negotiate({
+      resume: orderId,
+      ...seeing,
+      onStep: (step) => {
+        if (step.step === 'asked') io.out(askedLine(step.asked))
+      },
+    })
     if (!outcome.ok) {
       const next = outcome.turn === 'buyer' ? ` Then run negotiate ${orderId} to carry it on.` : ''
       io.out(`${threadOutcomeSentence(outcome, COMMAND_MOVES)}${next}`)
@@ -710,6 +740,7 @@ async function runRead(
       ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
       onChoice: (choice) => {
         sayReading(choice.candidate.version.item.name)
+        for (const said of sellerLines(choice)) io.out(said)
         io.out(
           choice.kind === 'bargain'
             ? `Bargaining. ${bargainStartWords(choice, want)}`
@@ -717,6 +748,7 @@ async function runRead(
         )
       },
       onThreadStep: (step) => {
+        if (step.step === 'asked') io.out(askedLine(step.asked))
         if (step.step === 'reserved')
           io.out('Funded the agreed terms. Waiting for the seller to accept.')
       },

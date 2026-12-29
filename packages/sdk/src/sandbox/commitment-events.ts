@@ -17,7 +17,7 @@ import { trustedChainReader } from './trusted-readers.js'
  * How long before the time the SDK recorded a commitment a read starts, in seconds, since the
  * reserve lands in a block whose time can sit a little before the moment this machine noted it.
  */
-const START_MARGIN = 300n
+export const START_MARGIN = 300n
 
 /** What a read of one commitment's events found, and where the next read starts. */
 export interface SandboxCommitmentEvents extends LockEventsRead {

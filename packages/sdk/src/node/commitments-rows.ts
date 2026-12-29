@@ -20,9 +20,10 @@ export interface Telling {
 
 /**
  * Where a commitment stands for the person. `waiting` and `accepted` are open, and so is one with a
- * `charge` reported. One is `cancelled` when this agent's folder says it was cancelled late. The
- * lock still holds it as accepted, so it stays open and is only said as the folder's record. A `returning` one's reserve can go back now, since its seller let the acceptance
- * deadline pass or its release date came. `absent` is one the lock holds nothing for.
+ * `charge` reported. One is `cancelled` when Avow, or this agent's folder, says it was cancelled
+ * late. The lock still holds it as accepted, so it stays open and is only said as that record. A
+ * `returning` one's reserve can go back now, since its seller let the acceptance deadline pass or its
+ * release date came. `absent` is one the lock holds nothing for.
  */
 export type Phase =
   | 'waiting'
@@ -87,13 +88,25 @@ function byStanding(a: Row, b: Row): number {
 
 /**
  * Whether the business cancelled a commitment late. Avow records one, which the lock doesn't show,
- * so once free cancellation of an accepted booking is over, only this agent's own record can say
- * yes, and nothing here can say no. Before then a cancellation would be on the lock, whatever the
- * folder says.
+ * so once free cancellation of an accepted booking is over, only Avow's answer can say no, and only
+ * that or the folder's record can say yes. Before then a cancellation would be on the lock, whatever
+ * the folder says.
  */
 export function cancelledLate(c: SandboxCommitmentRecord): 'yes' | 'no' | 'unknown' {
   if (c.state === 'reserved' || c.cancellation?.kind === 'free') return 'no'
-  return c.cancelledAt === null ? 'unknown' : 'yes'
+  const { seen } = c.lateCancellation
+  return seen === 'cancelled' ? 'yes' : seen === 'none' ? 'no' : 'unknown'
+}
+
+/** Whether Avow, asked for this answer, said if the commitment was cancelled late. */
+const avowSaid = ({ lateCancellation: late }: SandboxCommitmentRecord): boolean =>
+  late.seen === 'none' || (late.seen === 'cancelled' && late.from === 'avow')
+
+/** Whose record says the bookings in `rows` were cancelled late, with its verb. */
+export function lateRecordedBy(rows: readonly Row[]): string {
+  const avow = rows.filter((r) => avowSaid(r.c)).length
+  if (avow === rows.length) return 'Avow recorded'
+  return avow === 0 ? 'its folder records' : 'the records show'
 }
 
 /** What an answer says of an open booking that may have been cancelled late, which it can't see. */
@@ -194,6 +207,7 @@ const NO_REASON =
 /** One commitment, what the lock shows of it first and then what the folder says. */
 export function rowLine(r: Row, { offsetAt, named }: Telling): string {
   const { c, phase } = r
+  const late = c.lateCancellation
   const at = (unix: bigint) => momentWords(unix, offsetAt(unix))
   const cancel = c.cancellation && isComing(r) ? beforeCancelWords(c.cancellation, at) : null
   const price = c.price === null ? '' : ` for a price of ${usd(c.price)}`
@@ -205,8 +219,12 @@ export function rowLine(r: Row, { offsetAt, named }: Telling): string {
     ...(cancel ? [cancel] : []),
     ...(isComing(r) && c.bought ? [dueWords(c.bought, at(c.bought.due))] : []),
     `This agent's folder says it booked this from ${named.aloud(c.supplier)} at ${at(c.madeAt)}${price}${reserve}${c.current ? '' : ', under an earlier authority'}.`,
-    ...(c.cancelledAt !== null && cancelledLate(c) === 'yes'
-      ? [`This agent's folder says it was cancelled late at ${at(c.cancelledAt)}.`]
+    ...(late.seen === 'cancelled' && cancelledLate(c) === 'yes'
+      ? [
+          late.from === 'avow'
+            ? `Avow recorded it as cancelled late at ${at(late.at)}.`
+            : `This agent's folder says it was cancelled late at ${at(late.at)}.`,
+        ]
       : []),
     ...(phase === 'accepted' && cancelledLate(c) === 'unknown' ? [LATE_UNSEEN] : []),
     c.chosen ?? NO_REASON,
@@ -245,7 +263,7 @@ export function rowFacts(r: Row, { now, offsetAt, named }: Telling) {
     },
     price: c.price,
     whyThisSeller: c.chosen,
-    /** Which facts the lock holds, and which only this agent's folder does. */
+    /** Which facts the lock holds, which Avow told of, and which only this agent's folder does. */
     fromLock: [
       'state',
       'chargeReported',
@@ -254,12 +272,13 @@ export function rowFacts(r: Row, { now, offsetAt, named }: Telling) {
       'cancellation',
       ...(isUnaccounted(r) ? [] : ['amount']),
     ],
+    fromAvow: avowSaid(c) ? ['cancelledLate'] : [],
     fromFolder: [
       'supplier',
       'madeAt',
       'price',
       'whyThisSeller',
-      'cancelledLate',
+      ...(avowSaid(c) ? [] : ['cancelledLate']),
       ...(isUnaccounted(r) ? ['amount'] : []),
     ],
     reference: wireFacts(c.reference),

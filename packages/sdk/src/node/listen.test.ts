@@ -241,6 +241,8 @@ function world(o: {
   stopRead?: Error
   realLock?: boolean
   policy?: { firmQuotes?: boolean }
+  /** The accept-at prices the folder keeps. */
+  prices?: { item: string; acceptAt: bigint }[]
   threads?: (p: Record<string, unknown>) => Promise<void>
 }) {
   const stop = new AbortController()
@@ -257,6 +259,8 @@ function world(o: {
   const services = {
     sells: o.sells ?? true,
     published: async () => [],
+    setAcceptAt: async () => {},
+    keptAcceptAts: async () => o.prices ?? [],
     inbox: async () => {
       if (stopped && o.stopRead) throw o.stopRead
       return orders
@@ -343,6 +347,15 @@ describe('a listener', () => {
     expect(seen.policy).toEqual({ firmQuotes: true })
     expect(w.logs.join('\n')).toContain("Avow keeps this agent's signed opt-in")
     expect(w.errors).toContain('Firm quote opt-in: fetch failed')
+  })
+
+  it('tells its person once when a price they set is no longer used, and never the price', async () => {
+    const w = world({ prices: [{ item: 'Transcript', acceptAt: 45_000_000n }] })
+    await runListener(w.deps)
+    const said = w.logs.filter((l) => l.includes('The accept-at price you set for "Transcript"'))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain("isn't used")
+    expect(said[0]).not.toContain('45')
   })
 
   it("says so when it can't read what waits as it stops", async () => {
@@ -437,6 +450,8 @@ describe('a listener', () => {
     const services = {
       sells: true,
       published: async () => [],
+      setAcceptAt: async () => {},
+      keptAcceptAts: async () => [],
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
       sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),
@@ -485,6 +500,8 @@ describe('a listener', () => {
     const services = {
       sells: true,
       published: async () => [],
+      setAcceptAt: async () => {},
+      keptAcceptAts: async () => [],
       inbox: async () => [{ orderId: 'o1', status: 'requested' as const }],
       quotes: async () => [],
       sellerStanding: async () => ({ state: 'off' as const, notice: 'No mandate.' }),

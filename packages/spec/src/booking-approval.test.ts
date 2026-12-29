@@ -420,7 +420,8 @@ describe('a request to approve one booking', () => {
 })
 
 describe('a decline of one booking', () => {
-  const declined = { supplier: 'biz_supplier', reserve: 250_000_000n }
+  const { terms } = demoRequest(newKey().address)
+  const declined = { supplier: 'biz_supplier', reserve: 250_000_000n, terms }
 
   it('holds back an ask about a booking with the same supplier at the same reserve or more', () => {
     expect(bookingDeclineHolds(declined, declined)).toBe(true)
@@ -435,5 +436,16 @@ describe('a decline of one booking', () => {
       false,
     )
     expect(bookingDeclineHolds(declined, { ...declined, supplier: 'biz_other' })).toBe(false)
+  })
+
+  it('holds back a dearer booking that reserves less, and lets a cheaper one through', () => {
+    const rate = (amount: bigint) => ({
+      ...terms,
+      consideration: { ...terms.consideration, amount },
+    })
+    const less = { ...declined, reserve: declined.reserve - 10_000n }
+    const { amount } = terms.consideration
+    expect(bookingDeclineHolds(declined, { ...less, terms: rate(amount * 2n) })).toBe(true)
+    expect(bookingDeclineHolds(declined, { ...less, terms: rate(amount / 2n) })).toBe(false)
   })
 })

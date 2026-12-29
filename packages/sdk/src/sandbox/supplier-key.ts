@@ -19,6 +19,7 @@ import {
   rootRequestKey,
   signingRequestKey,
 } from '../http.js'
+import { processFetch } from './deployment.js'
 import { fundFees, type SandboxClient } from './fees.js'
 import { readBusiness, readJson, type SandboxStore, type StoredBusiness, write } from './store.js'
 import { sandboxSupplierProfile } from './supplier-profile.js'
@@ -211,7 +212,7 @@ export async function adoptSupplierRegistration(m: {
   fetch?: typeof fetch
 }): Promise<SupplierItem> {
   const signer = privateKeyToAccount(m.signingKey)
-  const send = m.fetch ?? ((input, init) => fetch(input, init))
+  const send = m.fetch ?? processFetch
   const profile = await sandboxSupplierProfile(m.deployment.apiUrl, m.business.businessId, send)
   if (
     !profile ||

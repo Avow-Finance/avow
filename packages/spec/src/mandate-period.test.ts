@@ -149,13 +149,13 @@ describe('a mandate with a limit over a period', () => {
       period: 30n * DAY,
     })
     expect(parseMandateProof(envelope(monthly, AUTHORIZED), expected).ok).toBe(true)
-    for (const version of ['1', '2', '3']) {
+    for (const version of ['1', '2', '3', '5']) {
       expect(parseMandateProof(envelope(monthly, SIGNED, version), expected)).toEqual({
         ok: false,
         reason: 'message.invalid',
       })
     }
-    expect(parseMandateProof(envelope(monthly, SIGNED, '5'), expected)).toEqual({
+    expect(parseMandateProof(envelope(monthly, SIGNED, '6'), expected)).toEqual({
       ok: false,
       reason: 'message.schema_unknown',
     })

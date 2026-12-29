@@ -11,24 +11,32 @@ import {
   type ThreadOrder,
   threadStateAt,
 } from '@avow-finance/spec'
+import type { Hex } from 'viem'
 import type { BuyingIntent } from './intents.js'
 import type { OrderClaim } from './order-claim.js'
+import type { AskedChange } from './requests.js'
 import type { ProposedTerms, ThreadBuyOutcome, ThreadBuyStep } from './thread-buying.js'
 import type { CounterChange } from './thread-moves.js'
-import { type Want, wantRequest } from './want.js'
-import { atMost, budgetUnitPrice, downTo, openingPrice, priceStep } from './want-opening.js'
+import { type Want, type WantChoice, wantRequest } from './want.js'
+import { atMost, bargainPrices, budgetUnitPrice, downTo, priceStep } from './want-opening.js'
 
 /**
  * How a buying agent bargains for a want by itself, when the best fit opens its price to bargaining
  * and its listed total is over the person's budget. The rule is short enough to say in three lines,
- * and it reads only the want and the thread:
+ * and it reads only the want, the thread and the folder's own secret:
  *
- * 1. It opens at `OPENING_BPS` of the listed unit price, and never above the budget's unit price.
+ * 1. It opens a little under `OPENING_BPS` of the budget's unit price, at a point `bargainPrices`
+ *    draws.
  * 2. It accepts the seller's counter-offer once its terms fit the want: the quantity, the delivery
  *    and a total within the budget, at a unit price no higher than the budget's.
- * 3. Otherwise it counters halfway between its own last offer and the seller's, never above the
- *    budget's unit price, and its last counter-offer the thread leaves it is the budget's unit
- *    price itself. When the thread allows it no more, it withdraws, and nothing is reserved.
+ * 3. Otherwise it counters, working up in even steps to a last counter-offer `bargainPrices` draws
+ *    just under the budget's unit price, or halfway to the seller's price where that's less. When
+ *    the thread allows it no more, it withdraws, and nothing is reserved.
+ *
+ * It never names the budget's unit price, so its offers don't hand the seller its person's budget.
+ * That loses no sale to a seller that runs the SDK. A thread allows an even number of proposals, so
+ * the seller has the last word, its last counter-offer is the lowest price it accepts at, and the
+ * agent takes that up to the budget's unit price.
  *
  * Every price is in micros, the spec's unit, rounded down to the listing's `priceStep`, which is a
  * whole cent for an item listed at a dollar or more and finer below that, so a two-cent item can be
@@ -40,8 +48,8 @@ import { atMost, budgetUnitPrice, downTo, openingPrice, priceStep } from './want
  */
 
 /** The terms the agent proposes when it opens a thread for a want. */
-export const openingTerms = (v: ServiceOfferVersion, want: Want): ProposedTerms => ({
-  unitPrice: openingPrice(v, want),
+export const openingTerms = (v: ServiceOfferVersion, want: Want, secret: Hex): ProposedTerms => ({
+  unitPrice: bargainPrices(v, want, secret).opening,
 })
 
 /** What the agent does with the seller's counter-offer on its turn. */
@@ -58,6 +66,8 @@ export function buyerBargainMove(
   order: ThreadOrder,
   want: Want,
   now: bigint,
+  /** The buyer folder's own secret, as `bargainPrices` takes it. */
+  secret: Hex,
 ): BuyerBargainMove | null {
   const { thread } = order
   const state = threadStateAt(thread, now)
@@ -79,14 +89,19 @@ export function buyerBargainMove(
   if (fits) return { move: 'accept' }
   const limit = proposalLimit(negotiationRules(thread.base))
   if (proposals >= limit) return { move: 'withdraw' }
-  const ownLast =
-    thread.moves.findLast((m) => m.move.side === 'buyer' && m.move.kind !== 'accept')?.move
-      .unitPrice ?? openingPrice(thread.base, want)
+  const { opening, last } = bargainPrices(thread.base, want, secret)
+  const own = thread.moves.filter((m) => m.move.side === 'buyer' && m.move.kind !== 'accept')
+  const ownLast = own.at(-1)?.move.unitPrice ?? opening
+  // The seller answers every counter-offer, so the agent's last one comes two before the limit.
+  const left = BigInt(Math.max(0, Math.ceil((limit - proposals - 2) / 2)))
+  const step = priceStep(thread.base.unitPrice)
   const price =
-    // The seller answers every counter-offer, so the agent's last one comes two before the limit.
-    proposals + 2 >= limit
-      ? budget
-      : atMost(downTo((ownLast + head.unitPrice) / 2n, priceStep(thread.base.unitPrice)), budget)
+    left === 0n
+      ? last
+      : atMost(
+          downTo((ownLast + head.unitPrice) / 2n, step),
+          downTo(ownLast + (last - ownLast) / (left + 1n), step),
+        )
   const change: CounterChange = {}
   if (price !== head.unitPrice) change.unitPrice = price
   if (head.quantity !== want.quantity) change.quantity = want.quantity
@@ -179,11 +194,52 @@ export interface WantBargainDeps {
   counterOffer(orderId: string, change: CounterChange): Promise<ThreadOrder>
   acceptProposal(orderId: string): Promise<ThreadOrder>
   withdrawThread(orderId: string): Promise<ThreadOrder | null>
+  /**
+   * Has a person decide the seller's open proposal while the seller holds its price, before the
+   * agent accepts it, when the mandate hands them the booking. Null leaves the thread as it was, so
+   * the agent accepts and the person has what's left of the usual short time.
+   */
+  holdForPerson?(order: ThreadOrder): Promise<Pick<BargainHeld, 'asked' | 'choice'> | null>
   now(): bigint
+  /** The buyer folder's own secret, as `bargainSecret` keeps it. */
+  secret(): Promise<Hex>
+}
+
+/**
+ * The seller holds the price its last counter-offer named while a person decides. The thread was
+ * withdrawn with nothing agreed or reserved, and `order` is that thread as the counter-offer left
+ * it. `carryHeldPrice` with the request's id books it once they approve.
+ */
+export interface BargainHeld {
+  ok: false
+  turn: null
+  reason: 'order.withdrawn'
+  order: ThreadOrder
+  asked: AskedChange
+  /** The booking the person decides, at the bargained price. */
+  choice: Extract<WantChoice, { kind: 'book' }>
+}
+
+/**
+ * The seller held its price and the thread was withdrawn, and then the ask for a person to decide the
+ * booking failed. Nothing carries the thread on, so the message says so after what went wrong.
+ */
+export class BargainEnded extends Error {
+  constructor(cause: unknown) {
+    const said = (cause instanceof Error ? cause.message : String(cause)).replace(/[.!?]?$/, '.')
+    super(`${said} The agent had ended the bargain by then, so nothing was booked or reserved.`, {
+      cause,
+    })
+    this.name = 'BargainEnded'
+  }
 }
 
 /** How a want's bargain ended, with the thread's moves as they stood. */
-export type WantBargainOutcome = ThreadBuyOutcome
+export type WantBargainOutcome = ThreadBuyOutcome | BargainHeld
+
+/** Whether a bargain ended with its seller holding the price for a person. */
+export const heldForPerson = (outcome: WantBargainOutcome): outcome is BargainHeld =>
+  'choice' in outcome
 
 /**
  * Bargains for a want on an offer that opens its price, and sees the thread through: opens at
@@ -210,15 +266,16 @@ export async function bargainForWant(
   },
 ): Promise<WantBargainOutcome> {
   const { offer, want } = o
+  const secret = await deps.secret()
   const seeing = {
     ...(o.onStep ? { onStep: o.onStep } : {}),
     ...(o.pollEvery === undefined ? {} : { pollEvery: o.pollEvery }),
     ...(o.signal ? { signal: o.signal } : {}),
   }
-  let outcome = await deps.negotiate({
+  let outcome: ThreadBuyOutcome = await deps.negotiate({
     offer,
     quantity: want.quantity,
-    terms: openingTerms(offer, want),
+    terms: openingTerms(offer, want, secret),
     ...(o.chosen === undefined ? {} : { chosen: o.chosen }),
     ...(o.claim ? { claim: o.claim } : {}),
     ...o.intent,
@@ -227,7 +284,7 @@ export async function bargainForWant(
   while (!outcome.ok && outcome.turn === 'buyer') {
     const { orderId } = outcome.order
     o.onMove?.(outcome.order)
-    const move = buyerBargainMove(outcome.order, want, deps.now())
+    const move = buyerBargainMove(outcome.order, want, deps.now(), secret)
     if (move === null) {
       outcome = await deps.negotiate({ resume: orderId, ...seeing })
       continue
@@ -241,8 +298,14 @@ export async function bargainForWant(
         order: withdrawn ?? outcome.order,
       }
     }
-    if (move.move === 'accept') await deps.acceptProposal(orderId)
-    else await deps.counterOffer(orderId, move.change)
+    if (move.move === 'accept') {
+      const held = await deps.holdForPerson?.(outcome.order)
+      if (held) {
+        const { order } = outcome
+        return { ok: false, turn: null, reason: 'order.withdrawn', order, ...held }
+      }
+      await deps.acceptProposal(orderId)
+    } else await deps.counterOffer(orderId, move.change)
     outcome = await deps.negotiate({ resume: orderId, ...seeing })
   }
   return outcome

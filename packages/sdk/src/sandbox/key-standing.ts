@@ -1,8 +1,9 @@
 import { refusalNextStep } from '@avow-finance/spec'
 import { type Address, isAddressEqual } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
+import { AvowApiError } from '../http.js'
 import { moderatoClient } from '../moderato.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { loadSandboxDeployment, processFetch } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import type { AgentItem } from './store.js'
@@ -20,6 +21,14 @@ export type KeyStanding = 'live' | 'revoked' | 'unread'
  */
 export const REVOKED_KEY_LEAD =
   "This folder's agent key was revoked by its business, which stopped it for good."
+
+/**
+ * What a stopped agent hears first when it tries to check, book or ask for anything, whichever call
+ * it made. It says who stopped it and what booking again takes. An order it reads may hold money, so it
+ * says what stands and never that nothing was booked.
+ */
+export const STOPPED_AGENT =
+  "Your person stopped this agent, so it can't book anything new, and booking again takes a new agent connected to the business. What it already reserved or booked keeps its terms."
 
 /** The lead and the guide's next step, as one refusal reads them. */
 export const revokedKeyText = (): string =>
@@ -58,7 +67,7 @@ export async function folderKeyStanding(
   if (!client) {
     const deployment = await loadSandboxDeployment(
       o.screenUrl ?? SANDBOX_SCREEN_URL,
-      o.fetch ?? ((input, init) => fetch(input, init)),
+      o.fetch ?? processFetch,
     ).catch(() => null)
     if (!deployment || deployment.chainId !== item.business.chainId) return 'unread'
     // One try, since a read that fails leaves the folder's standing as it was.
@@ -76,3 +85,11 @@ export class AgentKeyRevoked extends Error {
     this.name = 'AgentKeyRevoked'
   }
 }
+
+/**
+ * Whether a read failed because the business revoked the agent's key, by Avow's answer or by the
+ * chain's. Any other failure says nothing of the key, and may pass when it's tried again.
+ */
+export const saysRevoked = (error: unknown): boolean =>
+  error instanceof AgentKeyRevoked ||
+  (error instanceof AvowApiError && error.definite && error.reason === 'agent.revoked')

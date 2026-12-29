@@ -8,6 +8,7 @@ import {
   isOpen,
   isUnaccounted,
   LATE_UNSEEN,
+  lateRecordedBy,
   type Row,
   type Telling,
 } from './commitments-rows.js'
@@ -51,17 +52,20 @@ const naming = (lead: string, items: readonly string[]): string[] => {
 
 const said = (r: Row) => r.c.bought?.said ?? 'one with no record of what it is'
 
+const sentence = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+
 /**
- * What's said of late cancellations among `rows`: how many the folder records, which is its word and
- * not the lock's, and whether any other may have been cancelled where nothing here can see it.
+ * What's said of late cancellations among `rows`: how many Avow or the folder records, which is
+ * their word and not the lock's, and whether any other may have been cancelled where nothing here can
+ * see it.
  */
 function lateSentence(rows: readonly Row[]): string[] {
-  const recorded = count(rows, 'cancelled')
+  const recorded = rows.filter((r) => r.phase === 'cancelled')
   const unseen = rows.filter(
     (r) => r.phase === 'accepted' && cancelledLate(r.c) === 'unknown',
   ).length
-  if (recorded > 0) {
-    const kept = `Its folder records ${recorded} cancelled late`
+  if (recorded.length > 0) {
+    const kept = sentence(`${lateRecordedBy(recorded)} ${recorded.length} cancelled late`)
     return [unseen > 0 ? `${kept}. I can't see others.` : `${kept}.`]
   }
   if (unseen === 0) return []
@@ -162,7 +166,7 @@ export function dueAnswer(a: Counted): string {
         (!r.c.bought || (isUnaccounted(r) && falls(r.c.bought.due))),
     ).length
   const waiting = due.filter((d) => d.r.phase === 'waiting').length
-  // One the folder records as cancelled late is no longer due, and only the folder says so.
+  // One recorded as cancelled late is no longer due, and only Avow or the folder says so.
   const cancelled = rows.filter(
     (r) => r.phase === 'cancelled' && r.c.bought !== null && falls(r.c.bought.due),
   )
@@ -193,15 +197,15 @@ export function dueAnswer(a: Counted): string {
     lost > 0
       ? `I don't know whether ${bookings(lost)} ${lost === 1 ? 'is' : 'are'} due ${tomorrow}.`
       : `Nothing this agent booked is due ${tomorrow}.`
-  // One the folder records as cancelled late that the answer goes past is said, since the lock still
-  // holds it as due then.
+  // One recorded as cancelled late that the answer goes past is said, since the lock still holds it
+  // as due then.
   const passed = rows.filter((r) => {
     const by = r.phase === 'cancelled' ? r.c.bought?.due : undefined
     return by !== undefined && by > now && (falls(by) || !next || by <= next.bought.due)
   })
   const after = next ? [next.r] : []
   const late = lateSentence([...after, ...passed])
-  const skips = `This skips ${passed.length} its folder records as cancelled late.`
+  const skips = `This skips ${passed.length} ${lateRecordedBy(passed)} as cancelled late.`
   return spoken(
     next
       ? [
@@ -220,7 +224,7 @@ export function dueAnswer(a: Counted): string {
 
 /** What the person can still cancel free, and until when. */
 export function cancelAnswer(a: Counted): string {
-  const { rows, unreadable, otherKeys, now, offsetAt, allowance } = a
+  const { rows, unreadable, otherKeys, now, offsetAt } = a
   const free = rows
     .flatMap((r) =>
       isOpen(r) && r.c.cancellation?.kind === 'free' && r.c.cancellation.until > now
@@ -250,9 +254,7 @@ export function cancelAnswer(a: Counted): string {
     [...named, `${lead}, ${free.length === 1 ? '' : 'the first '}until ${at(first.until)}.`],
     [
       ...(lost > 0 ? [`I don't know about ${lost} more.`] : []),
-      allowance.at === 'stopped'
-        ? "You do that in Avow's console."
-        : "Stop this agent in Avow's console first, then cancel there.",
+      "You do that in Avow's console.",
       ...otherKeySentence(otherKeys),
     ],
   )

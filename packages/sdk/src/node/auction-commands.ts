@@ -10,6 +10,7 @@ import {
 } from './auction-words.js'
 import { type Namer, namerFrom, type TestBusinesses } from './business-words.js'
 import { refusalCodeOf, withNextStep } from './next-step.js'
+import { askedLine } from './services.js'
 
 /**
  * The auction commands, `tender`, `auction` and `bid`. Each posts or bids once and exits, and each
@@ -176,6 +177,7 @@ async function orderUnder(a: SandboxAuctions, notice: Hex, io: AuctionCommandIo)
         )
       }
       if (step.step === 'agreed') io.print('The supplier agreed. Reserving under your mandate.')
+      if (step.step === 'asked') io.print(askedLine(step.asked))
     },
   })
   const named = await namerFrom(io.testBusinesses)

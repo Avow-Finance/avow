@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  type ApprovalRequest,
   type CommitmentReference,
   DECLINE_RETRY_MAX,
   DECLINE_RULES,
@@ -30,13 +31,18 @@ import {
   type ServiceOrderRequest,
   sellerMandateTermsJson,
   serviceOfferQuote,
+  shownText,
   supplierMayDecline,
   type ThreadOrder,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
+import type { HeldBuy } from '../sandbox/held-price.js'
+import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
+import { STOPPED_AGENT } from '../sandbox/key-standing.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
+import type { AskedChange } from '../sandbox/requests.js'
 import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
   canOrderAgain,
@@ -257,9 +263,12 @@ export function offerSentences(
     r.noShowBps > 0 ? `${percent(r.noShowBps)} for not being there to take delivery` : null,
   ].filter((c) => c !== null)
   return [
-    `${v.item.name} from ${v.supplier}. ${v.item.summary}.`.replace(/\.\.$/, '.'),
+    `${quotedText(v.item.name)} from ${v.supplier}. ${shownText(v.item.summary)}.`.replace(
+      /\.\.$/,
+      '.',
+    ),
     `${formatUsd(v.unitPrice)} a unit, up to ${count(r.maxPerBooking, 'unit')} a booking, delivered within ${span(r.leadTime)} of booking.`,
-    `Delivery is shown by this evidence. ${r.evidence}.`.replace(/\.\.$/, '.'),
+    `Delivery is shown by this evidence. ${shownText(r.evidence)}.`.replace(/\.\.$/, '.'),
     r.payment.route === 'transfer'
       ? `The price is paid by transfer within ${span(r.payment.dueAfterDelivery)} of the delivery deadline, and the reserve doesn't secure it.`
       : `The supplier invoices the price, due within ${span(r.payment.dueAfterDelivery)} of the delivery deadline, and the reserve doesn't secure it.`,
@@ -287,8 +296,11 @@ function jobOfferSentences(v: JobOfferVersion): string[] {
   ].filter((c) => c !== null)
   const { gpu, count: gpus, region } = v.compute
   return [
-    `A job of ${v.work.kind} from ${v.supplier}. ${v.work.summary}.`.replace(/\.\.$/, '.'),
-    `${formatUsd(v.price)} a job, run on ${count(gpus, gpu)} in ${region}.`,
+    `A job of ${quotedText(v.work.kind)} from ${v.supplier}. ${shownText(v.work.summary)}.`.replace(
+      /\.\.$/,
+      '.',
+    ),
+    `${formatUsd(v.price)} a job, run on ${count(gpus, shownText(gpu))} in ${shownText(region)}.`,
     `Work starts ${span(r.startAfter)} after the order and is delivered within ${span(r.turnaround)} of the start, and the supplier takes up to ${count(r.dailyCapacity, 'job')} a day.`,
     r.gracePeriod === 0n
       ? 'The buyer hands over the inputs by the start.'
@@ -302,7 +314,7 @@ function jobOfferSentences(v: JobOfferVersion): string[] {
 /** What booking a quantity of an offer comes to, in a sentence. */
 export function bookingSentence(v: ServiceOfferVersion, quantity: number): string {
   const quote = serviceOfferQuote(v, quantity)
-  return `${count(quantity, 'unit')} of ${v.item.name} from ${v.supplier} costs ${formatUsd(quote.total)} and reserves ${formatUsd(quote.reserve)}.`
+  return `${count(quantity, 'unit')} of ${quotedText(v.item.name)} from ${v.supplier} costs ${formatUsd(quote.total)} and reserves ${formatUsd(quote.reserve)}.`
 }
 
 /**
@@ -377,17 +389,18 @@ const orderReference = (
  * quotes as the seller's description.
  */
 export function orderSentence(order: ServiceOrder, o: { quoted?: boolean } = {}): string {
-  const item = o.quoted ? quotedText(order.offer.item.name) : order.offer.item.name
+  const item = o.quoted ? quotedText(order.offer.item.name) : shownText(order.offer.item.name)
   const what = `Order ${order.orderId}, ${count(order.quantity, 'unit')} of ${item} from ${order.offer.supplier} for ${order.buyer.businessId}`
   if (order.status === 'requested') {
     return `${what}, waits for the supplier's quote until ${new Date(Number(order.expiry) * 1000).toISOString()}. Nothing is reserved.`
   }
-  if (order.status === 'expired') return `${what}, lapsed with nothing reserved.`
+  // Avow's copy of an ended order knows of no reserve until the buyer's agent reports it.
+  const none = 'quote' in order && order.quote ? 'no reserve reported' : 'nothing reserved'
+  if (order.status === 'expired') return `${what}, lapsed with ${none}.`
   if (order.status === 'declined') {
-    return `${what}, was declined by the supplier with nothing reserved. ${declineSentence(order.decline)}`
+    return `${what}, was declined by the supplier with ${none}. ${declineSentence(order.decline)}`
   }
-  if (order.status === 'withdrawn')
-    return `${what}, was withdrawn by the buyer with nothing reserved.`
+  if (order.status === 'withdrawn') return `${what}, was withdrawn by the buyer with ${none}.`
   if (order.status === 'quoted') return `${what}, is quoted and waits for the buyer to fund it.`
   if (order.status === 'reserved') {
     return `${what}, is funded and waits for the supplier to accept by ${new Date(Number(order.reserve.acceptBy) * 1000).toISOString()}.`
@@ -443,6 +456,7 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
     return `The supplier hasn't answered yet, and nothing was reserved. You can send the same order again for purchase ${outcome.againFor} before ${isoAt(outcome.orderAgainBefore)}.`
   }
   if (outcome.ok) return 'The supplier accepted, so the commitment stands.'
+  if (outcome.asked) return unapprovedSentence(outcome.asked)
   if (outcome.order.status === 'declined') {
     return `The supplier declined the order, and nothing was reserved. ${declineSentence(outcome.order.decline)}`
   }
@@ -452,10 +466,61 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
   if (outcome.reason === 'acceptance.missed') {
     return "The supplier didn't accept in time, so the reserve goes back to the business."
   }
+  if (outcome.reason === 'approval.human_invalid') return APPROVAL_RAN_OUT
   return outcome.order.status === 'reserved'
-    ? `The order stopped after it was funded, with reason code ${outcome.reason}.`
-    : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.`
+    ? `The order stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
+    : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome)}`
 }
+
+/** When the agent can ask its person again, for an ask Avow refused as too soon. */
+export const askAgainWords = ({ askAgainAt }: { askAgainAt?: bigint }): string =>
+  askAgainAt === undefined
+    ? ''
+    : ` This agent can ask your person about a booking like it again after ${isoAt(askAgainAt)}.`
+
+/** What a person hears when their approval no longer covered the booking by the time it was funded. */
+export const APPROVAL_RAN_OUT =
+  "Not booked. Your person's approval ran out before the seller answered the order, so nothing was reserved. Ask them again if they still want it."
+
+/** What a booking's request came to, for one the administrator can't approve any more. */
+const NOT_APPROVED: Partial<Record<ApprovalRequest['status']['state'], string>> = {
+  declined: 'Your person declined this booking',
+  expired: 'Nobody approved this booking in time',
+  stale: "Your agent's mandate changed after it asked about this booking",
+}
+
+/** Why a booking put to a person ended with nothing reserved, for an order or a thread alike. */
+export const unapprovedSentence = ({ request }: AskedChange): string =>
+  `${NOT_APPROVED[request.status.state] ?? "The approval doesn't cover this booking any more"}, so nothing was reserved. Ask your person before you try again.`
+
+/** What a person hears when they approved a booking its seller could no longer make. */
+export const SOLD_OUT_WHILE_DECIDING =
+  'Not booked. The seller sold out while your person was deciding, and nothing was reserved.'
+
+/** Whether an order ended because its seller had none left. */
+export const soldOut = (outcome: ServiceBuyOutcome): boolean =>
+  !outcome.ok &&
+  outcome.order.status === 'declined' &&
+  outcome.order.decline.reason === 'capacity.exhausted'
+
+/**
+ * What a booking says while a person decides it, for an order or a thread alike. An approval books
+ * this one booking and changes no limit, and the agent funds it by itself once it comes.
+ */
+export const awaitingPersonSentence = ({ request }: AskedChange): string =>
+  `Nothing is booked yet. Your person decides this one booking, since your agent's mandate asks them before a booking like it, and it lapses at ${isoAt(request.expiresAt)}. Your agent books it by itself once they approve, and none of its limits change.`
+
+/** What a terminal prints once a booking is put to a person, while the command waits on them. */
+export const askedLine = (asked: AskedChange): string =>
+  `${awaitingPersonSentence(asked)} They approve or decline it with their passkey here, and the link grants nothing by itself: ${asked.link}`
+
+/** A booking's request as an answer's JSON carries it, while it waits and after. */
+export const personFacts = ({ request, link }: AskedChange) => ({
+  request: request.id,
+  state: request.status.state,
+  link,
+  expiresAt: Number(request.expiresAt),
+})
 
 /**
  * The reason code a buy that ended without a commitment names for its buyer: the supplier's reason
@@ -463,7 +528,9 @@ export function outcomeSentence(outcome: ServiceBuyOutcome): string {
  * buyer withdrew it, and when the supplier only hasn't answered yet.
  */
 export function outcomeRefusal(outcome: ServiceBuyOutcome): string | null {
-  if (outcome.ok || canOrderAgain(outcome)) return null
+  // A booking a person didn't approve, or approved too late, says its whole next step itself.
+  if (!outcome.ok && outcome.reason === 'approval.human_invalid') return null
+  if (outcome.ok || canOrderAgain(outcome) || outcome.asked) return null
   if (outcome.order.status === 'declined') return outcome.order.decline.reason
   return outcome.order.status === 'withdrawn' ? null : outcome.reason
 }
@@ -774,20 +841,67 @@ export async function orderServiceCommand(args: readonly string[]): Promise<void
   console.log(bookingSentence(offer, read.quantity))
   const left = await unfinishedFor(services, offer, read.quantity)
   if (left) console.log(`Picking up order ${left.orderId}, sent before this agent stopped.`)
-  const outcome = await services.buy({
-    ...(left ? { resume: left.orderId } : { offer, quantity: read.quantity, ...intent }),
+  const order = { offer, quantity: read.quantity, ...intent }
+  const refused = await seeOrderThrough(services, left ? { resume: left.orderId } : order, {
     ...(read.expiresIn === null ? {} : { expiresIn: read.expiresIn }),
     signal: stop.signal,
+    onCarriedOn: () => console.log('You already asked for this, so that booking is carried on.'),
     onStep: (step) => {
       if (step.step === 'ordered') console.log(orderSentence(step.order))
       else if (step.step === 'ordered_again') console.log(orderedAgainSentence(step))
       else if (step.step === 'quoted') console.log('Quoted. Checking the terms against the order.')
+      else if (step.step === 'asked') console.log(askedLine(step.asked))
       else if (step.step === 'reserved') console.log('Funded. Waiting for the supplier to accept.')
       else console.log('Accepted.')
     },
   })
-  if (!outcome.ok) fail(withNextStep(outcomeSentence(outcome), outcomeRefusal(outcome)))
+  if (refused !== null) fail(refused)
 }
+
+/**
+ * Orders units of an offer, or carries an order on, and answers with what to say when it ended with
+ * nothing booked, or null once the seller accepted. An order a person decides is put to them while
+ * the seller holds its price, before it goes out. One given a life of its own goes the usual way.
+ * The same order asked for again, after a run that stopped while they decided, is carried on.
+ */
+export async function seeOrderThrough(
+  services: Pick<SandboxServices, 'buy' | 'orderAtHeldPrice' | 'carryHeldPrice'>,
+  order: ({ offer: ServiceOfferVersion; quantity: number } & BuyingIntent) | { resume: string },
+  see: {
+    expiresIn?: bigint
+    signal?: AbortSignal
+    pollEvery?: number
+    onStep?: (step: ServiceBuyStep) => void
+    /** Runs when the order asked for is a booking an earlier run left with the person. */
+    onCarriedOn?: () => void
+  },
+): Promise<string | null> {
+  const { expiresIn, onCarriedOn, ...seeing } = see
+  try {
+    if (!('resume' in order) && expiresIn === undefined) {
+      const decided = await services.orderAtHeldPrice({ ...order, ...seeing })
+      if (decided.kind !== 'no_hold') return heldEndedWith(decided)
+    }
+    const life = expiresIn === undefined ? {} : { expiresIn }
+    return endedWith(await services.buy({ ...order, ...life, ...seeing }))
+  } catch (error) {
+    if (!(error instanceof AlreadyBought) || error.earlier.likeness !== 'same') throw error
+    const waits = error.earlier.order
+    if (error.earlier.state !== 'under_way' || waits?.kind !== 'held') throw error
+    onCarriedOn?.()
+    return heldEndedWith(await services.carryHeldPrice(waits.orderId, seeing))
+  }
+}
+
+/** What to say of a booking a person decided at a held price, or null once the seller accepted. */
+function heldEndedWith(decided: HeldBuy): string | null {
+  if (decided.kind === 'no_hold') return null
+  if (decided.kind === 'unapproved') return unapprovedSentence(decided.asked)
+  return soldOut(decided.outcome) ? SOLD_OUT_WHILE_DECIDING : endedWith(decided.outcome)
+}
+
+const endedWith = (outcome: ServiceBuyOutcome): string | null =>
+  outcome.ok ? null : withNextStep(outcomeSentence(outcome), outcomeRefusal(outcome))
 
 /** The terms file `ask-to-sell` names, or what's wrong with its arguments. */
 export function readAskToSellArgs(args: readonly string[]): { file: string } | { error: string } {

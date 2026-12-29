@@ -197,6 +197,8 @@ export function buyLine(step: ServiceBuyStep): string | null {
       return `The test buyer sent order ${step.order.orderId} at the listed terms.`
     case 'ordered_again':
       return `Your agent hadn't answered, so the test buyer sent the same order again as ${step.order.orderId}.`
+    // The run sets the test buyer up itself, with limits that hand no booking to a person.
+    case 'asked':
     case 'quoted':
       return null
     case 'reserved':

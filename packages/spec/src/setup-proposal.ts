@@ -80,6 +80,10 @@ export const setupCategoriesJson = z
  * is the most one commitment's price may come to, in micros, which the mandate carries as its
  * `priceCapPerCommitment`. The lock never reads a price, so the SDK's check and Avow's API are the
  * two layers that hold an agent to it.
+ *
+ * `approvalAbovePrice` joined the same way, and hashes as before when it's absent. It is the price
+ * above which the person approves the one booking, in micros, which the mandate carries under the
+ * same name. The same two layers hold an agent to it, and no chain does.
  */
 export const setupBuyerJson = z.strictObject({
   suppliers: z
@@ -94,6 +98,8 @@ export const setupBuyerJson = z.strictObject({
   /** Left out, the mandate puts no limit on one commitment's price, as before the field existed. */
   priceLimit: u256.optional(),
   pricePeriodLimit: z.strictObject({ amount: u256, period: u64 }).nullable(),
+  /** Left out, no price is asked about, as before the field existed. */
+  approvalAbovePrice: u256.optional(),
   expiry: u64,
 })
 export type SetupBuyer = z.infer<typeof setupBuyerJson>
@@ -115,6 +121,8 @@ export const setupBuyerReasonsJson = z.strictObject({
   priceLimit: setupReasonJson.optional(),
   /** Present exactly when the proposal holds a limit over a period. */
   pricePeriodLimit: setupReasonJson.optional(),
+  /** Present exactly when the proposal asks above a price. */
+  approvalAbovePrice: setupReasonJson.optional(),
   expiry: setupReasonJson,
 })
 export type SetupBuyerReasons = z.infer<typeof setupBuyerReasonsJson>
@@ -151,6 +159,8 @@ export function reasonsFit(t: {
     if (categories !== (t.reasons.buyer.categories !== undefined)) return false
     const price = t.buyer.priceLimit !== undefined
     if (price !== (t.reasons.buyer.priceLimit !== undefined)) return false
+    const asks = t.buyer.approvalAbovePrice !== undefined
+    if (asks !== (t.reasons.buyer.approvalAbovePrice !== undefined)) return false
   }
   return true
 }

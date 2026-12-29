@@ -28,6 +28,15 @@ describe("the time zone of the person's computer", () => {
     expect(mcpZone({ ...MAC, client: null })).toBeNull()
     expect(mcpZone({ ...MAC, client: 'batch-runner' })).toBeNull()
   })
+
+  it('is read for a chat Claude Desktop passes on only while someone is using this computer', () => {
+    const passed = { ...MAC, client: 'local-agent-mode-avow-sandbox' }
+    expect(mcpZone({ ...passed, atComputer: () => true })).toBe(HERE)
+    expect(mcpZone({ ...passed, atComputer: () => false })).toBeNull()
+    expect(
+      mcpZone({ ...passed, env: { SSH_TTY: '/dev/pts/0' }, atComputer: () => true }),
+    ).toBeNull()
+  })
 })
 
 describe('a clock that belongs to no person', () => {

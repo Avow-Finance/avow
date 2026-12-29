@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs'
 import { isTimeZone, offsetsOf } from '../sandbox/time-words.js'
-import { knownClient } from './agent-name.js'
-import { awayFromPerson, type BrowserPlace } from './open-approval.js'
+import { awayFromPerson, type BrowserPlace, clientAway } from './open-approval.js'
 
 /**
  * The time zone of the person's computer, the one rule for it: a want's delivery is read in it when
@@ -48,10 +47,13 @@ export function commandZone(
 
 /**
  * The zone of the computer an MCP server runs on, or null where it may not be the person's. A
- * client not known as one a person works in may run agents anywhere, so it gets none.
+ * client not known as one a person works in may run agents anywhere, so it gets none, and one that
+ * passes on chats from other devices gets it only while someone is using this computer.
  */
-export const mcpZone = (place: BrowserPlace, exists?: (path: string) => boolean): string | null =>
-  knownClient(place.client) === null ? null : commandZone(place, exists)
+export const mcpZone = (place: BrowserPlace, exists?: (path: string) => boolean): string | null => {
+  const zone = commandZone(place, exists)
+  return zone === null || clientAway(place) !== null ? null : zone
+}
 
 /** A day alone, or a day and a time, with no offset. */
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/

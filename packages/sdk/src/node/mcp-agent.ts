@@ -10,12 +10,14 @@ import {
   describeReason,
   formatPeriod,
   formatUsd,
+  GPU_RESERVATION,
   isApprovalRequestId,
   isJobOfferVersion,
   isOrderId,
   type OfferVersion,
   type OrderDeclineRequest,
   offerIdOf,
+  offerItemOf,
   offerVersionId,
   PRICE_LIMIT_ENFORCED_BY,
   PRICE_LIMIT_LAYERS,
@@ -31,8 +33,9 @@ import {
   type ServiceOrder,
   sellerMandateTermsJson,
   serviceOfferQuote,
+  shownJson,
+  shownText,
   TEST_BUSINESS_LABEL,
-  threadStateAt,
   toWire,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
@@ -67,14 +70,17 @@ import {
   type SandboxServices,
   SellAskWaiting,
   type ServiceBuyOutcome,
+  type ServiceBuyStep,
   sandboxServices,
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
-import type { SandboxSupplier } from '../sandbox/store.js'
+import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
+import { waitingBooking } from '../sandbox/waiting-bookings.js'
 import { loadPendingWant } from '../sandbox/want-setup.js'
 import { listed } from '../sandbox/words.js'
+import { setAcceptAt } from './accept-at.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { askedRequests, keepAsked } from './asked-requests.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
@@ -86,12 +92,19 @@ import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
 import { eventSentence } from './event-words.js'
-import { bargainAsk, bargainWayOut, ignoredWords, openedByAll } from './guided-bargain.js'
+import {
+  type BargainAsk,
+  bargainAsk,
+  bargainWayOut,
+  ignoredWords,
+  openedByAll,
+} from './guided-bargain.js'
 import {
   askLines,
   GUIDED_TOOL,
   type GuidedInput,
   guidedNeeds,
+  keepAnswered,
   problemWords,
   readGuidedInput,
   soldCategory,
@@ -103,6 +116,7 @@ import { AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js
 import { CARDS, type ServedCard } from './mcp-cards.js'
 import { commitmentsTool } from './mcp-commitments.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
+import { type BuyRun, type HeldAnswer, heldBookings } from './mcp-held.js'
 import { KEY_STAYS, type McpHost, type McpWords } from './mcp-host.js'
 import { NOT_CONNECTED } from './mcp-instructions.js'
 import { SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
@@ -121,9 +135,11 @@ import {
 } from './mcp-tools.js'
 import { wantBooking } from './mcp-want.js'
 import { refusalCodeOf, refusedAnswer } from './next-step.js'
-import { readSearchInput, searchSentences } from './offer-search.js'
-import { NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
+import { AMOUNTS_IN, howToUseIds, withOfferById } from './offer-by-id.js'
+import { readSearchInput, STRANGERS_WORDS, searchSentences } from './offer-search.js'
+import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from './open-approval.js'
 import {
+  awaitingPersonSentence,
   bookingSentence,
   declineSentence,
   declineWaiting,
@@ -133,12 +149,16 @@ import {
   orderSentence,
   outcomeRefusal,
   outcomeSentence,
+  personFacts,
   readOfferInput,
   readSharedOffer,
   SELLER_DECLINE_REASONS,
+  SOLD_OUT_WHILE_DECIDING,
+  soldOut,
   unfinishedFor,
 } from './services.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
+import { threadFacts, threadMoves, threadStanding } from './thread-facts.js'
 import { sellerThreadLines, sellThreadTool, threadMoveTools } from './thread-tools.js'
 import { sendable, type ToolAnswer, usd } from './tool-answer.js'
 import { listedTool } from './tool-description.js'
@@ -255,15 +275,15 @@ const priceLimitSentence = (dollars: number | null) =>
 /**
  * What the mandate's approval rule means for the agent, in a sentence, or nothing when it asks no
  * one. It hands a booking to the administrator only after every limit has passed, so it widens
- * nothing. For a GPU booking the agent asks the administrator, who approves that one booking with
- * the passkey, and nothing is booked until then. An order of a service can't be put to a person
- * yet, so one the rule hands to the administrator is refused.
+ * nothing. The agent asks the administrator about that one GPU booking or order of a service, who
+ * approves it with the passkey, and nothing is booked until then. An order under an award can't be
+ * put to a person, so one the rule hands to the administrator is refused.
  */
-const askSentence = (rule: ApprovalRule): string[] =>
-  rule.kind === 'never'
+const askSentence = (rule: ApprovalRule, abovePrice: bigint | undefined): string[] =>
+  rule.kind === 'never' && abovePrice === undefined
     ? []
     : [
-        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule)}". That never lifts a limit above. For such a GPU booking your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order of a service it hands to them can't be put to them yet, so it's refused.`,
+        `Its mandate asks your administrator before a booking, with the rule "${buyerApprovalWords(rule, abovePrice)}".${abovePrice === undefined ? '' : ` ${PRICE_LIMIT_LAYERS[0]?.toUpperCase()}${PRICE_LIMIT_LAYERS.slice(1)} hold it to that price, and no chain does.`} That never lifts a limit above. For such a GPU booking or order of a service your agent asks your administrator about that one booking, and they approve it with their passkey, within every limit. Nothing is booked until they do. An order under an award that it hands to them can't be put to them, so it's refused.`,
       ]
 
 /**
@@ -487,13 +507,23 @@ export function mcpAgentOn(host: McpHost) {
     unnamed,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   })
-  const setup = setupTools({ store, opener, ...(options.fetch ? { fetch: options.fetch } : {}) })
+  const setup = setupTools({
+    store,
+    opener,
+    unnamed,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  })
   const { bookWant, bookApproved, carryUnderWay } = wantBooking({
     store,
     clock,
+    anotherAgent: words.anotherAgent,
     services: () => services(),
     sendOnce,
     order,
+    buyHeld: (mine, booking) => heldTools.buy(mine, booking),
+    followHeld: (requestId, how) => heldTools.carryOn(requestId, how),
+    seeThread: (orderId) => threadTools.keepSeeing(orderId),
+    askLead,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
     ...(options.wantBargainWait === undefined ? {} : { wantBargainWait: options.wantBargainWait }),
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -640,7 +670,7 @@ export function mcpAgentOn(host: McpHost) {
 
   /** What the agent can commit now, under the newest mandate it holds. */
   async function authorityAnswer(agent: SandboxAgent): Promise<ToolAnswer> {
-    const rule = agent.mandate.message.approvalRule
+    const { approvalRule: rule, approvalAbovePrice: abovePrice } = agent.mandate.message
     const left = await agent.left()
     // One read, so a figure is never told as the other's count.
     const counted = await agent.counted()
@@ -681,7 +711,7 @@ export function mcpAgentOn(host: McpHost) {
           ? 'Its mandate names no supplier.'
           : `Its mandate lets it commit only with ${listed(suppliers.map((s) => s.said))}.`,
         ...named.words(),
-        ...askSentence(rule),
+        ...askSentence(rule, abovePrice),
       ].join(' '),
       structured: {
         canCommitNow: now,
@@ -695,7 +725,11 @@ export function mcpAgentOn(host: McpHost) {
         askBefore: {
           kind: rule.kind,
           reserveAbove: rule.kind === 'above' ? Number(rule.amount) / 1_000_000 : null,
-          words: buyerApprovalWords(rule),
+          // Left out when the mandate asks above no price, so the answer reads as it did before.
+          ...(abovePrice === undefined
+            ? {}
+            : { priceAbove: priceLimit(Number(abovePrice) / 1_000_000) }),
+          words: buyerApprovalWords(rule, abovePrice),
         },
         business: agent.business,
         mandateHash: agent.mandateHash,
@@ -712,7 +746,7 @@ export function mcpAgentOn(host: McpHost) {
     const quantity = args.quantity === undefined ? 1 : args.quantity
     if (typeof quantity !== 'number') throw new RangeError('The quantity is a number of units')
     const agent = await open('check')
-    const answer = await agent.checkOrder({ offer, quantity })
+    const answer = await agent.checkOrder({ offer, quantity, forPerson: true })
     const dollars = (micros: bigint | null) => (micros === null ? null : Number(micros) / 1_000_000)
     const amounts = answer.amounts && {
       needed: dollars(answer.amounts.needed),
@@ -725,7 +759,7 @@ export function mcpAgentOn(host: McpHost) {
       pricePerCommitment: priceLimit(dollars(answer.amounts.priceCapPerCommitment ?? null)),
       pricePerPeriod: periodOfAmounts(answer.amounts.pricePeriodLimit),
     }
-    const what = `${quantity} of ${offer.item.name} from ${offer.supplier}`
+    const what = `${quantity} of ${quotedText(offer.item.name)} from ${offer.supplier}`
     const price = dollars(answer.price)
     const unchecked = `It can't check ${SERVICE_PREFLIGHT_UNCHECKED.join(', ')}. The order can still be refused or lapse for any of those.`
     const shared = { supplier: offer.supplier, item: offer.item.name, quantity, price, amounts }
@@ -733,6 +767,9 @@ export function mcpAgentOn(host: McpHost) {
       return {
         text: [
           `Ordering ${what} would pass now, and nothing was ordered.`,
+          ...(answer.needsAdministrator
+            ? ['Your mandate asks your person before this one, so an order of it waits on them.']
+            : []),
           `It would reserve ${usd(amounts?.needed ?? null)}, which is what your mandate's reserve limits count. The price is ${usd(price)}, paid outside the lock.`,
           priceLimitSentence(amounts?.pricePerCommitment?.limit ?? null),
           ...periodSentenceOf(amounts?.pricePerPeriod ?? null),
@@ -741,6 +778,7 @@ export function mcpAgentOn(host: McpHost) {
         ].join(' '),
         structured: {
           status: 'would_pass',
+          ...(answer.needsAdministrator ? { needsAdministrator: true } : {}),
           ...shared,
           unchecked: [...SERVICE_PREFLIGHT_UNCHECKED],
         },
@@ -812,7 +850,7 @@ export function mcpAgentOn(host: McpHost) {
     if (answer.passes) {
       return {
         text: [
-          `Booking ${usd(reserve)} with ${supplier} for ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
+          `Booking ${usd(reserve)} with ${supplier} for ${count} ${shownText(gpu)} for ${hours} hour${hours === 1 ? '' : 's'} would pass now, and nothing was booked.`,
           leftNowSentence(amounts),
           `Its price comes to ${usd(amounts.price)} at the supplier's rate, paid outside the lock.`,
           priceLimitSentence(amounts.pricePerCommitment?.limit ?? null),
@@ -875,7 +913,7 @@ export function mcpAgentOn(host: McpHost) {
       return {
         text: [
           ...bookedHeadLines(head),
-          `It holds ${count} ${gpu} for ${hours} hour${hours === 1 ? '' : 's'} with ${supplier}.`,
+          `It holds ${count} ${shownText(gpu)} for ${hours} hour${hours === 1 ? '' : 's'} with ${supplier}.`,
           accepted === true
             ? 'The supplier checked the commitment and accepted it on the lock.'
             : accepted === false
@@ -1022,7 +1060,12 @@ export function mcpAgentOn(host: McpHost) {
     // One sale changes no limit, so none of the words about a change landing fit it.
     if (request.kind === 'sale') return saleSentence(request.status.state, link)
     if (request.kind === 'booking')
-      return bookingRequestSentence(request.id, request.status.state, link)
+      return bookingRequestSentence(
+        request.id,
+        request.status.state,
+        link,
+        request.terms.terms.template !== GPU_RESERVATION,
+      )
     switch (s.state) {
       case 'waiting':
         return `It waits for your business's administrator until ${new Date(Number(request.expiresAt) * 1000).toISOString()}. Send your person this link to decide it with their passkey: ${link}. Keep within your current limits until it's active.`
@@ -1078,20 +1121,26 @@ export function mcpAgentOn(host: McpHost) {
     id: string,
     state: ApprovalRequest['status']['state'],
     link: string,
+    /** Whether it's an order from a seller's agent, which this server funds by itself. */
+    ordered: boolean,
   ): string {
     switch (state) {
       case 'waiting':
         return `It waits for your business's administrator. Send your person this link to review it on Avow, where they approve or decline it with their passkey: ${link}. Nothing is booked until it's approved.`
       case 'approved':
+        if (ordered)
+          return `Your administrator approved this one booking, and none of your limits changed. Your agent books it by itself while this server runs. Call confirm_booking with request ${id} to hear where it got to, or to carry it on.`
         return `Your administrator approved this one booking, and none of your limits changed. Call confirm_booking with request ${id} to book it. The approval lasts an hour at most.`
       case 'active':
         return 'This booking was funded on its approval, which is now used up.'
       case 'declined':
         return 'Your business declined this booking, so nothing was booked.'
       case 'expired':
-        return 'It lapsed, so nothing was booked. Call book again for a new card.'
+        return ordered
+          ? 'It lapsed, so nothing was booked.'
+          : 'It lapsed, so nothing was booked. Call book again for a new card.'
       case 'stale':
-        return "Your agent's mandate changed since it asked, so this approval can never be used. Call book again for a new card."
+        return `Your agent's mandate changed since it asked, so this approval can never be used.${ordered ? '' : ' Call book again for a new card.'}`
       case 'executing':
       case 'failed':
         throw new RangeError('a request for one booking has no change to land')
@@ -1132,7 +1181,7 @@ export function mcpAgentOn(host: McpHost) {
     if (!waits) return { lead: `Request ${request.id} asks your business to ${what}.`, opened }
     return {
       lead: opened
-        ? `Opened the page where your person approves this with their passkey, in the default browser on this computer. It asks your business to ${what}. If they don't see it, send them this link, which grants nothing by itself: ${link}`
+        ? `Opened the page where your person approves this with their passkey, in the default browser on this computer. It asks your business to ${what}. ${linkToo(link)}`
         : `Send your person this link, where they approve with their passkey: ${link}. It asks your business to ${what}, and the link grants nothing by itself.`,
       opened,
     }
@@ -1183,11 +1232,23 @@ export function mcpAgentOn(host: McpHost) {
    * Guided setup from a tool. A model can't ask its person a question here, so answers still
    * missing come back named, with the exact call to make, and nothing is asked until all are in.
    */
-  async function guidedTerms(input: GuidedInput) {
+  async function guidedTerms(
+    input: GuidedInput,
+  ): Promise<(BargainAsk & { kept?: string }) | { needs: ReturnType<typeof guidedNeeds> }> {
     const mine = await services()
     // Under a mandate in force, guided setup asks only for one that replaces it and lets the
     // agent bargain over the terms the person named, with every other limit as it stands.
     const standing = await mine.sellerStanding()
+    // The accept-at price is the folder's own, so with no mandate to ask for it's set by itself.
+    const { accept_at: acceptAt, ...others } = input
+    if (standing.state !== 'missing' && acceptAt !== undefined) {
+      const set = await setAcceptAt(mine, acceptAt, { asking: others.may_bargain !== undefined })
+      if ('stop' in set || Object.values(others).every((v) => v === undefined)) return set
+      const next: Awaited<ReturnType<typeof guidedTerms>> = await guidedTerms(others)
+      if ('shown' in next) return { ...next, shown: [set.said, ...next.shown] }
+      if ('said' in next) return { said: `${set.said} ${next.said}` }
+      return 'stop' in next ? { stop: `${set.said} ${next.stop}` } : next
+    }
     if (standing.state === 'in_force' && input.may_bargain !== undefined) {
       const ignored = (Object.keys(input) as (keyof GuidedInput)[]).filter(
         (key) => key !== 'may_bargain' && input[key] !== undefined,
@@ -1212,14 +1273,19 @@ export function mcpAgentOn(host: McpHost) {
     if ('error' in read) throw new RangeError(read.error)
     if (!read.ok) return { needs: guidedNeeds(input, selling, read.missing) }
     const built = await mine.termsToSell(read.answers, category)
-    return built.ok
-      ? { terms: built.terms, shown: termsLines(built.terms, selling) }
-      : { stop: problemWords(built) }
+    if (!built.ok) return { stop: problemWords(built) }
+    const kept = await keepAnswered(mine, selling, read.acceptAt)
+    return {
+      terms: built.terms,
+      shown: [...termsLines(built.terms, selling), ...(kept ? [kept] : [])],
+      ...(kept && read.acceptAt !== undefined ? { kept } : {}),
+    }
   }
 
   async function requestSellerMandate(args: Record<string, unknown>): Promise<ToolAnswer> {
     let terms: SellerMandateTerms
     let shown: string[] = []
+    let priceSaid: string | null = null
     if (args.terms === undefined) {
       const guided = typeof args.guided === 'object' && args.guided !== null ? args.guided : {}
       const built = await guidedTerms(guided as GuidedInput)
@@ -1239,6 +1305,7 @@ export function mcpAgentOn(host: McpHost) {
       }
       terms = built.terms
       shown = built.shown
+      priceSaid = 'kept' in built && built.kept ? built.kept : null
     } else {
       const read = sellerMandateTermsJson.safeParse(args.terms)
       if (!read.success) {
@@ -1259,7 +1326,8 @@ export function mcpAgentOn(host: McpHost) {
       // This ask waited from before, so its page isn't opened again.
       const { lead, opened } = await askLead(outcome.asked, false)
       return {
-        text: `${lead}\n\n${waitingAskLines(outcome.asked, outcome.terms).join(' ')}`,
+        // The price is the folder's own, so it was set though nothing was asked.
+        text: `${lead}\n\n${[...waitingAskLines(outcome.asked, outcome.terms), ...(priceSaid ? [priceSaid] : [])].join(' ')}`,
         structured: { ...facts, asked: false, waiting: outcome.asked.request.id, opened },
         isError: false,
       }
@@ -1472,9 +1540,60 @@ export function mcpAgentOn(host: McpHost) {
         : { orderId: sent.orderId }
     },
     carryOn: (orderId) => order({ order: orderId }),
+    carryBooking,
+    afterReserve,
     screen,
     askLead,
   })
+
+  /** Carries on the order or the thread a request asked about, or null when the folder keeps none. */
+  async function carryBooking(requestId: string): Promise<ToolAnswer | null> {
+    const held = await carryHeld(requestId)
+    if (held) return held
+    const item = await loadAgentItem(store)
+    const domain = item && {
+      chainId: item.business.chainId,
+      verifyingContract: item.business.lock,
+    }
+    // The folder keeps what each request asked about, so a GPU booking is funded as it always was.
+    const kept = domain && (await waitingBooking(store, domain, requestId))
+    if (!kept || kept.terms.template === GPU_RESERVATION) return null
+    const id = kept.agreement.message.commitmentId.toLowerCase()
+    const mine = await services()
+    const sent = (await mine.unfinished()).find((r) => r.commitmentId.toLowerCase() === id)
+    if (sent) return order({ order: sent.orderId })
+    const thread = (await mine.threads()).find(
+      (r) => r.proposal.move.commitmentId.toLowerCase() === id,
+    )
+    if (thread) return threadTools.negotiate({ order: thread.orderId })
+    const after = await afterReserve(requestId)
+    if (after) return after
+    return {
+      text: `The order this request asked about is over, so there's nothing to carry on. Call commitments to hear what this agent booked.`,
+      structured: { status: 'ended', request: requestId },
+      isError: false,
+    }
+  }
+
+  /**
+   * What became of a booking whose approval Avow already took for its reserve, read from the
+   * purchase and the lock, or null for a request Avow approved no reserve on. The folder lets the
+   * booking go once its order ends, so Avow's own copy of the request names it.
+   */
+  async function afterReserve(requestId: string): Promise<ToolAnswer | null> {
+    const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
+    const { request } = await agentRequest(requestId, calls)
+    if (request.kind !== 'booking' || request.status.state !== 'active') return null
+    const mine = await services()
+    const purchase = await mine.purchaseId(request.terms.commitmentId)
+    const at = purchase === null ? null : await mine.purchaseAt(purchase)
+    if (at?.standing) throw new AlreadyBought(at.standing, clock(), null)
+    return {
+      text: `Avow already approved the reserve this request asked for, so nothing new was sent. Call commitments to hear where that booking stands.`,
+      structured: { status: 'already_used', request: requestId },
+      isError: false,
+    }
+  }
 
   const shared = (version: OfferVersion) => ({
     id: offerIdOf(version),
@@ -1503,7 +1622,7 @@ export function mcpAgentOn(host: McpHost) {
             ? `Guided setup of the seller's mandate comes next: call ${GUIDED_TOOL} with an empty guided, and it names each answer to ask your person for. Once the mandate is signed, hand the buyer's agent the offer below`
             : "Hand the buyer's agent the offer below"
         }, whole, and it orders from it with its order tool. Call orders to see what comes, and sell to quote and accept.`,
-        JSON.stringify(toWire(version)),
+        shownJson(toWire(version)),
       ].join(' '),
       structured: shared(version),
       isError: false,
@@ -1521,7 +1640,7 @@ export function mcpAgentOn(host: McpHost) {
                 [
                   `Offer ${offerIdOf(v)}.`,
                   ...offerSentences(v, bargains()),
-                  JSON.stringify(toWire(v)),
+                  shownJson(toWire(v)),
                 ].join(' '),
               )
               .join('\n'),
@@ -1575,6 +1694,17 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
+  /** The item's name of each offer a search here showed, by id, which only narrows a look-up. */
+  const shownOffers = new Map<string, string>()
+
+  /** The inputs with the offer `offer_id` names read from Avow again, for the tools that take one. */
+  const offered = (args: Record<string, unknown>) =>
+    withOfferById(
+      args,
+      async (input) => (await open(null)).searchOffers(input),
+      (id) => shownOffers.get(id),
+    )
+
   /**
    * A search of Avow's directory under the agent's mandate. It opens the agent without the
    * runner's screen, since a search commits nothing.
@@ -1583,10 +1713,20 @@ export function mcpAgentOn(host: McpHost) {
     const input = readSearchInput(args)
     if ('error' in input) throw new RangeError(input.error)
     const outcome = await (await open(null)).searchOffers(input)
+    const found = outcome.ok
+      ? [...outcome.result.eligible.offers, ...outcome.result.needingApproval.offers]
+      : []
+    for (const m of found) shownOffers.set(m.id, offerItemOf(m.version).name)
+    const ids = found.some((m) => !isJobOfferVersion(m.version)) ? howToUseIds(has) : null
     const answer = {
-      text: searchSentences(outcome, bargains()).join(' '),
+      text: [...searchSentences(outcome, bargains()), ...(ids ? [ids] : [])].join(' '),
       structured: outcome.ok
-        ? { listed: true, ...wireFacts(outcome.result) }
+        ? {
+            listed: true,
+            amountsIn: AMOUNTS_IN,
+            ...(ids ? { howToUse: `${ids} ${STRANGERS_WORDS}` } : {}),
+            ...wireFacts(outcome.result),
+          }
         : { listed: false, reason: outcome.reason, notice: outcome.notice },
       isError: false,
     }
@@ -1626,12 +1766,12 @@ export function mcpAgentOn(host: McpHost) {
       text: [
         ...found.sellers.map((s) =>
           [
-            `${s.name}, the ${TEST_BUSINESS_LABEL} ${s.businessId}. Nothing it sells is delivered or billed.`,
+            `${shownText(s.name)}, the ${TEST_BUSINESS_LABEL} ${s.businessId}. Nothing it sells is delivered or billed.`,
             ...s.offers.map((v) =>
               [
                 `Offer ${offerVersionId(v)}.`,
                 ...offerSentences(v, bargains()),
-                JSON.stringify(toWire(v)),
+                shownJson(toWire(v)),
               ].join(' '),
             ),
           ].join('\n'),
@@ -1660,10 +1800,7 @@ export function mcpAgentOn(host: McpHost) {
    * past the tool call that started it, and a later call reads how it ended. An order outlives
    * the server in the folder, where the next call picks it up again.
    */
-  const buying = new Map<
-    string,
-    { ended: ServiceBuyOutcome | null; failed: { error: unknown } | null }
-  >()
+  const buying = new Map<string, BuyRun>()
   /**
    * Stops every buy this server sees through, at its next wait. A buy checks the signal only
    * between steps, so stopping never cuts a reserve short between signing and recording it.
@@ -1672,52 +1809,82 @@ export function mcpAgentOn(host: McpHost) {
   /** The buys running now, which `stop` waits for. */
   const seeing = new Set<Promise<void>>()
 
-  /**
-   * The orders being sent now, by offer version and quantity, each with the id it got, whether it
-   * was one already open, and the moment its terms were built at when that's known.
-   */
-  const sending = new Map<
-    string,
-    Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
-  >()
+  /** An order that went out: its id, whether it was open already, and when its terms were built, if known. */
+  interface Sent {
+    orderId: string
+    carried: boolean
+    builtAt: bigint | null
+  }
+  type Units = { offer: ServiceOfferVersion; quantity: number } & BuyingIntent
+
+  /** The orders being sent now, or put to a person first, by offer version and quantity. */
+  const sending = new Map<string, Promise<Sent | { held: HeldAnswer }>>()
+  const sendKey = (o: Units) => `${offerVersionId(o.offer)}:${o.quantity}`
+
+  function sendNow<T extends Sent | { held: HeldAnswer }>(
+    from: 'order' | 'card',
+    key: string,
+    send: () => Promise<T>,
+  ): Promise<T> {
+    options.onSend?.({ from, at: 'sending' })
+    const sent = send().finally(() => sending.delete(key))
+    sending.set(key, sent)
+    return sent
+  }
+
+  /** The order already open for the offer and quantity, or null when there's none. */
+  async function openOrder(mine: SandboxServices, o: Units): Promise<Sent | null> {
+    const left = await unfinishedFor(mine, o.offer, o.quantity)
+    return left && { orderId: left.orderId, carried: true, builtAt: left.builtAt }
+  }
 
   /**
-   * Sends an order for units of an offer, one send per offer version and quantity at a time, so
-   * two asks at once never both find nothing open and both send. A plain ask joins a send on its
-   * way. A card's ask, whose terms were built at the card's own moment, waits for one on its way
-   * instead, since that order isn't the card's. Either then carries on an order already open for
-   * the offer and quantity, and sends only when there's none.
+   * Sends an order whose terms were built at a moment of their own, as a card's and a want's are,
+   * one send per offer version and quantity at a time, so two asks at once never both find nothing
+   * open and both send. It waits for a send on its way, since that order isn't this one, then
+   * carries on an order already open and sends only when there's none.
    */
   async function sendOnce(
     mine: SandboxServices,
-    o: {
-      offer: ServiceOfferVersion
-      quantity: number
-      builtAt?: bigint
-      againFor?: string
-      chosen?: string
-      claim?: OrderClaim
-    } & BuyingIntent,
-  ): Promise<{ orderId: string; carried: boolean; joined: boolean; builtAt: bigint | null }> {
-    const key = `${offerVersionId(o.offer)}:${o.quantity}`
-    const from = o.builtAt === undefined ? 'order' : 'card'
+    o: Units & { builtAt: bigint; chosen?: string; claim?: OrderClaim },
+  ): Promise<Sent> {
+    const key = sendKey(o)
     for (let busy = sending.get(key); busy; busy = sending.get(key)) {
-      if (from === 'order') {
-        options.onSend?.({ from, at: 'joined' })
-        return { ...(await busy), joined: true }
-      }
-      options.onSend?.({ from, at: 'waiting' })
+      options.onSend?.({ from: 'card', at: 'waiting' })
       await busy.catch(() => null)
     }
-    options.onSend?.({ from, at: 'sending' })
-    const sent = (async () => {
-      const left = await unfinishedFor(mine, o.offer, o.quantity)
-      if (left) return { orderId: left.orderId, carried: true, builtAt: left.builtAt }
-      const order = await mine.order(o)
-      return { orderId: order.orderId, carried: false, builtAt: o.builtAt ?? null }
-    })().finally(() => sending.delete(key))
-    sending.set(key, sent)
-    return { ...(await sent), joined: false }
+    return sendNow('card', key, async () => {
+      const open = await openOrder(mine, o)
+      if (open) return open
+      const { orderId } = await mine.order(o)
+      return { orderId, carried: false, builtAt: o.builtAt }
+    })
+  }
+
+  /**
+   * Sends a plain ask for units of an offer in the same way, but joins a send on its way. One a
+   * person decides is put to them first while the seller holds its price, unless it's an order sent
+   * again, and then no order goes out yet.
+   */
+  async function sendPlain(
+    mine: SandboxServices,
+    o: Units & { againFor?: string },
+  ): Promise<(Sent & { joined: boolean }) | { held: HeldAnswer }> {
+    const key = sendKey(o)
+    const busy = sending.get(key)
+    if (busy) {
+      options.onSend?.({ from: 'order', at: 'joined' })
+      return { ...(await busy), joined: true }
+    }
+    const sent = await sendNow('order', key, async () => {
+      const open = await openOrder(mine, o)
+      if (open) return open
+      const held = o.againFor === undefined ? await heldTools.order(mine, o) : null
+      if (held) return { held }
+      const { orderId } = await mine.order(o)
+      return { orderId, carried: false, builtAt: null }
+    })
+    return { ...sent, joined: false }
   }
 
   /**
@@ -1739,10 +1906,17 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
-    const run: NonNullable<ReturnType<typeof buying.get>> = { ended: null, failed: null }
+    const run: BuyRun = {
+      ended: null,
+      failed: null,
+      asked: null,
+    }
+    const onStep = (step: ServiceBuyStep) => {
+      run.asked = step.step === 'asked' ? step.asked : null
+    }
     buying.set(orderId, run)
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    const seen = mine.buy({ resume: orderId, ...every, signal: stopping.signal }).then(
+    const seen = mine.buy({ resume: orderId, ...every, onStep, signal: stopping.signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -1750,9 +1924,28 @@ export function mcpAgentOn(host: McpHost) {
         run.failed = { error }
       },
     )
+    keepSeeing(seen)
+    return run
+  }
+
+  function keepSeeing(seen: Promise<void>) {
     seeing.add(seen)
     void seen.then(() => seeing.delete(seen))
-    return run
+  }
+
+  const heldTools = heldBookings({
+    services,
+    buying,
+    seeing: (run) => keepSeeing(run(stopping.signal)),
+    askLead,
+    ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
+    wait: options.orderWait ?? ORDER_WAIT_MS,
+  })
+
+  /** Where the booking a request asked about at a held price stands, or null when it's no such one. */
+  async function carryHeld(requestId: string): Promise<ToolAnswer | null> {
+    const at = await heldTools.carryOn(requestId)
+    return at && ('orderId' in at ? order({ order: at.orderId }) : at.answer)
   }
 
   const orderFacts = (order: ServiceOrder) => {
@@ -1782,7 +1975,7 @@ export function mcpAgentOn(host: McpHost) {
       const offer = readSharedOffer(args.offer)
       if (!offer) {
         throw new RangeError(
-          "Give the offer, whole, as the supplier's agent gave it, or the id of an order you sent.",
+          "Give the offer_id search_offers gave you, the offer, whole, as the supplier's agent gave it, or the id of an order you sent.",
         )
       }
       const quantity = args.quantity === undefined ? 1 : args.quantity
@@ -1796,12 +1989,18 @@ export function mcpAgentOn(host: McpHost) {
       // while it's open sends one order. Once it has ended, asking again is a new order, of the
       // same purchase while its hour lasts.
       const intent = readIntentArgs(args)
-      const got = await sendOnce(mine, {
+      const got = await sendPlain(mine, {
         offer,
         quantity,
         ...intent,
         ...(againFor === undefined ? {} : { againFor }),
       })
+      if ('held' in got) {
+        const { held } = got
+        return 'orderId' in held
+          ? order({ order: held.orderId })
+          : { ...held.answer, text: [held.answer.text, ...said].join('\n\n') }
+      }
       orderId = got.orderId
       if (got.carried || got.joined) {
         said.push('You had sent this order already, so it carries on from where it stood.')
@@ -1820,7 +2019,10 @@ export function mcpAgentOn(host: McpHost) {
     if (run) {
       const started = Date.now()
       const wait = options.orderWait ?? ORDER_WAIT_MS
-      while (!run.ended && !run.failed && Date.now() - started < wait) {
+      // The person has to hear of a new ask at once, and a later call waits on their answer.
+      const told = run.asked?.request.id
+      const news = () => run.asked !== null && run.asked.request.id !== told
+      while (!run.ended && !run.failed && !news() && Date.now() - started < wait) {
         await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
       }
     }
@@ -1835,18 +2037,22 @@ export function mcpAgentOn(host: McpHost) {
     const now = outcome ? outcome.order : await mine.read(orderId)
     const link = orderLink(now)
     const open = now.status !== 'accepted' && now.status !== 'expired'
+    const asked = outcome ? null : (run?.asked ?? null)
+    const led = asked && (await askLead(asked))
     const again = outcome && canOrderAgain(outcome) ? outcome : null
     // A lapsed order from a card isn't sent again, since its deadlines are the person's.
     const fromCard =
       outcome && !again && now.status === 'expired' && (await mine.purchaseOf(orderId))?.fixed
     const answer: ToolAnswer = {
       text: [
+        ...(led ? [`${led.lead}\n\n`] : []),
         ...said,
+        ...(asked ? [awaitingPersonSentence(asked)] : []),
         orderSentence(now),
         again
           ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${new Date(Number(again.orderAgainBefore) * 1000).toISOString()}.`
           : outcome
-            ? `${outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
+            ? `${run?.held && soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
             : !open
               ? ''
               : run
@@ -1862,6 +2068,7 @@ export function mcpAgentOn(host: McpHost) {
         againFor: again ? again.againFor : null,
         orderAgainBefore: again ? Number(again.orderAgainBefore) : null,
         seeingThrough: run !== null && outcome === null,
+        ...(asked ? { approval: { ...personFacts(asked), opened: led?.opened ?? false } } : {}),
         link,
       },
       isError: false,
@@ -2105,6 +2312,7 @@ export function mcpAgentOn(host: McpHost) {
 
   const threadTools = threadMoveTools(services, {
     readOffer: readSharedOffer,
+    askLead,
     wait: options.orderWait ?? ORDER_WAIT_MS,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
   })
@@ -2112,7 +2320,8 @@ export function mcpAgentOn(host: McpHost) {
   async function threadTool(args: Record<string, unknown>): Promise<ToolAnswer> {
     const orderId = typeof args.order === 'string' ? args.order.trim() : ''
     if (orderId === '') throw new RangeError('Give the id of the thread order')
-    const { order, problem } = await (await services()).readThread(orderId)
+    const mine = await services()
+    const { order, problem } = await mine.readThread(orderId)
     const moves = order.thread.moves.map((m) =>
       m.move.kind === 'decline'
         ? `${m.move.side} declined with ${m.move.reason}`
@@ -2128,14 +2337,16 @@ export function mcpAgentOn(host: McpHost) {
     const state =
       order.status === 'reserved' || order.status === 'accepted'
         ? order.status
-        : threadStateAt(order.thread, BigInt(Math.floor(Date.now() / 1000))).status
+        : threadStanding(order)
     return {
-      text: `Thread ${orderId} on ${order.thread.base.item.name} from ${order.thread.base.supplier} stands ${state}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
+      text: `Thread ${orderId} on ${quotedText(order.thread.base.item.name)} from ${order.thread.base.supplier} stands ${threadStanding(order)}. Its moves: ${moves.join('; ')}. An agreed thread is no commitment until the supplier's acceptance is on the lock.`,
       structured: {
         order: orderId,
         status: state,
         moves: order.thread.moves.length,
         problem: null,
+        thread: threadFacts(order, mine.businessId),
+        history: threadMoves(order),
       },
       isError: false,
     }
@@ -2192,6 +2403,7 @@ export function mcpAgentOn(host: McpHost) {
     auctions: () => sandboxAuctions({ store, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     testBusinesses: () => sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
     now: clock,
+    askLead,
   })
   // A want's tender orders under its award through `order_award`, so one run sees each order through.
   const wantTender = wantTenderTool({
@@ -2361,17 +2573,17 @@ export function mcpAgentOn(host: McpHost) {
         if (name === 'list_offer') return await listOffer(args)
         if (name === 'withdraw_listing') return await withdrawListing(args)
         if (name === 'search_offers') return await searchOffers(args)
-        if (name === 'order') return await order(args)
+        if (name === 'order') return await order(await offered(args))
         if (name === 'orders') return await orders()
         if (name === 'sell') return await sell(args)
         if (name === 'decline') return await declineTool(args)
         if (name === 'withdraw_order') return await withdrawTool(args)
         if (name === 'thread') return await threadTool(args)
-        if (name === 'negotiate') return await threadTools.negotiate(args)
+        if (name === 'negotiate') return await threadTools.negotiate(await offered(args))
         if (name === 'counter_offer') return await threadTools.counter(args)
         if (name === 'accept_proposal') return await threadTools.accept(args)
         if (name === 'authority') return await authority()
-        if (name === 'check') return await check(args)
+        if (name === 'check') return await check(await offered(args))
         if (name === 'book') return await book(args)
         if (name === 'confirm_booking') return await tools.confirm(args)
         return unknownTool(name)
@@ -2380,11 +2592,13 @@ export function mcpAgentOn(host: McpHost) {
           const { name } = await namerFrom(() =>
             sandboxTestBusinesses(options.fetch ? { fetch: options.fetch } : {}),
           )
-          return await alreadyBoughtAnswer(error, clock(), name, (at) =>
-            at.kind === 'service'
-              ? order({ order: at.orderId })
-              : threadTools.negotiate({ order: at.orderId }),
-          )
+          return await alreadyBoughtAnswer(error, clock(), name, async (at) => {
+            if (at.kind === 'thread') return threadTools.negotiate({ order: at.orderId })
+            if (at.kind === 'service') return order({ order: at.orderId })
+            const held = await carryHeld(at.orderId)
+            if (!held) throw new Error('This booking ended just now. Make the same call again.')
+            return held
+          })
         }
         // A refusal thrown with its reason code ends with what to do next about that code.
         return refusedAnswer(

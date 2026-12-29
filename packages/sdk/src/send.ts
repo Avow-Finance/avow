@@ -28,7 +28,10 @@ export interface SendLimits {
   sendTries: number
   /** How many times it signs, when each transaction before expired in no block. */
   signings: number
-  /** Milliseconds between tries and between reads of the chain. */
+  /**
+   * Milliseconds between tries and between reads of the chain. While a transaction is fresh the
+   * sender also looks for its receipt within that wait.
+   */
   wait: number
   /** Milliseconds it waits for one transaction's outcome before it gives up, not knowing it. */
   receiptTimeout: number
@@ -320,7 +323,8 @@ async function outcomeOf(
   limits: SendLimits,
   sent: Sent,
 ): Promise<TransactionReceipt | 'expired'> {
-  const deadline = Date.now() + limits.receiptTimeout
+  const started = Date.now()
+  const deadline = started + limits.receiptTimeout
   const late = () => Date.now() > deadline
   const wanted = hash.toLowerCase()
   let next = from
@@ -359,7 +363,40 @@ async function outcomeOf(
         { stage: 'landed' },
       )
     }
-    await sleep(limits.wait)
+    const early = await restForReceipt(client, hash, limits.wait, started)
+    if (early) return early
+  }
+}
+
+/** How often the sender looks for a receipt while a transaction is fresh, in milliseconds. */
+const RECEIPT_LOOK_MS = 500
+
+/** How long after sending a transaction counts as fresh, in milliseconds. */
+const RECEIPT_LOOKS_FOR_MS = 10_000
+
+/**
+ * Rests for `wait` before the chain is read again, and ends early with the receipt once the node
+ * has it. A transaction usually lands within a second or two, so for `RECEIPT_LOOKS_FOR_MS` from
+ * `started` it looks every `RECEIPT_LOOK_MS`, one read a look, and then rests whole. The rest
+ * lasts no longer than `wait` either way but for the read under way, so the block scan and the
+ * time the sender gives up keep their pace. A look that fails says nothing.
+ */
+async function restForReceipt(
+  client: Client<Transport, Chain>,
+  hash: Hex,
+  wait: number,
+  started: number,
+): Promise<TransactionReceipt | null> {
+  const until = Date.now() + wait
+  for (;;) {
+    const left = until - Date.now()
+    if (left <= RECEIPT_LOOK_MS || Date.now() - started >= RECEIPT_LOOKS_FOR_MS) {
+      if (left > 0) await sleep(left)
+      return null
+    }
+    await sleep(RECEIPT_LOOK_MS)
+    const receipt = await getTransactionReceipt(client, { hash }).catch(() => null)
+    if (receipt) return receipt
   }
 }
 

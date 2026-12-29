@@ -44,6 +44,7 @@ export async function readAllowance(
     if (counted.by === 'unread') return { at: 'unread' }
     const { by, committedInPeriod, dailyLeft, oneTimeLeft } = counted
     const period = agent.pricePeriodLimit
+    const { approvalRule: rule, approvalAbovePrice } = agent.mandate.message
     return {
       at: 'open',
       until,
@@ -52,7 +53,7 @@ export async function readAllowance(
       dailyLeft,
       oneTimeLeft,
       period: period && { ...period, committed: committedInPeriod, from: by },
-      asksFirst: agent.mandate.message.approvalRule.kind !== 'never',
+      asksFirst: rule.kind !== 'never' || approvalAbovePrice !== undefined,
     }
   } catch {
     return { at: 'unread' }

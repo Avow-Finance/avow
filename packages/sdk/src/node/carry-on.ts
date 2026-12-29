@@ -64,7 +64,7 @@ export async function waitFor(done: Promise<unknown>, until: number): Promise<vo
 
 /** What a waiting answer tells the model to do once it has sent the link. */
 export const waitSentence = (tool: 'status' | 'setup_status', opened = false) =>
-  `This server keeps waiting in the background. ${opened ? 'Now' : "Once you've sent the link"}, call ${tool} with wait_seconds ${STATUS_WAIT_MAX}, again while it still waits, and carry on with your task as soon as it says this agent is connected.`
+  `${opened ? 'Now' : "Once you've sent the link"}, call ${tool} with wait_seconds ${STATUS_WAIT_MAX}, again while it still waits, then carry on with your task.`
 
 /** What the first answer after the approval landed leads with, so the model says it first. */
 export const APPROVED = 'Approved.'

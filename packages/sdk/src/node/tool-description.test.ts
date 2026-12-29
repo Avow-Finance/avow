@@ -191,6 +191,7 @@ describe('the texts a model reads on a first run', () => {
       'want: ask your person only for a field their sentence leaves out.',
       "want: ask your person how long or how many when you can't tell.",
       'want: ask your person for exactly the fields it names and call want again with them.',
+      'want: ask your person which, then give the business ID they chose here and in asked_in_words.',
       "set_up_avow: ask your person for the ones they haven't told you.",
       'set_up_avow: take every limit from your person or the task, never a guess.',
       'test_sellers: ask your person with request_change to name it.',
@@ -205,7 +206,7 @@ describe('the texts a model reads on a first run', () => {
     ]
     // Said only of asking for the same thing twice, once it was bought, so a first run never hears it.
     const onceBought = [
-      'want: Asking for the same thing again within the hour never buys it twice: want answers with the purchase already made, when, and its receipt, whichever session or agent made it.',
+      'want: Asking for the same thing again within the hour finds the purchase already made, and want answers with when it was made and its receipt, whichever session or agent made it.',
       'want: ask your person whether they want another, ask them and wait.',
       'want: ask them and wait.',
     ]
@@ -232,6 +233,11 @@ describe('the texts a model reads on a first run', () => {
     }
     expect(BUSINESS_IF_SAID).toContain('only when your person told you it')
     expect(BUSINESS_IF_SAID).toContain('never make one up')
+    // Only a setup with a booking has a name offered on its page, and these are read before either.
+    for (const text of [name.description, setUp.businessName.description, BUSINESS_IF_SAID]) {
+      expect(text).toContain('on the setup page')
+      expect(text).not.toMatch(/page offers|offers a name/)
+    }
     // Neither is required, so a client that enforces the schema asks for neither.
     for (const name of ['want', 'set_up_avow']) {
       expect((tool(name).inputSchema as { required?: string[] }).required ?? []).toEqual([])
@@ -245,7 +251,9 @@ describe('the texts a model reads on a first run', () => {
       want.inputSchema as { properties: Record<string, { description: string }> }
     ).properties
     expect(by?.description).toContain('means the end of that day')
-    expect(by?.description).toContain("this computer's time zone")
+    // It promises this computer's zone only where the server reads it, and asks for the offset first.
+    expect(by?.description).toContain("where that's known to be your person's")
+    expect(by?.description).toContain('or else the one they told you or your client says')
     expect(by?.description).toContain('Never ask for a time of day or a time zone first')
     expect(name?.description).toContain('never ask for it')
   })

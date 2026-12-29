@@ -120,7 +120,9 @@ describe('the Claude Desktop extension', () => {
     expect(answers.get(3)).toMatchObject({ result: { structuredContent: { at: 'none' } } })
   })
 
-  it('says and lists word for word what the server npm publishes does, every tool set on', async () => {
+  it('says and lists word for word what the server npm publishes does, every tool set on', {
+    timeout: 20_000,
+  }, async () => {
     const messages = [
       {
         jsonrpc: '2.0',

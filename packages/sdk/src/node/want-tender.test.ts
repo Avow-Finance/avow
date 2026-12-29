@@ -30,6 +30,7 @@ const args = {
   quantity: 192,
   deliver_by: new Date(Number(DELIVER_BY) * 1000).toISOString().replace('.000Z', 'Z'),
   max_total: 400,
+  seller: 'nobody named',
   asked_in_words: '192 H100 hours',
 }
 
@@ -118,7 +119,10 @@ describe("want's tender", () => {
 
   it('holds the quantity to the words before anything is posted', async () => {
     const { t, tenderForWant } = tool({})
-    const told = await t.call({ ...args, tender: true, asked_in_words: '8 H100s' }, true)
+    const told = await t.call(
+      { ...args, tender: true, seller: 'nobody named', asked_in_words: '8 H100s' },
+      true,
+    )
     expect(told?.structured.status).toBe('restate')
     expect(tenderForWant).not.toHaveBeenCalled()
   })

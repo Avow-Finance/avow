@@ -14,6 +14,10 @@ import type { ToolSet } from './tool-sets.js'
 export const KEY_STAYS =
   'Your key stays in .avow on this machine. Never print it or send it to anyone, your person included.'
 
+/** How a person gets another agent beside one kept in a folder, as `McpWords.anotherAgent` says it. */
+export const ANOTHER_FOLDER_AGENT =
+  'one made with npx avow-sandbox init --name <another name> or one in a fresh folder'
+
 /** How answers and tools speak of the place the agent is kept. */
 export interface McpWords {
   /** What the server tells a client about the agent and its tools, before anything is called. */

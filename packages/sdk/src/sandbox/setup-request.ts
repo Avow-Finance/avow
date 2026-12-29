@@ -2,13 +2,14 @@ import {
   type ApprovalRequest,
   approvalTermsHash,
   describeReason,
+  MANDATE_VERSIONS_READ,
   NO_SETUP_CEILINGS,
   NO_SETUP_CHOICES,
+  neverAsksProblem,
   pairingCode,
   parseApprovalRequest,
   parseSetupCeilings,
   parseSetupChoices,
-  quotedText,
   type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
@@ -37,8 +38,8 @@ import {
   setupBookingAnswerJson,
   setupBookingRefreshesFit,
   setupBusinessMissing,
-  setupBusinessName,
   setupCeilingProblem,
+  setupCountryProblem,
   setupHash,
   setupOfferedBudgetProblem,
   setupOptionFor,
@@ -48,7 +49,7 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, isAddressEqual, zeroAddress } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { AvowApiError, avowRequests } from '../http.js'
+import { AvowApiError, avowRequests, newReadCursor, type ReadCursor } from '../http.js'
 import { platformStore } from './agent.js'
 import {
   approvalLink,
@@ -59,8 +60,9 @@ import {
   SANDBOX_CONSOLE_URL,
   waitToBeBound,
 } from './connect.js'
-import { loadSandboxDeployment } from './deployment.js'
+import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
+import { setupNameWords, shownSetupName } from './setup-words.js'
 import {
   type AgentItem,
   loadAgentItem,
@@ -70,6 +72,7 @@ import {
   write,
 } from './store.js'
 import { momentWords } from './time-words.js'
+import { pauseUnlessTold } from './told.js'
 import { type WantWithdrawal, withdrawnWords, withWords } from './want-options.js'
 import { wantReading } from './want-reading.js'
 
@@ -109,7 +112,8 @@ export const setupLink = (requestId: string, consoleUrl: string = SANDBOX_CONSOL
 export interface SetupProposal {
   /**
    * The business's name and country as the person gave them. Leave out either one they didn't give,
-   * and never fill it in: the setup page then offers a name and reads the country from the browser.
+   * and never fill it in: the person then chooses the name on the setup page. The page offers one
+   * where the setup carries a booking, and it always reads the country from the browser.
    * A deployment whose setup choices don't say `businessOptional` needs both, and so does a
    * proposal with a seller's mandate, or `setUpAvow` throws `SetupBusinessNeeded`.
    */
@@ -177,8 +181,11 @@ export type SetupEvent =
       requestId: string
       agentKey: Address
       pairingCode: string
-      /** What the setup page calls the business: the name drafted, or the page's default. */
-      businessName: string
+      /**
+       * The name drafted, or the one the setup page offers where the setup carries a booking. Null
+       * where nobody drafted one for a setup with no booking, whose person chooses it on the page.
+       */
+      businessName: string | null
       label: string
       link: string
       expiresAt: bigint
@@ -303,7 +310,9 @@ export class SetupStillOpen extends Error {
     const setup = asked
       ? `Your person's earlier ask, for ${askedReading(asked, offsetMinutes)},`
       : `An earlier setup from this agent, for ${booking ? 'one booking' : 'a budget'},`
-    const business = quotedText(setupBusinessName(request))
+    // Once it's approved, the name in force is the one the person signed, which may not be the page's.
+    const { legalName } = request.terms.business
+    const business = setupNameWords(waits ? shownSetupName(request) : (legalName ?? null))
     super(
       waits
         ? `${setup} is still open, setting up ${business}, so nothing was sent for this one. To approve that one, your person opens ${link} and checks it shows pairing code ${pairingCode}. The link grants nothing by itself. It ends at ${momentWords(request.expiresAt, offsetMinutes)} if nobody approves it.`
@@ -432,7 +441,16 @@ function setupClient(deployment: SandboxDeployment, keyHex: Hex, send: typeof fe
   return {
     agentKey: key.address,
     start: (body: object) => ask({ domain, path: SANDBOX_PATHS.setupRequests, body, read }),
-    read: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupRequest(id), body: {}, read }),
+    /** Reads the setup. With a cursor, Avow holds the read until the setup changes. */
+    read: (id: string, cursor?: ReadCursor, signal?: AbortSignal) =>
+      ask({
+        domain,
+        path: SANDBOX_PATHS.setupRequest(id),
+        body: {},
+        read,
+        ...(cursor ? { cursor } : {}),
+        ...(signal ? { signal } : {}),
+      }),
     cancel: (id: string) => ask({ domain, path: SANDBOX_PATHS.setupCancel(id), body: {}, read }),
     refresh: (id: string, body: SetupBookingRefresh) =>
       ask({ domain, path: SANDBOX_PATHS.setupBookingRefresh(id), body, read }),
@@ -446,6 +464,8 @@ async function askOf(
   proposal: SetupProposal,
   keys: { agentKey: Address; signingHex: Hex | undefined },
   deployment: SandboxDeployment,
+  /** The mandate versions this agent reads, where Avow asks agents to say so. */
+  reads: readonly string[] | undefined,
 ) {
   const signer = keys.signingHex ? privateKeyToAccount(keys.signingHex) : null
   const seller =
@@ -468,6 +488,7 @@ async function askOf(
       buyer: proposal.buyer,
       seller,
       reasons: proposal.reasons,
+      ...(reads ? { readsMandateVersions: [...reads] } : {}),
       ...(proposal.booking ? { booking: proposal.booking } : {}),
       ...(proposal.asked ? { asked: proposal.asked } : {}),
       ...(proposal.budget ? { budget: proposal.budget } : {}),
@@ -487,7 +508,7 @@ async function askOf(
  */
 export async function readSetupCeilings(
   deployment: Pick<SandboxDeployment, 'apiUrl'>,
-  send: typeof fetch = (input, init) => fetch(input, init),
+  send: typeof fetch = processFetch,
 ): Promise<SetupCeilings> {
   try {
     const response = await send(`${deployment.apiUrl}${SANDBOX_PATHS.setupCeilings}`, {
@@ -539,7 +560,7 @@ async function tryReadSetupChoices(
  */
 export async function readSetupChoices(
   deployment: Pick<SandboxDeployment, 'apiUrl'>,
-  send: typeof fetch = (input, init) => fetch(input, init),
+  send: typeof fetch = processFetch,
 ): Promise<SetupChoices> {
   return (await tryReadSetupChoices(deployment, send)) ?? NO_SETUP_CHOICES
 }
@@ -551,7 +572,7 @@ export async function readSetupChoices(
 export async function sandboxSetupChoices(
   o: { screenUrl?: string; fetch?: typeof fetch } = {},
 ): Promise<SetupChoices | null> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
   return tryReadSetupChoices(deployment, send)
 }
@@ -641,13 +662,40 @@ export function setupBusinessNeeded(
   return choices.businessOptional ? null : new SetupBusinessNeeded(missing, 'deployment')
 }
 
+/** Why a deployment takes no price to ask above, or null when it does or its choices are unread. */
+export const askPriceUnavailable = (choices: SetupChoices | null): SetupProblem | null =>
+  choices?.askAbovePrice === false
+    ? {
+        code: 'approval_request.kind_unavailable',
+        detail: 'This Avow deployment takes no price to ask above yet, as its setup choices say',
+      }
+    : null
+
+/**
+ * Why a price a proposal asks above can't be sent, or null when it can: the deployment
+ * says it doesn't take one, or beside the limits named it could never ask. Choices that couldn't be
+ * read say neither, so Avow decides then.
+ */
+export function askPriceProblem(
+  b: Pick<SetupBuyer, 'approvalAbovePrice' | 'priceLimit' | 'pricePeriodLimit'> | null,
+  choices: SetupChoices | null,
+): SetupProblem | null {
+  if (b?.approvalAbovePrice === undefined) return null
+  const unavailable = askPriceUnavailable(choices)
+  if (unavailable) return unavailable
+  const never = neverAsksProblem(b)
+  return never === null ? null : { code: 'setup.terms_invalid', detail: never }
+}
+
 /** A proposal the SDK refused before sending, since Avow would refuse it for the same reason. */
 export class SetupProposalRefused extends Error {
   readonly reason: SetupProblem['code']
   constructor(problem: SetupProblem) {
-    super(
-      `Avow would refuse this setup, so it wasn't sent. ${problem.detail}. Propose a limit within it, from what your person or the task needs. Once the business exists, its administrator can change the agent's limits from the console.`,
-    )
+    const next =
+      problem.code === 'setup.over_ceiling'
+        ? " Propose a limit within it, from what your person or the task needs. Once the business exists, its administrator can change the agent's limits from the console."
+        : ''
+    super(`Avow would refuse this setup, so it wasn't sent. ${problem.detail}.${next}`)
     this.name = 'SetupProposalRefused'
     this.reason = problem.code
   }
@@ -797,12 +845,15 @@ const failedOnceApproved = async (
  * on as `connect` does with no business named, with the same keys.
  */
 export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const store = o.store ?? platformStore()
   if (!store) throw new Error('Pass a store to keep the agent key in, outside Node.')
   if (await loadAgentItem(store)) {
     throw new Error('This folder already has an agent. Set up a new agent from a fresh folder.')
   }
+  // A country that names none is refused before anything is read, made or sent.
+  const country = o.proposal ? setupCountryProblem(o.proposal.business) : null
+  if (country) throw new SetupProposalRefused(country)
   const deployment = await loadSandboxDeployment(o.screenUrl ?? SANDBOX_SCREEN_URL, send)
   const held = await loadSetupItem(store)
   if (!held && !o.proposal) {
@@ -811,12 +862,12 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   // A proposal missing what the deployment needs, or over its ceilings, stops before any key is
   // made or anything is sent.
   let proposal = o.proposal
+  let reads: readonly string[] | undefined
   if (proposal) {
-    // Read once for the name and country and the budget alike, and only when either turns on it.
-    const reads =
-      setupBusinessMissing(proposal.business).length > 0 || proposal.budget !== undefined
-    const choices =
-      o.choices ?? (reads ? await tryReadSetupChoices(deployment, send) : NO_SETUP_CHOICES)
+    // Read once for everything that turns on them: the name and country, the budget, the price to
+    // ask above, and whether to say which mandates this agent reads.
+    const choices = o.choices ?? (await tryReadSetupChoices(deployment, send))
+    reads = choices?.askAbovePrice ? MANDATE_VERSIONS_READ : undefined
     const needed = setupBusinessNeeded(proposal, choices)
     if (needed) throw needed
     const ceilings = await readSetupCeilings(deployment, send)
@@ -825,6 +876,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
     const problem =
+      askPriceProblem(buyer, choices) ??
       setupCeilingProblem(terms, { now, ceilings }) ??
       (proposal.alternatives ?? [])
         .map((a) => setupCeilingProblem({ buyer: a.buyer, seller: null }, { now, ceilings }))
@@ -867,6 +919,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       proposal,
       { agentKey: client.agentKey, signingHex: item.signingKey },
       deployment,
+      reads,
     )
     o.onMayHold?.(true)
     try {
@@ -916,7 +969,7 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     requestId: request.id,
     agentKey: client.agentKey,
     pairingCode: asked.pairingCode,
-    businessName: setupBusinessName(request),
+    businessName: shownSetupName(request),
     label: request.terms.label,
     link: asked.link,
     expiresAt: request.expiresAt,
@@ -927,6 +980,8 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
   })
 
   let told = false
+  // Avow holds each read until the setup changes, so the approval is heard when it lands.
+  const cursor = newReadCursor()
   while (request.status.state !== 'active') {
     if (setupMoved(request)) {
       return connectInstead({ o, store, deployment, item, request, send })
@@ -940,8 +995,8 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
       told = true
       o.onEvent?.({ type: 'executing' })
     }
-    await pause(o.pollEvery ?? 5000, o.signal)
-    request = await client.read(request.id)
+    await pauseUnlessTold(cursor, o.pollEvery ?? 5000, o.signal)
+    request = await client.read(request.id, cursor, o.signal)
   }
   const businessId = request.businessId
   if (businessId === null) throw new Error('Avow answered an active setup that names no business.')
@@ -1085,7 +1140,7 @@ async function connectInstead(m: {
 export type SetupCallOptions = Pick<SetUpOptions, 'store' | 'screenUrl' | 'consoleUrl' | 'fetch'>
 
 async function folderSetup(o: SetupCallOptions) {
-  const send = o.fetch ?? ((input, init) => fetch(input, init))
+  const send = o.fetch ?? processFetch
   const store = o.store ?? platformStore()
   if (!store) throw new Error('Pass a store to keep the agent key in, outside Node.')
   const item = await loadSetupItem(store)

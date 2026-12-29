@@ -805,6 +805,29 @@ describe('ordering under an award and declining one', () => {
     expect(calls).toBe(1)
   })
 
+  it('gives the link at once when the mandate changed and a person decides the order now', async () => {
+    const asked = {
+      link: 'https://sandbox.example/#request-1',
+      request: { id: '1', status: { state: 'waiting' }, expiresAt: NOW + 100n },
+    }
+    const answer = await auctionTools({
+      auctions: async () =>
+        ({
+          orderAward: (_notice: Hex, p: { onStep: (step: unknown) => void }) => {
+            p.onStep({ step: 'asked', asked })
+            return new Promise(() => {})
+          },
+        }) as never,
+      testBusinesses: async () => TEST_SELLERS,
+      now: () => NOW,
+      wait: 60_000,
+      askLead: async (a) => ({ lead: `Open ${a.link}`, opened: true }),
+    }).call('order_award', { notice: HASH })
+    expect(answer.text).toMatch(/^Open https:\/\/sandbox\.example\/#request-1/)
+    expect(answer.text).toContain('Nothing is booked yet.')
+    expect(answer.structured).toMatchObject({ approval: { link: asked.link, opened: true } })
+  })
+
   it('stops seeing an order through and waits for it to settle when that order is withdrawn', async () => {
     const signals: AbortSignal[] = []
     let calls = 0

@@ -6,6 +6,7 @@ import type { RailState } from './rail.js'
 import type { CommitmentReference } from './references.js'
 import { formatUsd, type SessionEvent } from './sandbox.js'
 import { TEST_CUSTOMER_LABEL } from './test-customer.js'
+import { shownText } from './text.js'
 
 /**
  * A commitment as one card, which the terminal and the screen both draw, so a commitment reads
@@ -227,11 +228,11 @@ export function commitmentCards(
     const offer = call && listing?.listing.offers.find((o) => o.id === call.offer)
     const window =
       offer && call
-        ? `${plural(call.quantity, offer.gpu)}, ${clock(offer.startsAt)} to ${clock(offer.startsAt + BigInt(offer.minutes) * 60n)}`
+        ? `${plural(call.quantity, shownText(offer.gpu))}, ${clock(offer.startsAt)} to ${clock(offer.startsAt + BigInt(offer.minutes) * 60n)}`
         : null
     const promise =
       offer && call
-        ? `Use ${plural(call.quantity, offer.gpu)} from ${clock(offer.startsAt)} to ${clock(offer.startsAt + BigInt(offer.minutes) * 60n)}, at ${formatUsd(offer.pricePerGpuHour)} a GPU-hour paid as used`
+        ? `Use ${plural(call.quantity, shownText(offer.gpu))} from ${clock(offer.startsAt)} to ${clock(offer.startsAt + BigInt(offer.minutes) * 60n)}, at ${formatUsd(offer.pricePerGpuHour)} a GPU-hour paid as used`
         : `Use the compute booked with ${secured.supplier}`
     const read = onChain.compute
     const facts: MoneyFacts = (read && moneyOnLock(read, null)) ?? {
@@ -326,7 +327,7 @@ export function commitmentCards(
       rows: [
         {
           label: 'Promise',
-          text: `Pay ${formatUsd(order.price)} on delivery, with nothing prepaid, for ${order.work.kind} due by ${clock(order.deliverBy)}`,
+          text: `Pay ${formatUsd(order.price)} on delivery, with nothing prepaid, for ${shownText(order.work.kind)} due by ${clock(order.deliverBy)}`,
         },
         { label: 'If broken', text: jobBreach(checked.charges) },
         {
