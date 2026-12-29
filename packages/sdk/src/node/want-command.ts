@@ -68,7 +68,7 @@ import { namerFrom } from './business-words.js'
 import { alreadyBoughtLines, carriesOn, type NamedIntent, takeIntentFlags } from './intent-input.js'
 import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
-import { askedLine, unapprovedSentence } from './person-words.js'
+import { askedLine, readInTerminal, unapprovedSentence } from './person-words.js'
 import { fileStore } from './platform.js'
 import { orderSentence, outcomeSentence, SOLD_OUT_WHILE_DECIDING, soldOut } from './services.js'
 import { withCancelLine } from './set-up.js'
@@ -460,6 +460,8 @@ async function carryOnEarlier(
     return false
   }
   io.out(`${earlierSentence(earlier, clock())} Carrying it on.`)
+  const told = () =>
+    readInTerminal(() => sandboxTestBusinesses(io.fetch ? { fetch: io.fetch } : {}))
   const seeing = {
     signal: io.signal,
     ...(io.pollEvery ? { pollEvery: io.pollEvery } : {}),
@@ -472,8 +474,10 @@ async function carryOnEarlier(
     })
     const outcome = decided.kind === 'ordered' ? decided.outcome : null
     if (!outcome?.ok) {
-      if (decided.kind === 'unapproved') io.out(unapprovedSentence(decided.asked))
-      if (outcome) io.out(soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome))
+      if (decided.kind === 'unapproved') io.out(unapprovedSentence(decided.asked, await told()))
+      if (outcome) {
+        io.out(soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome, await told()))
+      }
       return false
     }
   } else if (kind === 'thread') {
@@ -486,7 +490,7 @@ async function carryOnEarlier(
     })
     if (!outcome.ok) {
       const next = outcome.turn === 'buyer' ? ` Then run negotiate ${orderId} to carry it on.` : ''
-      io.out(`${threadOutcomeSentence(outcome, COMMAND_MOVES)}${next}`)
+      io.out(`${threadOutcomeSentence(outcome, COMMAND_MOVES, await told())}${next}`)
       return outcome.turn === 'buyer'
     }
   } else {
@@ -496,7 +500,7 @@ async function carryOnEarlier(
       onStep: (step) => io.out(stepLine(step)),
     })
     if (!outcome.ok) {
-      io.out(outcomeSentence(outcome))
+      io.out(outcomeSentence(outcome, await told()))
       return false
     }
   }
@@ -766,8 +770,9 @@ async function runRead(
     return carryOnEarlier(services, outcome, io)
   }
   const now = BigInt(Math.floor(Date.now() / 1000))
+  const told = await readInTerminal(() => sandboxTestBusinesses(reach))
   if (outcome.kind === 'bargained') {
-    const said = bargainedLines(outcome.choice, outcome.outcome, want, now).join('\n')
+    const said = bargainedLines(outcome.choice, outcome.outcome, want, now, told).join('\n')
     if (bargainReceipt(outcome.outcome.order, now)) {
       io.out(said)
       return true
@@ -787,7 +792,7 @@ async function runRead(
     }
     return fail(said)
   }
-  const lines = wantOutcomeLines(outcome, want, now)
+  const lines = wantOutcomeLines(outcome, want, now, told)
   if (outcome.kind === 'booked' && wantReceipt(outcome.outcome.order)) {
     io.out(lines.join('\n'))
     return true

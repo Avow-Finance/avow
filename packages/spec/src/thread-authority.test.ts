@@ -88,6 +88,7 @@ describe('the buyer’s mandate at each move', () => {
       token: TOKEN,
       openReserves: 0n,
       committedInPeriod,
+      sameItem: 'not_read',
       revoked: false,
       now: NOW,
       profile: TESTNET_DEMO_PROFILE,

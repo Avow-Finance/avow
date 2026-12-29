@@ -264,6 +264,7 @@ export async function checkAuthorization(
       token,
       openReserves: 0n,
       committedInPeriod: 'not_counted',
+      sameItem: 'not_read',
       // A supplier holds no chain of the buyer's mandates, so the rule for a key that began under
       // a weekly budget is the SDK's and Avow's to hold.
       beganAsBudget: false,

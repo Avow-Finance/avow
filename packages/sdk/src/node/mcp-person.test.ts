@@ -17,7 +17,7 @@ import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { type AskedChain, askingFolder, quotedOrder, REQUEST, SELLER } from '../test/asked-order.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { sandboxBusiness } from './business-words.js'
-import { turnedDownSentence } from './person-words.js'
+import { readInTerminal, turnedDownSentence, unapprovedSentence } from './person-words.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
 
 /** The MCP server's words and steps for an order the mandate hands to a person. */
@@ -62,6 +62,8 @@ vi.mock('../sandbox/mailbox-context.js', async (original) => {
 })
 
 const { mcpAgent } = await import('./mcp.js')
+const { agentRequest } = await import('../sandbox/agent.js')
+const { wantOutcomeLines } = await import('./want.js')
 
 /** The server on a folder that holds the agent and its quoted order. */
 async function serverAsking() {
@@ -403,6 +405,27 @@ describe('a want a person decides while its seller holds the price', () => {
     expect(told.text).toContain('nothing was booked or reserved')
     expect(told.text).not.toContain('Call negotiate')
     expect(w.seen.orders).toEqual([])
+  })
+
+  it('labels a test seller in the terminal too when the person turns its booking down', async () => {
+    const w = await serverWanting()
+    await w.server.call('want', WANT)
+    w.decide('declined')
+    const asked = await agentRequest(REQUEST, { store: w.store, fetch: w.fetch })
+    const said = async (read: () => Promise<ReadonlyMap<string, string>>) =>
+      wantOutcomeLines(
+        { kind: 'unapproved', asked } as Parameters<typeof wantOutcomeLines>[0],
+        wantKept(w.version).want,
+        0n,
+        await readInTerminal(read),
+      ).join(' ')
+    expect(await said(async () => new Map([[SELLER, 'Tinderbrook (test business)']]))).toMatch(
+      /turned down 2 units of "Transcript" at \$100 from "Tinderbrook" \(test business\), so nothing/,
+    )
+    const unread = 'from sandbox business sandbox-seller, which may be a test business, so nothing'
+    expect(await said(() => Promise.reject(new Error('unread')))).toContain(unread)
+    // A command that reads no list says the same.
+    expect(unapprovedSentence(asked)).toContain(unread)
   })
 
   it('says the seller sold out while they decided, and that nothing was reserved', async () => {

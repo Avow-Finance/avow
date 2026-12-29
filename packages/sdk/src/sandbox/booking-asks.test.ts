@@ -11,6 +11,7 @@ import {
 } from '@avow-finance/spec'
 import { Account } from 'viem/tempo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { awaitingPersonSentence } from '../node/person-words.js'
 import { outcomeSentence } from '../node/services.js'
 import {
   type AskedChain,
@@ -342,6 +343,77 @@ describe('an order the mandate hands to a person', () => {
     const outcome = await w.buying.buy({ resume: w.orderId, pollEvery: 1 })
     expect(outcome).toMatchObject({ ok: false, reason: 'approval.human_required' })
     expect(w.seen.asks).toEqual([])
+  })
+
+  describe('the same item, bought or turned down a moment ago', () => {
+    const CAPS = { perCommitment: dollars(500), atOnce: dollars(500) }
+    /** An order at $100 for an agent asked above $120, so its price alone asks nobody. */
+    const small = () => quotedOrder(CAPS, { askAbove: dollars(120) })
+    const approving = (w: Awaited<ReturnType<typeof small>>) => {
+      const heard: AskedChange[] = []
+      const onStep = (s: { step: string; asked?: AskedChange }) => {
+        if (s.step !== 'asked' || !s.asked) return
+        heard.push(s.asked)
+        // What Avow takes once the person approved, whatever it refused before.
+        w.avow.reserve = 'lands'
+        w.decide('approved')
+      }
+      return { heard, run: () => w.buying.buy({ resume: w.orderId, pollEvery: 1, onStep }) }
+    }
+
+    it('asks before Avow has to refuse, says what it adds up to, and books once they approve', async () => {
+      const w = await small()
+      w.avow.sameItem = { because: 'adds_up', total: dollars(150), above: dollars(120) }
+      const { heard, run } = approving(w)
+      expect(await run()).toMatchObject({ ok: true })
+      expect(w.seen.reserves).toHaveLength(1)
+      expect(w.seen.reserves[0]).toHaveProperty('humanApproval')
+      expect(awaitingPersonSentence(heard[0] as AskedChange)).toContain(
+        'since this makes $150 of the same thing in the last hour, over the $120 it asks them above.',
+      )
+      // One booking checks itself more than once and asks Avow once, since each answer counts.
+      expect(w.seen.sameItem).toEqual([
+        {
+          supplier: SELLER,
+          item: 'Transcript',
+          price: String(dollars(100)),
+          excluding: w.commitmentId,
+        },
+      ])
+    })
+
+    it('says who turned it down when it was them, and only that somebody did otherwise', async () => {
+      const said = async (at: bigint | null) => {
+        chain.onLock = null
+        const w = await small()
+        w.avow.sameItem = { because: 'turned_down', at }
+        const { heard, run } = approving(w)
+        await run()
+        return awaitingPersonSentence(heard[0] as AskedChange)
+      }
+      expect(await said(1_800_000_000n)).toContain('since they turned the same thing down at ')
+      expect(await said(null)).toContain(
+        'since the same thing was turned down for your business in the last day.',
+      )
+    })
+
+    it('asks when Avow is the first to say so, with nothing reserved meanwhile', async () => {
+      const w = await small()
+      w.avow.reserve = 'human_required'
+      const { heard, run } = approving(w)
+      expect(await run()).toMatchObject({ ok: true })
+      expect(heard).toHaveLength(1)
+      expect(w.seen.asks).toHaveLength(1)
+      expect(w.seen.reserves).toHaveLength(2)
+    })
+
+    it('reads nothing for a mandate that never asks, and books', async () => {
+      const w = await quotedOrder(CAPS, 'never')
+      w.avow.sameItem = { because: 'turned_down', at: null }
+      expect(await w.buying.buy({ resume: w.orderId, pollEvery: 1 })).toMatchObject({ ok: true })
+      expect(w.seen.sameItem).toEqual([])
+      expect(w.seen.asks).toEqual([])
+    })
   })
 
   it('says when it can ask again after a decline', async () => {

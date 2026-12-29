@@ -477,6 +477,7 @@ export function fixtureWorld(options: FixtureOptions = {}): FixtureWorld {
         openReserves: 0n,
         // The fixture's mandate has no limit over a period, so nothing is counted toward one.
         committedInPeriod: 'not_counted',
+        sameItem: 'not_read',
         beganAsBudget: false,
         revoked: false,
         now,
@@ -489,6 +490,7 @@ export function fixtureWorld(options: FixtureOptions = {}): FixtureWorld {
         token: TOKEN,
         openReserves: open,
         committedInPeriod: 'not_counted',
+        sameItem: 'not_read',
         beganAsBudget: false,
         revoked: false,
         now,

@@ -7,6 +7,7 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  asksAPerson,
   budgetDependenciesProblem,
   type ChainedTerms,
   type CheckedDependency,
@@ -36,6 +37,7 @@ import {
   type ReasonCode,
   type RefusalLayer,
   type ReserveRequest,
+  type SameItemRead,
   type Signed,
   type SignedAgreement,
   type StartReceipt,
@@ -166,6 +168,12 @@ interface AgentConfigFields<A extends AvowApi = AvowApi> {
    * that limit.
    */
   committedInPeriod?: (period: bigint, excluding: Hex) => Promise<CommittedInPeriod>
+  /**
+   * Whether the same item asks a person about a booking the mandate's amounts let through, read from
+   * Avow, which alone holds the record. Asked only for a mandate that asks a person at all. Left
+   * out, only Avow holds the agent to it, and refuses a reserve it asks about.
+   */
+  sameItem?: (request: MandateCheckInput['request']) => Promise<SameItemRead>
   /**
    * Sends the transaction that funds a reserve and returns where it landed. By default the key
    * signs it and Avow's relay pays its fee, through `sendSponsored`. An agent whose wallet pays
@@ -705,19 +713,29 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
    * so this check counts none open, as the verifier does. What the key committed over the
    * mandate's period comes from `committedInPeriod`, when the agent was given it.
    */
-  async function mandateResult(request: MandateCheckInput['request']): Promise<MandateCheck> {
+  async function mandateResult(
+    request: MandateCheckInput['request'],
+    /** Whether a person approved this booking, or Avow its reserve, so the same item is settled. */
+    settled = false,
+  ): Promise<MandateCheck> {
     const committed = await committedFor(mandate, request.commitmentId)
-    return checkMandate({
-      mandate,
-      request,
-      token,
-      openReserves: 0n,
-      committedInPeriod: committed,
-      beganAsBudget,
-      revoked: false,
-      now: now(),
-      profile: config.profile,
-    })
+    const checked = (sameItem: SameItemRead) =>
+      checkMandate({
+        mandate,
+        request,
+        token,
+        openReserves: 0n,
+        committedInPeriod: committed,
+        sameItem,
+        beganAsBudget,
+        revoked: false,
+        now: now(),
+        profile: config.profile,
+      })
+    const allowed = checked('not_read')
+    // Read last, since an answer that asks counts toward what the agent may open in an hour.
+    if (allowed.result !== 'approved' || settled || !asksAPerson(mandate)) return allowed
+    return config.sameItem ? checked(await config.sameItem(request)) : allowed
   }
 
   /**
@@ -729,7 +747,7 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
     request: MandateCheckInput['request'],
     person?: { approval: Signed<HumanApproval>; termsHash: Hex },
   ): Promise<ReasonCode | null> {
-    const allowed = await mandateResult(request)
+    const allowed = await mandateResult(request, person !== undefined)
     if (allowed.result === 'approved') return null
     if (allowed.result === 'denied' || !person || isChainedTerms(request.terms)) {
       return allowed.reason
@@ -875,8 +893,10 @@ export function createAgent<A extends AvowApi>(config: AgentConfig<A>): Agent<A>
         config.dependencies ?? { readers: [] },
       )
       if (!relied.ok) return { ...relied, layer: 'sdk', decisionId }
-      const allowed = await mandateCheck({ ...request, terms: relied.terms })
-      if (allowed) return { ok: false, reason: allowed, layer: 'sdk', decisionId }
+      const allowed = await mandateResult({ ...request, terms: relied.terms }, true)
+      if (allowed.result !== 'approved') {
+        return { ok: false, reason: allowed.reason, layer: 'sdk', decisionId }
+      }
       dependencies = relied.checked
     }
     const approved: ApprovedCommitment<CommittedTerms> = {

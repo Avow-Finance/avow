@@ -23,6 +23,7 @@ import {
   type RaisableLimit,
   SANDBOX_PATHS,
   type SaleContent,
+  type SameItemAsk,
   type SellerMandateTerms,
   type SetupCategory,
   type SetupCeilings,
@@ -54,6 +55,8 @@ export interface RequestContext {
 export interface AskedChange {
   request: ApprovalRequest
   link: string
+  /** Why the same item asked about a booking its price alone wouldn't, where the agent heard why. */
+  because?: SameItemAsk
 }
 
 /**

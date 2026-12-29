@@ -5,6 +5,7 @@ import { termsPrice } from './price.js'
 import type { TermsProfile } from './profiles.js'
 import { type RailToken, toTokenUnits } from './rail.js'
 import type { ReasonCode } from './reasons.js'
+import { asksAPerson, type SameItemRead } from './same-item.js'
 import {
   type AnyTerms,
   type EnforceableTerms,
@@ -68,6 +69,13 @@ export interface MandateCheckInput {
    * when the mandate has a limit over a period. Read only then.
    */
   committedInPeriod: CommittedInPeriod
+  /**
+   * Why the same item from the same seller asks a person about this booking, as `sameItemAsk` reads
+   * it from Avow's record, null when it doesn't, or `not_read` from a caller with no such record,
+   * such as a supplier's verifier, which leaves the rule to the SDK and Avow. It can only make a
+   * booking ask, and never under a mandate that never asks.
+   */
+  sameItem: SameItemRead
   /**
    * Whether the agent's key began under a setup's weekly budget: whether the first mandate in its
    * chain, the one the key was put on with, has the shape `budgetBuyer` builds, as
@@ -301,7 +309,9 @@ export function checkMandate(input: MandateCheckInput): MandateCheck {
 
   // The rule on the reserve and the rule on the price stand side by side, and either one asks. The
   // lock reads neither, so this check, in the SDK and in Avow's API, is all that asks.
-  if (handsToPerson(m.approvalRule, amount) || asksAbovePrice(m, r.terms)) {
+  // So does the same item, bought or turned down a moment ago, where the mandate asks at all.
+  const again = typeof input.sameItem === 'object' && input.sameItem !== null && asksAPerson(m)
+  if (handsToPerson(m.approvalRule, amount) || asksAbovePrice(m, r.terms) || again) {
     return { result: 'needs_human', reason: 'approval.human_required' }
   }
   return { result: 'approved', reason: 'approved' }

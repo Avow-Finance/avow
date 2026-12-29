@@ -53,6 +53,7 @@ const buyer = (change: Partial<AuctionBuyerInput> = {}): AuctionBuyerInput => ({
   token: TOKEN,
   openReserves: 0n,
   committedInPeriod: 0n,
+  sameItem: 'not_read',
   revoked: false,
   now,
   profile: TESTNET_DEMO_PROFILE,

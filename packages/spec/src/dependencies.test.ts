@@ -178,6 +178,7 @@ describe('the reserve approval request Avow takes', () => {
       token: TOKEN,
       openReserves,
       committedInPeriod: 0n,
+      sameItem: 'not_read' as const,
       beganAsBudget,
       revoked: false,
       now: NOW,

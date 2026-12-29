@@ -7,12 +7,18 @@ import {
   gpuGoods,
   purchaseTextKey,
   quotedText,
+  type SameItemAsk,
   SERVICE,
   termsPrice,
 } from '@avow-finance/spec'
 import type { AskedChange } from '../sandbox/requests.js'
 import { nearMomentWords, type OffsetAt, offsetsOf } from '../sandbox/time-words.js'
-import { type BusinessNamer, sandboxBusiness } from './business-words.js'
+import {
+  type BusinessNamer,
+  maybeTestBusiness,
+  namerFrom,
+  type TestBusinesses,
+} from './business-words.js'
 import { commandZone } from './local-time.js'
 
 /**
@@ -29,14 +35,23 @@ export interface Telling {
   offsetAt?: OffsetAt
 }
 
-/** How a command tells it, by business id and in this computer's own time. */
+/**
+ * How a command tells it where it reads no list of test businesses: by business id, saying that it
+ * may be one, and in this computer's own time.
+ */
 export function inTerminal(): Telling {
   const zone = commandZone({ platform: process.platform, env: process.env })
   return {
-    name: sandboxBusiness,
+    name: maybeTestBusiness,
     now: BigInt(Math.floor(Date.now() / 1000)),
     ...(zone === null ? {} : { offsetAt: offsetsOf(zone) }),
   }
+}
+
+/** The same with each test business by its name and label, from a read of their list. */
+export async function readInTerminal(read: () => Promise<TestBusinesses>): Promise<Telling> {
+  const { aloud, unread } = await namerFrom(read)
+  return unread ? inTerminal() : { ...inTerminal(), name: aloud }
 }
 
 /** A moment near now as the person reads it, such as "2:21 pm today (UTC+9)". */
@@ -123,15 +138,29 @@ export function turnedDownSentence(
   )
 }
 
+/** Why a person decides a booking: what it costs or holds, or the same item a moment ago. */
+function whyAsked(because: SameItemAsk | undefined, told: Telling): string {
+  if (because === undefined) return "your agent's mandate asks them before a booking like it"
+  if (because.because === 'turned_down') {
+    return because.at === null
+      ? 'the same thing was turned down for your business in the last day'
+      : `they turned the same thing down at ${nearWords(because.at, told)}`
+  }
+  const above = `the ${formatUsd(because.above)} it asks them above`
+  return because.total === null
+    ? `your business booked the same thing in the last hour, and together they pass ${above}`
+    : `this makes ${formatUsd(because.total)} of the same thing in the last hour, over ${above}`
+}
+
 /**
  * What a booking says while a person decides it, for an order or a thread alike. An approval books
  * this one booking and changes no limit, and the agent funds it by itself once it comes.
  */
 export const awaitingPersonSentence = (
-  { request }: AskedChange,
+  { request, because }: AskedChange,
   told: Telling = inTerminal(),
 ): string =>
-  `Nothing is booked yet. Your person decides this one booking, since your agent's mandate asks them before a booking like it. They have until ${nearWords(request.expiresAt, told)}. Your agent books it by itself once they approve, and none of its limits change.`
+  `Nothing is booked yet. Your person decides this one booking, since ${whyAsked(because, told)}. They have until ${nearWords(request.expiresAt, told)}. Your agent books it by itself once they approve, and none of its limits change.`
 
 /** What a terminal prints once a booking is put to a person, while the command waits on them. */
 export const askedLine = (asked: AskedChange, told: Telling = inTerminal()): string =>

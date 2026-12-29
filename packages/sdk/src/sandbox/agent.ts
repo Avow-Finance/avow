@@ -10,6 +10,7 @@ import {
   approvalPartiesProblem,
   approvalTermsProblem,
   approvalTokenProblem,
+  asksAPerson,
   bidMandateCheck,
   bidParties,
   bookingRequestCovers,
@@ -46,6 +47,7 @@ import {
   type RequestKey,
   rankBookingQuotes,
   refusalSentence,
+  type SameItemRead,
   type SandboxDeployment,
   type SandboxTool,
   SERVICE_CATEGORY,
@@ -132,6 +134,7 @@ import {
   supplierAsk,
 } from './requests.js'
 import { beforeMandateEnds, heldComesBackBy, keyDayEnds, periodFreesAt } from './resumption.js'
+import { sameItemReader } from './same-item.js'
 import { receiptUrl, SANDBOX_SCREEN_URL, sessionRelay, verifyUrl } from './session.js'
 import { askPriceUnavailable, readSetupCeilings, readSetupChoices } from './setup-request.js'
 import {
@@ -1057,6 +1060,7 @@ function booker(m: {
   const priceCapOf = (h: Held) => h.mandate.message.priceCapPerCommitment ?? null
   const counting: AgentCountInput = { ...asking, store: m.store, now: systemClock }
   const messageOf = (h: Held) => ({ mandate: h.mandate.message, hash: h.hash })
+  const sameItem = sameItemReader({ ...asking, now: systemClock })
   /**
    * What counts toward the mandate's limits for the check a booking or a bid makes just before
    * Avow makes its own: Avow's count, or the folder's where it can't be read, since Avow refuses
@@ -1255,6 +1259,8 @@ function booker(m: {
        * says nothing of what the key could move. Avow's count of what it approved still does.
        */
       assumesDaily?: boolean
+      /** A person approved exactly this booking, so the same item asks nothing more. */
+      approvedByPerson?: boolean
     },
     /** A booking Avow may have approved already, which its count then holds. */
     excluding?: Hex,
@@ -1315,25 +1321,34 @@ function booker(m: {
     })
     if (problem || count === null) return no(unread(), 'avow')
     if (ask.unreachable) return no('mandate.supplier_not_allowed', 'sdk')
-    const allowed = checkMandate({
-      mandate: mandate.message,
-      request: {
-        commitmentId: zeroHash,
-        agentKey: m.agentKey.accessKeyAddress,
-        supplier: ask.supplier,
-        payee: zeroAddress,
-        category: ask.category,
-        terms,
-      },
-      token,
-      openReserves: open,
-      committedInPeriod: committed,
-      // The folder's mandate is the one the key was put on with, first in its chain.
-      beganAsBudget: isSetupBudgetMandate(m.mandate.message),
-      revoked: false,
-      now: systemClock(),
-      profile: TESTNET_DEMO_PROFILE,
-    })
+    const check = (read: SameItemRead) =>
+      checkMandate({
+        mandate: mandate.message,
+        request: {
+          commitmentId: zeroHash,
+          agentKey: m.agentKey.accessKeyAddress,
+          supplier: ask.supplier,
+          payee: zeroAddress,
+          category: ask.category,
+          terms,
+        },
+        token,
+        openReserves: open,
+        committedInPeriod: committed,
+        sameItem: read,
+        // The folder's mandate is the one the key was put on with, first in its chain.
+        beganAsBudget: isSetupBudgetMandate(m.mandate.message),
+        revoked: false,
+        now: systemClock(),
+        profile: TESTNET_DEMO_PROFILE,
+      })
+    const amountsAllow = check('not_read')
+    const allowed =
+      amountsAllow.result === 'approved' && !ask.approvedByPerson && asksAPerson(mandate.message)
+        ? check(
+            await sameItem.read({ supplier: ask.supplier, terms, commitmentId: excluding ?? null }),
+          )
+        : amountsAllow
     const needsPerson = allowed.result === 'needs_human' && ask.forPerson
     if (allowed.result !== 'approved' && !needsPerson) {
       // Only the open reserves come from the lock, which Avow's check reads too.
@@ -1690,6 +1705,8 @@ function booker(m: {
           token,
           openReserves,
           committedInPeriod,
+          // A bid books nothing, and Avow reads the same item when it awards and approves.
+          sameItem: 'not_read',
           revoked: false,
           now: systemClock(),
           profile: TESTNET_DEMO_PROFILE,
@@ -1731,6 +1748,7 @@ function booker(m: {
     async confirmBooking(requestId: string): Promise<SandboxCommitment> {
       const { request } = await readOwnRequest(asking, requestId)
       const h = await current(true)
+      sameItem.decided()
       if (!bookingRequestCovers(request, h.hash, systemClock())) {
         throw new BookingNotCovered(
           request.kind !== 'booking'
@@ -1839,7 +1857,7 @@ function booker(m: {
       { requestId: asked.request.id, prepared },
       systemClock(),
     )
-    return new AwaitingAdministrator(asked)
+    return new AwaitingAdministrator(sameItem.explained(asked))
   }
 
   async function bookOn(
@@ -1861,7 +1879,7 @@ function booker(m: {
       const { mandate, hash: mandateHash } = h
       const before = await limitsNow(
         h,
-        gpuAsk(h, supplierId, terms),
+        { ...gpuAsk(h, supplierId, terms), approvedByPerson: approved !== undefined },
         approved?.prepared.agreement.message.commitmentId,
       )
       const leftBefore = before.amounts.left
@@ -1909,6 +1927,7 @@ function booker(m: {
         token,
         profile: TESTNET_DEMO_PROFILE,
         avow: watched,
+        sameItem: (request) => sameItem.read(request),
         committedInPeriod: async (_period, excluding) =>
           (await countedBeforeAvow(h, excluding)).committed,
         send: async (calls) => {
@@ -1959,6 +1978,18 @@ function booker(m: {
           })
           if (ready.ok && ready.needsPerson) throw await awaitAdministrator(ready.prepared)
           booked = ready.ok ? await commit(ready.prepared) : ready
+          // Avow can be the first to say a person decides, for the same item bought a moment ago.
+          const theirs = !booked.ok && booked.reason === 'approval.human_required'
+          if (ready.ok && theirs && asksAPerson(mandate.message)) {
+            // Its purchase just ended with nothing reserved, so they're asked about one of its own.
+            const again = await agent.prepare({
+              supplier: connection,
+              terms,
+              category: COMPUTE_CATEGORY,
+            })
+            if (again.ok) throw await awaitAdministrator(again.prepared)
+            booked = again
+          }
         }
       } catch (error) {
         if (error instanceof AwaitingAdministrator) throw error

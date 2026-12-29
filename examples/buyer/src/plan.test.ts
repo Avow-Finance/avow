@@ -68,6 +68,7 @@ describe("the quickstart's booking and mandate", () => {
         token: TOKEN,
         openReserves: 0n,
         committedInPeriod: 0n,
+        sameItem: 'not_read',
         beganAsBudget: false,
         revoked: false,
         now: NOW,

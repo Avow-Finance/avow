@@ -28,6 +28,7 @@ function input(
     token: TOKEN,
     openReserves: 0n,
     committedInPeriod: 0n,
+    sameItem: 'not_read' as const,
     beganAsBudget: false,
     revoked: false,
     now: NOW,

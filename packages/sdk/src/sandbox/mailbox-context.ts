@@ -48,6 +48,7 @@ import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { fundFees } from './fees.js'
 import { saysRevoked } from './key-standing.js'
 import { actingMandates } from './mandates.js'
+import { type SameItemReader, sameItemReader } from './same-item.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from './store.js'
 import { loadSupplierItem, type SupplierItem } from './supplier-key.js'
@@ -108,6 +109,8 @@ export interface MailboxContext {
    * the administrator can be asked about exactly that booking.
    */
   prepareQuote(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<PrepareResult>
+  /** Whether the same item asks a person about a booking, as Avow answers, and why. */
+  sameItem: SameItemReader
   /** Reads the mandates the agent acts under now, from Avow and the chain. Nothing keeps them. */
   acting(): Promise<MandateChain>
   /**
@@ -223,6 +226,14 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       enrolled: item,
     })
 
+  const sameItem = sameItemReader({
+    apiUrl: deployment.apiUrl,
+    agentKey,
+    domain,
+    send,
+    now: systemClock,
+  })
+
   async function commit(
     quote: SignedQuote,
     mandates: Promise<MandateChain> = acting(),
@@ -286,6 +297,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
         return { transactionHash: receipt.transactionHash, blockNumber: receipt.blockNumber }
       },
       dependencies: { readers: lockReaders },
+      sameItem: (request) => sameItem.read(request),
       committedInPeriod: async (_period, excluding) => {
         const counting = {
           apiUrl: deployment.apiUrl,
@@ -421,6 +433,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
 
   return {
     send,
+    sameItem,
     agentKey,
     store,
     item,
