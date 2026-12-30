@@ -81,12 +81,12 @@ export function fileStore(
         return held !== null && holderEnded(held, lock.facts ?? machineFacts())
       },
     },
-    // Another process sending an order from the folder holds it for a moment, so this one waits.
-    async hold() {
-      const taken = await waitForLock(dir, BUYING_LOCK, lock)
+    // Another process at the same work in the folder holds it for a moment, so this one waits.
+    async hold(name) {
+      const taken = await waitForLock(dir, name === 'buying' ? BUYING_LOCK : `${name}.lock`, lock)
       if (!taken.ok) {
         throw new Error(
-          `Another process is sending an order from ${dir}. ${taken.why} Once you're sure none is, remove ${taken.file}.`,
+          `Another process is ${name === 'buying' ? 'sending' : 'funding'} an order from ${dir}. ${taken.why} Once you're sure none is, remove ${taken.file}.`,
         )
       }
       keepOutOfGit(dir)
