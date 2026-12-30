@@ -48,7 +48,7 @@ The same item means the same seller and the same item name, whatever its spacing
 
 The mandate's limit over a period is what caps those, so set one beside a price to ask above. A booking that relies on another commitment is never put to a person, so one of those the rules ask about is refused.
 
-An agent on 0.20 or 0.21 doesn't read this. Its own check passes, Avow refuses the reserve with `approval.human_required`, and the order ends with nothing reserved and nobody asked. Ordering again gets the same answer until the rule no longer asks. Update the agent to 0.22.0 or later, which asks its person. A deployment holds the rules once it serves the route. Testnet doesn't yet.
+An agent on 0.20 or 0.21 doesn't read this. Its own check passes, Avow refuses the reserve with `approval.human_required`, and the order ends with nothing reserved and nobody asked. Ordering again gets the same answer until the rule no longer asks. Update the agent to 0.22.0 or later, which asks its person. A deployment holds the rules once it serves the route, as testnet does.
 
 Leave room for the question to reach a person. With \$400 as `priceCapPerCommitment` too, a dearer booking is refused and nobody is asked. With \$400 as `capPerCommitment`, so is one whose supplier holds the whole price. A setup refuses a price to ask above that is as high as its price limit or its limit over a period, since it could never ask, and `neverAsksProblem` says why in a sentence a page can show.
 

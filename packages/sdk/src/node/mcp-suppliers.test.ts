@@ -145,9 +145,16 @@ describe('a GPU booking that names no supplier when the mandate allows several',
         id: supplier.id,
         name: DEMO_SUPPLIER_NAME,
         testBusiness: true,
+        label: 'test business',
         url: supplier.url,
       },
-      { id: other.id, name: null, testBusiness: false, url: other.url },
+      {
+        id: other.id,
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: other.url,
+      },
     ])
     const startAt = new Date(Date.now() + 86_400_000).toISOString().replace('Z', '+00:00')
     const outside = await agent.call('book', {
@@ -189,15 +196,96 @@ describe('authority for a buyer whose mandate names sandbox businesses by id', (
     expect(answer.text).toContain(BUSINESS_NAME_WORDS)
     expect(answer.text).not.toMatch(/\bverified\b/)
     expect(answer.structured.suppliers).toEqual([
-      { id: SELLER, name: 'Test Seller One (test business)', testBusiness: true, url: null },
+      {
+        id: SELLER,
+        name: 'Test Seller One (test business)',
+        testBusiness: true,
+        label: 'test business',
+        url: null,
+      },
       {
         id: tinderbrook.businessId,
         name: 'Tinderbrook Compute (test business)',
         testBusiness: true,
+        label: 'test business',
         url: null,
       },
-      { id: 'sandbox-elsewhere', name: null, testBusiness: false, url: null },
+      {
+        id: 'sandbox-elsewhere',
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: null,
+      },
     ])
+  })
+
+  it('names a supplier that is no test seller by the name Avow serves, as not verified', async () => {
+    const named = [SELLER, 'sandbox-hillside', 'sandbox-nameless', 'sandbox-swapped']
+    const made = await folderWithAgent('sandbox-buyer', {
+      suppliers: named,
+      categories: ['service'],
+    })
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-suppliers-'))
+    const text = await made.store.read('agent')
+    if (text !== null) await fileStore(join(dir, SANDBOX_DIR)).write('agent', text)
+    const base = avow(sellers)
+    const asked: string[] = []
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname
+      if (path.startsWith('/v1/sandbox/suppliers/')) asked.push(path)
+      const profile = { account: LOCK, payee: LOCK, signingKey: LOCK }
+      if (path === SANDBOX_PATHS.supplier('sandbox-hillside')) {
+        const name = 'Hillside GPU (test business)'
+        return json({ businessId: 'sandbox-hillside', ...profile, name })
+      }
+      if (path === SANDBOX_PATHS.supplier('sandbox-nameless')) {
+        return json({ businessId: 'sandbox-nameless', ...profile, nameHeldBack: true })
+      }
+      // An answer about another business names nobody here.
+      if (path === SANDBOX_PATHS.supplier('sandbox-swapped')) {
+        return json({ businessId: 'sandbox-hillside', ...profile, name: 'Someone else' })
+      }
+      return base.fetch(input, init)
+    }) as typeof globalThis.fetch
+    const answer = await mcpAgent(dir, { fetch }).call('authority', {})
+    // The name is the business's own words, so the label after the quotes is what says what it is.
+    expect(answer.text).toContain(
+      `"Test Seller One" (test business, ${SELLER}), "Hillside GPU (test business)" (sandbox business, not verified, sandbox-hillside), sandbox business sandbox-nameless and sandbox business sandbox-swapped.`,
+    )
+    expect(answer.text.split(BUSINESS_NAME_WORDS)).toHaveLength(2)
+    expect(answer.structured.suppliers).toEqual([
+      {
+        id: SELLER,
+        name: 'Test Seller One (test business)',
+        testBusiness: true,
+        label: 'test business',
+        url: null,
+      },
+      {
+        id: 'sandbox-hillside',
+        name: 'Hillside GPU (test business)',
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: null,
+      },
+      {
+        id: 'sandbox-nameless',
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: null,
+      },
+      {
+        id: 'sandbox-swapped',
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: null,
+      },
+    ])
+    // A test seller goes by the sandbox's own list, so nothing asks for its name.
+    expect(asked).not.toContain(SANDBOX_PATHS.supplier(SELLER))
   })
 
   it('names them by id, and says so, when the list of test sellers can not be read', async () => {
@@ -217,7 +305,13 @@ describe('authority for a buyer whose mandate names sandbox businesses by id', (
     )
     expect(answer.text).toContain(TEST_SELLERS_UNREAD)
     expect(answer.structured.suppliers).toEqual([
-      { id: SELLER, name: null, testBusiness: false, url: null },
+      {
+        id: SELLER,
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified, and it may be a test business',
+        url: null,
+      },
     ])
   })
 })

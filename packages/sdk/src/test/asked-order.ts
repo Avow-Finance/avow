@@ -160,6 +160,8 @@ export async function askingFolder(
     tampers: false,
     holds: true,
     answersOrders: false,
+    /** Whether the seller has accepted a reported reserve by now. */
+    accepts: () => true,
     soldOut: false,
     /** How Avow shows the seller a withdrawn thread: as it is, still open, or as another buyer's. */
     threadShown: 'withdrawn' as 'withdrawn' | 'open' | 'strangers',
@@ -177,6 +179,8 @@ export async function askingFolder(
     reportsLate: false,
     /** Whether Avow finds a reserve on the lock to take a report of. */
     finds: true,
+    /** Whether Avow's node hasn't seen a reserve that landed yet, so its report is asked again. */
+    lags: false,
     /** What Avow answers about the same item, or undefined where it serves no such route. */
     sameItem: undefined as SameItemAsk | null | undefined,
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
@@ -186,7 +190,11 @@ export async function askingFolder(
   let quote: unknown = null
   let status = 'requested'
   let asked: Record<string, unknown> | null = null
-  const order = () => ({
+  const order = () => {
+    if (status === 'reserved' && sellerAct.accepts()) status = 'accepted'
+    return shownOrder()
+  }
+  const shownOrder = () => ({
     ...request,
     buyer: {
       businessId: BUYER,
@@ -209,12 +217,10 @@ export async function askingFolder(
           },
         }
       : {}),
-    ...(status === 'accepted'
-      ? {
-          reserve: { fundedIn: null, amount: String(dollars(50)), acceptBy: '1900000000' },
-          acceptedIn: zeroHash.replace('00', 'bb'),
-        }
+    ...(status === 'reserved' || status === 'accepted'
+      ? { reserve: { fundedIn: null, amount: String(dollars(50)), acceptBy: '1900000000' } }
       : {}),
+    ...(status === 'accepted' ? { acceptedIn: zeroHash.replace('00', 'bb') } : {}),
   })
   const sellersMandate = opens ? await bargainingMandate(seller) : null
   const mailbox = threadMailbox(BUYER, {
@@ -350,13 +356,16 @@ export async function askingFolder(
       seen.reports++
       seen.reportedIn = body.fundedIn
       if (!avow.finds) return json({ error: { reason: 'order.unknown', message: 'None' } }, 404)
+      if (avow.lags) {
+        return json({ error: { reason: 'chain.reserve_missing', message: 'Not yet' } }, 409)
+      }
       if (avow.reportsLate) {
         return json(
           { error: { reason: 'authorization.accept_by_passed', message: 'Too late' } },
           409,
         )
       }
-      status = 'accepted'
+      status = 'reserved'
       return json(order())
     }
     if (path === SANDBOX_PATHS.approvalRequests) {

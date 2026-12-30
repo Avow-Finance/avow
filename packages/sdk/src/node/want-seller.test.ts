@@ -44,7 +44,8 @@ vi.mock('../sandbox/mailbox-context.js', async (original) => {
     ...real,
     mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => ({
       ...(await real.mailboxContext(o)),
-      held: async () => null,
+      // The lock holds the reserve from the moment it's funded, whatever Avow has heard.
+      held: async () => (commits.mock.calls.length > 0 ? { state: 'reserved' } : null),
       commit: commits,
       signsOnly: async () => false,
       supplierProfile: async (businessId: string) => ({ businessId }),
@@ -94,7 +95,20 @@ const ACCEPT_AT = 1_801_000n
  * A connected buyer's MCP server over Avow's directory and mailbox, with a seller that answers by
  * the SDK's bargaining rule under a mandate holding `FLOOR`. Every price it moves is the rule's.
  */
-async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] }) {
+async function market(o: {
+  listed: ServiceOfferVersion[]
+  suppliers: string[]
+  /** How long after its reserve is reported the seller accepts, in milliseconds. At once left out. */
+  acceptsAfter?: number
+  /** Refuses every read of the thread once its reserve is reported. */
+  unreadAfterReserve?: boolean
+  /** How Avow answers the report that the reserve landed, when it doesn't take it. */
+  report?: 'order.unknown' | 'chain.reserve_missing'
+  /** How long the want waits on the bargain with nothing reserved, in milliseconds. */
+  bargainWait?: number
+  /** How long the want waits for the acceptance, in milliseconds. */
+  acceptanceWait?: number
+}) {
   const dir = mkdtempSync(join(tmpdir(), 'avow-want-seller-'))
   const buyer = await folderWithAgent(BUYER, {
     suppliers: o.suppliers,
@@ -108,7 +122,11 @@ async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] })
     suppliers: [PRACTICE],
     categories: [SERVICE_CATEGORY],
   })
-  const mailbox = threadMailbox(BUYER)
+  let reservedAt: number | null = null
+  const mailbox = threadMailbox(BUYER, undefined, () => {
+    reservedAt ??= Date.now()
+    return Date.now() - reservedAt >= (o.acceptsAfter ?? 0)
+  })
   const sent: string[] = []
   /** How many reads of the accepted thread were kept waiting, which is the first alone. */
   let held = 0
@@ -142,6 +160,12 @@ async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] })
     }
     if (path === SANDBOX_PATHS.serviceOrders || path === SANDBOX_PATHS.threadOrders) {
       sent.push(String(body.offer?.supplier ?? body.base?.supplier))
+    }
+    if (o.report && path.endsWith('/reserved')) {
+      return json({ error: { reason: o.report, message: 'Not taken' } }, 409)
+    }
+    if (o.unreadAfterReserve && mailbox.order()?.status === 'reserved') {
+      return json({ error: { reason: 'request.invalid', message: 'Unread' } }, 400)
     }
     if (mailbox.order()?.status === 'accepted' && held === 0) {
       held += 1
@@ -183,7 +207,13 @@ async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] })
     else if (picked.move === 'counter') await selling.counterOffer(order.orderId, picked.change)
     else await selling.declineThread(order.orderId, { reason: picked.reason })
   }
-  const agent = mcpAgent(dir, { fetch, pollEvery: 5, orderWait: 400 })
+  const agent = mcpAgent(dir, {
+    fetch,
+    pollEvery: 5,
+    orderWait: 400,
+    ...(o.bargainWait === undefined ? {} : { wantBargainWait: o.bargainWait }),
+    ...(o.acceptanceWait === undefined ? {} : { wantAcceptanceWait: o.acceptanceWait }),
+  })
   const want = async (args: Record<string, unknown> = {}) => {
     let done = false
     const answering = (async () => {
@@ -207,7 +237,8 @@ async function market(o: { listed: ServiceOfferVersion[]; suppliers: string[] })
       await answering
     }
   }
-  return { want, held: () => held, searches: () => searches, sent, mailbox }
+  const negotiate = (order: unknown) => agent.call('negotiate', { order })
+  return { want, negotiate, held: () => held, searches: () => searches, sent, mailbox }
 }
 
 beforeEach(() => {
@@ -233,9 +264,9 @@ describe('one sentence that names its seller', () => {
     expect(agreed).toBeGreaterThanOrEqual((Number(ACCEPT_AT) * 192) / 1_000_000)
     expect(agreed).toBeLessThanOrEqual(350)
     expect(told.text).toMatch(/Agreed at \$[\d.]+, within your \$350 budget\./)
-    // The first read after the reserve is slow, so the want stops waiting before the run ends. The
-    // answer still says the reserve landed and gives the receipt.
+    // The first read after the reserve is slow, and the want waits for the acceptance it shows.
     expect(m.held()).toBe(1)
+    expect(told.structured).toMatchObject({ acceptance: 'accepted' })
     // It reads as a chat's few lines, with the bargained price beside the listed one.
     expect(told.text).toContain('**Booked with sandbox business "Practice GPU Co"')
     expect(told.text).toMatch(/, \$[\d.]+, down from \$422\.40\. Delivery is by /)
@@ -264,6 +295,75 @@ describe('one sentence that names its seller', () => {
     expect(offers?.length).toBeGreaterThan(0)
     for (const offer of offers ?? []) expect(offer).toBeLessThan(1_820_000n)
   })
+
+  const one = { listed: [h100(PRACTICE, 2.2)], suppliers: [PRACTICE] }
+
+  it('waits for a slow seller to accept, and says booked only then', async () => {
+    const m = await market({ ...one, acceptsAfter: 1_200 })
+    const told = await m.want()
+    expect(m.mailbox.order()?.status).toBe('accepted')
+    expect(told.text).toContain('**Booked with sandbox business "Practice GPU Co"')
+    expect(told.text).not.toContain('Not booked yet')
+    expect(told.structured).toMatchObject({ acceptance: 'accepted' })
+    expect(commits).toHaveBeenCalledTimes(1)
+  })
+
+  it('says a silent seller is awaited once the wait is over, with the receipt, and buys once', async () => {
+    const m = await market({ ...one, acceptsAfter: 600_000, acceptanceWait: 500 })
+    const started = Date.now()
+    const told = await m.want()
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(told.isError, told.text).toBe(false)
+    expect(told.text).toContain('**Not booked yet.**')
+    expect(told.text).not.toContain('Booked with')
+    expect(told.text).toMatch(/\[Receipt\]\(https:\S+#receipt=/)
+    expect(told.text).toMatch(/Call negotiate with order \S+ to hear whether the seller accepted/)
+    expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+    expect(told.structured.receipt).toMatch(/#receipt=/)
+    // The same want again finds that purchase, and reserves nothing more.
+    const again = await m.want()
+    expect(again.text).not.toContain('Booked with')
+    expect(m.sent).toEqual([PRACTICE])
+    expect(commits).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the receipt and says the seller is awaited when the acceptance cannot be read', async () => {
+    const m = await market({ ...one, acceptsAfter: 600_000, unreadAfterReserve: true })
+    const told = await m.want()
+    expect(told.isError, told.text).toBe(false)
+    expect(told.text).toContain('**Not booked yet.**')
+    expect(told.structured).toMatchObject({ acceptance: 'awaited' })
+    expect(told.structured.receipt).toMatch(/#receipt=/)
+    expect(commits).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['refuses the report of', 'order.unknown' as const, {}],
+    ["hasn't found", 'chain.reserve_missing' as const, { bargainWait: 2_500, acceptanceWait: 500 }],
+  ])(
+    'gives the amount, the seller and the receipt when Avow %s a landed reserve',
+    async (_, report, waits) => {
+      const m = await market({ ...one, report, ...waits })
+      const told = await m.want()
+      expect(m.mailbox.order()?.status).toBe('agreed')
+      const chain = (told: Awaited<ReturnType<typeof m.want>>) => {
+        expect(told.isError, told.text).toBe(false)
+        expect(told.text).toMatch(
+          /\*\*Not booked yet\.\*\* \$[\d.]+ is held with sandbox business "?(?:Practice GPU Co|sandbox-practice)/,
+        )
+        expect(told.text).toMatch(/\[Receipt\]\(https:\S+#receipt=/)
+        expect(told.text).toMatch(/Call negotiate with order [0-9a-f]{32} /)
+        expect(told.text).not.toMatch(/Booked with|funds agreed terms/)
+      }
+      chain(told)
+      expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+      expect(told.structured.reserved).toBeGreaterThan(0)
+      expect(told.structured.receipt).toMatch(/#receipt=/)
+      // Reading on says the same, and reserves nothing more.
+      chain(await m.negotiate(told.structured.order))
+      expect(commits).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('shows a buyer that bargains to the end the price the seller takes, and not its lowest', async () => {
     const m = await market({ listed: [h100(PRACTICE, 2.2)], suppliers: [PRACTICE] })

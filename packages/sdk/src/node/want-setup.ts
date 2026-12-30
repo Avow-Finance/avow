@@ -996,6 +996,8 @@ export function wantSetupTool(o: {
     claim?: (as: TakenAs) => OrderClaim,
     /** The setup that already holds what was asked, for a want kept from one. */
     setup?: string,
+    /** When the tool call started, in milliseconds since 1970, so its wait counts too. */
+    since?: number,
   ) => Promise<ToolAnswer>
   /**
    * Orders and funds the one booking the setup approved, with the approval the setup page signed,
@@ -1042,6 +1044,7 @@ export function wantSetupTool(o: {
     pending: PendingWant,
     businessId: string,
     intent: NamedIntent,
+    since: number,
   ): Promise<ToolAnswer> {
     const { want, booked } = pending
     let moved = pending.moved === true
@@ -1056,7 +1059,7 @@ export function wantSetupTool(o: {
       } else {
         const claim = (as: TakenAs) => wantClaim(store, pending, as)
         const setup = setupOfWant({ ...pending, moved })
-        told = await o.book(want, undefined, intent, claim, setup)
+        told = await o.book(want, undefined, intent, claim, setup, since)
       }
     } catch (error) {
       // It was bought already, which the answer says with its receipt.
@@ -1096,6 +1099,7 @@ export function wantSetupTool(o: {
     waitMs: number,
     intent: NamedIntent,
   ): Promise<ToolAnswer> {
+    const since = Date.now()
     const now = await setup.standing(waitMs)
     const s = now.state
     if (!(await isOwn(pending, now))) {
@@ -1104,7 +1108,7 @@ export function wantSetupTool(o: {
       if (s.at === 'connected') await letWantGo(store, pending)
       return otherSetupAnswer(s, pending)
     }
-    if (s.at === 'connected') return bookKept(pending, s.businessId, intent)
+    if (s.at === 'connected') return bookKept(pending, s.businessId, intent, since)
     const told = standingAnswer(s, pending, now.request)
     if (told.structured.status !== 'setup_ended') return told
     // The setup read as over may be the one before this want's, whose own is still on its way, or

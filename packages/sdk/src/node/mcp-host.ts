@@ -73,6 +73,8 @@ export interface McpAgentOptions {
   orderWait?: number
   /** How long `want` waits on a bargain before it answers, in milliseconds. */
   wantBargainWait?: number
+  /** How long `want` waits for the seller's acceptance once a bargain is funded, in milliseconds. */
+  wantAcceptanceWait?: number
   /** Unix seconds, for the pending bookings' clock. */
   now?: () => bigint
   /**

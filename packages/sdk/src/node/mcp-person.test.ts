@@ -14,6 +14,7 @@ import {
 import { recoverAddress } from 'viem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
+import { json } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, quotedOrder, REQUEST, SELLER } from '../test/asked-order.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { sandboxBusiness } from './business-words.js'
@@ -65,6 +66,20 @@ const { mcpAgent } = await import('./mcp.js')
 const { agentRequest } = await import('../sandbox/agent.js')
 const { wantOutcomeLines } = await import('./want.js')
 
+/**
+ * The longest a test waits for a step, in milliseconds. Each wait ends the moment its step comes, so
+ * this only says when a step that never comes has failed, however busy the machine is.
+ */
+const STEP_WAIT = 30_000
+vi.setConfig({ testTimeout: 2 * STEP_WAIT })
+
+/** How long a call waits where a test asks again before anyone decided, which waits all of it. */
+const ASKED_AGAIN_WAIT = 500
+
+/** Waits until the server has taken a step, which it does by itself. */
+const step = (taken: () => void | Promise<void>) =>
+  vi.waitFor(taken, { timeout: STEP_WAIT, interval: 10 })
+
 /** The server on a folder that holds the agent and its quoted order. */
 async function serverAsking() {
   const w = await quotedOrder(chain)
@@ -75,7 +90,7 @@ async function serverAsking() {
     if (text !== null) await store.write(item, text)
   }
   const start = (more: { zone?: () => string | null; fetch?: typeof fetch } = {}) =>
-    mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: 5_000, ...more })
+    mcpAgent(dir, { fetch: w.fetch, pollEvery: 1, orderWait: STEP_WAIT, ...more })
   return { ...w, files: store, start, server: start() }
 }
 
@@ -104,7 +119,7 @@ describe('an order a person decides, through the MCP server', () => {
 
     w.decide('approved')
     // No tool confirms it. The server funds what they approved, and the next read says so.
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     const after = await w.server.call('order', { order: w.orderId })
     expect(after.structured).toMatchObject({
       ended: 'accepted',
@@ -143,7 +158,7 @@ describe('an order a person decides, through the MCP server', () => {
     const w = await serverAsking()
     await w.server.call('order', { order: w.orderId })
     w.decide('approved')
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     expect((await w.server.call('order', { order: w.orderId })).text).toContain('**Booked with ')
     // The seller's folder, and one of the buyer's that never sent the order.
     for (const from of [w.sellerStore, w.store]) {
@@ -282,7 +297,7 @@ describe('an order a person decides, through the MCP server', () => {
     const w = await serverAsking()
     await w.server.call('order', { order: w.orderId })
     w.decide('approved')
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     await w.server.call('order', { order: w.orderId })
     chain.onLock = { state: 'accepted' }
     // A server that starts now knows of the order only from the folder.
@@ -298,7 +313,7 @@ describe('an order a person decides, through the MCP server', () => {
     const w = await serverAsking()
     await w.server.call('order', { order: w.orderId })
     w.decide('approved')
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     await w.server.call('order', { order: w.orderId })
     await w.files.write('intents', '{}')
     const later = await w.start().call('confirm_booking', { request: REQUEST })
@@ -319,7 +334,7 @@ describe('a want a person decides while its seller holds the price', () => {
   }
 
   /** The server on a folder that holds the agent, with a seller that answers. */
-  async function serverWanting(opens = false, orderWait = 1_000) {
+  async function serverWanting(opens = false, orderWait = STEP_WAIT) {
     const w = await askingFolder(chain, undefined, 'above', opens)
     w.seller.answersOrders = true
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-held-'))
@@ -332,7 +347,7 @@ describe('a want a person decides while its seller holds the price', () => {
   }
 
   it('answers with the link at once, orders nothing, then books by itself', async () => {
-    const w = await serverWanting()
+    const w = await serverWanting(false, ASKED_AGAIN_WAIT)
     const told = await w.server.call('want', WANT)
     expect(told.isError, told.text).toBe(false)
     expect(told.text).toContain(
@@ -349,11 +364,108 @@ describe('a want a person decides while its seller holds the price', () => {
     expect(again.structured).toMatchObject({ approval: { request: REQUEST } })
     expect(w.seen.holds).toHaveLength(1)
     w.decide('approved')
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
-    const after = await w.server.call('confirm_booking', { request: REQUEST })
-    expect(after.structured).toMatchObject({ ended: 'accepted' })
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(async () => {
+      const after = await w.server.call('confirm_booking', { request: REQUEST })
+      expect(after.structured).toMatchObject({ ended: 'accepted' })
+    })
     expect(w.seen.asks).toHaveLength(1)
     expect(w.seen.orders).toHaveLength(1)
+  })
+
+  /** A listed price inside the agent's limits, which no person decides. */
+  async function listedWant(
+    accepts: () => boolean,
+    orderWait: number,
+    report: Partial<{ finds: boolean; lags: boolean }> = {},
+  ) {
+    const w = await askingFolder(chain, undefined, 'never')
+    w.seller.answersOrders = true
+    w.seller.accepts = accepts
+    Object.assign(w.avow, report)
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-listed-'))
+    const agent = await w.store.read('agent')
+    if (agent === null) throw new Error('no agent')
+    await fileStore(join(dir, SANDBOX_DIR)).write('agent', agent)
+    const told = await mcpAgent(dir, { fetch: w.fetch, pollEvery: 5, orderWait }).call('want', WANT)
+    return { ...w, told }
+  }
+
+  it('waits for a slow seller at a listed price too, and says booked once it accepted', async () => {
+    let reported: number | null = null
+    const { told, seen } = await listedWant(() => {
+      reported ??= Date.now()
+      return Date.now() - reported > 1_000
+    }, 20_000)
+    expect(told.text).toContain('Booked with')
+    expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
+    expect(seen.reserves).toHaveLength(1)
+  })
+
+  it.each([
+    ['refuses the report of', { finds: false }],
+    ["hasn't found", { lags: true }],
+  ])(
+    'gives the amount and the receipt at a listed price when Avow %s a landed reserve',
+    async (_, report) => {
+      const { told, seen } = await listedWant(() => false, 2_000, report)
+      expect(told.isError, told.text).toBe(false)
+      expect(told.text).toMatch(/\*\*Not booked yet\.\*\* \$50 is held with sandbox business/)
+      expect(told.text).toMatch(/\[Receipt\]\(https:\S+#receipt=/)
+      expect(told.text).toMatch(/Call order with order [0-9a-f]{32} to hear/)
+      expect(told.structured).toMatchObject({ acceptance: 'awaited', reserved: 50 })
+      expect(seen.reserves).toHaveLength(1)
+    },
+  )
+
+  it.each([0, 500])(
+    'keeps the receipt when a read fails once the seller accepted after %i ms',
+    async (after) => {
+      const w = await askingFolder(chain, undefined, 'never')
+      w.seller.answersOrders = true
+      let reported: number | null = null
+      w.seller.accepts = () => {
+        reported ??= Date.now()
+        return Date.now() - reported >= after
+      }
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-listed-'))
+      await fileStore(join(dir, SANDBOX_DIR)).write(
+        'agent',
+        (await w.store.read('agent')) as string,
+      )
+      // Once one answer showed the acceptance, Avow refuses every read of the order.
+      let accepted = false
+      const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname
+        if (accepted && path.startsWith(`${SANDBOX_PATHS.serviceOrders}/`)) {
+          return json({ error: { reason: 'request.rate_limited', message: 'Too many' } }, 429)
+        }
+        const answer = await w.fetch(input, init)
+        if (path.startsWith(`${SANDBOX_PATHS.serviceOrders}/`)) {
+          accepted = ((await answer.clone().json()) as { status: string }).status === 'accepted'
+        }
+        return answer
+      }) as typeof globalThis.fetch
+      const told = await mcpAgent(dir, { fetch, pollEvery: 5, orderWait: 20_000 }).call(
+        'want',
+        WANT,
+      )
+      expect(accepted).toBe(true)
+      expect(told.isError, told.text).toBe(false)
+      expect(told.text).toContain('Booked with')
+      expect(told.structured).toMatchObject({ acceptance: 'accepted' })
+      expect(told.structured.receipt).toMatch(/#receipt=/)
+      expect(w.seen.reserves).toHaveLength(1)
+    },
+  )
+
+  it('says a silent seller at a listed price is awaited, with the receipt', async () => {
+    const { told, seen } = await listedWant(() => false, 2_000)
+    expect(told.text).toContain('Not booked yet')
+    expect(told.text).not.toContain('Booked with')
+    expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+    expect(told.structured.receipt).toMatch(/#receipt=/)
+    expect(seen.reserves).toHaveLength(1)
   })
 
   it('gives the link for a price it bargained to, says the moves, then books at that price', async () => {
@@ -379,7 +491,7 @@ describe('a want a person decides while its seller holds the price', () => {
     })
     expect(w.seen.orders).toEqual([])
     w.decide('approved')
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     const after = await w.server.call('confirm_booking', { request: REQUEST })
     expect(after.structured).toMatchObject({ ended: 'accepted', price: 88 })
     expect(w.seen.orders).toHaveLength(1)
@@ -495,7 +607,7 @@ describe('a want a person decides while its seller holds the price', () => {
   it('lets a kept want go when the server that bargained for it books it too', async () => {
     const w = await keepingWant(true)
     w.decide('approved')
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     await w.server.call('confirm_booking', { request: REQUEST })
     await w.server.stop()
     await buysNothingLater(w)
@@ -510,7 +622,7 @@ describe('a want a person decides while its seller holds the price', () => {
     w.seller.answersOrders = false
     const cut = w.start()
     void cut.call('confirm_booking', { request: REQUEST })
-    await vi.waitFor(() => expect(w.seen.orders).toHaveLength(1))
+    await step(() => expect(w.seen.orders).toHaveLength(1))
     await cut.stop()
     await savePendingWant(w.files, kept)
     await w.sellerQuotes()
@@ -527,7 +639,7 @@ describe('a want a person decides while its seller holds the price', () => {
     expect(await loadPendingWant(w.files)).toBeNull()
     w.decide('approved')
     // The agent said it books by itself, so no call asks it to.
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     expect(w.seen.orders).toHaveLength(1)
   })
 
@@ -560,7 +672,7 @@ describe('a want a person decides while its seller holds the price', () => {
   })
 
   it('puts a plain order to the person at a held price too, and sends one order', async () => {
-    const w = await serverWanting()
+    const w = await serverWanting(false, ASKED_AGAIN_WAIT)
     const ask = { offer: toWire(w.version), quantity: 2 }
     const told = await w.server.call('order', ask)
     expect(told.isError, told.text).toBe(false)
@@ -576,9 +688,11 @@ describe('a want a person decides while its seller holds the price', () => {
     expect(again.structured).toMatchObject({ approval: { request: REQUEST } })
     expect(w.seen.holds).toHaveLength(1)
     w.decide('approved')
-    await vi.waitFor(() => expect(w.seen.reserves).toHaveLength(1))
-    const after = await w.server.call('confirm_booking', { request: REQUEST })
-    expect(after.structured).toMatchObject({ ended: 'accepted' })
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
+    await step(async () => {
+      const after = await w.server.call('confirm_booking', { request: REQUEST })
+      expect(after.structured).toMatchObject({ ended: 'accepted' })
+    })
     expect(w.seen.asks).toHaveLength(1)
     expect(w.seen.orders).toHaveLength(1)
   })

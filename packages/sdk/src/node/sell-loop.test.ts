@@ -103,7 +103,7 @@ function bargainWorld(o: { counter: bigint | null; standing?: SellerStanding }) 
       return order
     },
     async negotiate(p) {
-      p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN })
+      p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN, order })
       state = 'funded'
       while (stateNow() !== 'accepted') await new Promise((done) => setTimeout(done, 1))
       return { ok: true, order }
@@ -113,7 +113,7 @@ function bargainWorld(o: { counter: bigint | null; standing?: SellerStanding }) 
     },
     withdrawThread: async () => null,
   }
-  return { seller, services, opened }
+  return { seller, services, opened, order }
 }
 
 function deps(
@@ -267,7 +267,7 @@ describe('avow-sandbox sell-loop', () => {
       async buy(p) {
         p.onStep?.({ step: 'ordered', order })
         while (!quoted) await new Promise((done) => setTimeout(done, 1))
-        p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN })
+        p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN, order })
         await new Promise((done) => setTimeout(done, 20))
         return { ok: true, order } as never
       },
@@ -333,7 +333,7 @@ describe('avow-sandbox sell-loop', () => {
       if (order.status === 'open') await sellThread(order, onStep)
     }
     world.services.negotiate = async (p) => {
-      p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN })
+      p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN, order: world.order })
       await new Promise<void>((done) => p.signal?.addEventListener('abort', () => done()))
       throw new Error('This operation was aborted')
     }
@@ -369,7 +369,7 @@ describe('avow-sandbox sell-loop', () => {
           p.onStep?.({ step: 'ordered', order })
           while (!quoted) await new Promise((done) => setTimeout(done, 1))
           p.onStep?.({ step: 'quoted', order })
-          if (funded) p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN })
+          if (funded) p.onStep?.({ step: 'reserved', fundedIn: FUNDED_IN, order })
           await new Promise<void>((done) => p.signal?.addEventListener('abort', () => done()))
           throw new Error('This operation was aborted')
         },
