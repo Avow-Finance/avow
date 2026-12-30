@@ -151,8 +151,8 @@ export function wantBooking(o: {
   ) => Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
   /** Where an order stands, with a reserve the lock took even while Avow doesn't show it. */
   standing: (mine: SandboxServices, orderId: string) => Promise<ServiceOrder>
-  /** Carries an order on as the `order` tool does. */
-  order: (args: { order: string }) => Promise<ToolAnswer>
+  /** Carries an order on as the `order` tool does. `onRead` hears the order it answered from. */
+  order: (args: { order: string }, onRead?: (order: ServiceOrder) => void) => Promise<ToolAnswer>
   /** Asks a person to decide a booking while its seller holds the price, or null when none is held. */
   buyHeld: ReturnType<typeof heldBookings>['buy']
   /** Follows a booking a bargain just put to a person at the price its seller holds. */
@@ -262,8 +262,13 @@ export function wantBooking(o: {
       }
     }
     // Carried on as `order` carries on any order, which keeps seeing it through while it runs.
-    const carried = await order({ order: sent.orderId })
-    const now = await o.standing(mine, sent.orderId)
+    let seen: ServiceOrder | null = null
+    const carried = await order({ order: sent.orderId }, (order) => {
+      seen = order
+    })
+    // The order it answered from is the one said here, since a read of it again could fail once
+    // the seller accepted, and the receipt with it.
+    const now = (seen as ServiceOrder | null) ?? (await o.standing(mine, sent.orderId))
     trace?.followed({ commitmentId: now.commitmentId })
     const open = now.status === 'requested' || now.status === 'quoted'
     // One moment for the text and the structured answer, so both read the deadline the same way.

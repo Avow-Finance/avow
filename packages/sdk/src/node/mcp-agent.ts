@@ -2082,7 +2082,11 @@ export function mcpAgentOn(host: McpHost) {
     }
   }
 
-  async function order(args: Record<string, unknown>): Promise<ToolAnswer> {
+  /** Answers the `order` tool. `onRead` hears the order the answer was written from. */
+  async function order(
+    args: Record<string, unknown>,
+    onRead?: (order: ServiceOrder) => void,
+  ): Promise<ToolAnswer> {
     if (args.order === undefined && orderNamesConstraints(args)) return tools.quoteOrder(args)
     const mine = await services()
     let orderId = typeof args.order === 'string' ? args.order.trim() : ''
@@ -2158,6 +2162,7 @@ export function mcpAgentOn(host: McpHost) {
     }
     // An order this folder no longer keeps was seen through earlier, and the mailbox still has it.
     const now = outcome ? outcome.order : await standing(mine, orderId)
+    onRead?.(now)
     const link = orderLink(now)
     const open = now.status !== 'accepted' && now.status !== 'expired'
     const asked = outcome ? null : (run?.asked ?? null)

@@ -14,6 +14,7 @@ import {
 import { recoverAddress } from 'viem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
+import { json } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, quotedOrder, REQUEST, SELLER } from '../test/asked-order.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { sandboxBusiness } from './business-words.js'
@@ -398,6 +399,47 @@ describe('a want a person decides while its seller holds the price', () => {
       expect(told.text).toMatch(/Call order with order [0-9a-f]{32} to hear/)
       expect(told.structured).toMatchObject({ acceptance: 'awaited', reserved: 50 })
       expect(seen.reserves).toHaveLength(1)
+    },
+  )
+
+  it.each([0, 500])(
+    'keeps the receipt when a read fails once the seller accepted after %i ms',
+    async (after) => {
+      const w = await askingFolder(chain, undefined, 'never')
+      w.seller.answersOrders = true
+      let reported: number | null = null
+      w.seller.accepts = () => {
+        reported ??= Date.now()
+        return Date.now() - reported >= after
+      }
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-listed-'))
+      await fileStore(join(dir, SANDBOX_DIR)).write(
+        'agent',
+        (await w.store.read('agent')) as string,
+      )
+      // Once one answer showed the acceptance, Avow refuses every read of the order.
+      let accepted = false
+      const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname
+        if (accepted && path.startsWith(`${SANDBOX_PATHS.serviceOrders}/`)) {
+          return json({ error: { reason: 'request.rate_limited', message: 'Too many' } }, 429)
+        }
+        const answer = await w.fetch(input, init)
+        if (path.startsWith(`${SANDBOX_PATHS.serviceOrders}/`)) {
+          accepted = (await answer.clone().json()).status === 'accepted'
+        }
+        return answer
+      }) as typeof globalThis.fetch
+      const told = await mcpAgent(dir, { fetch, pollEvery: 5, orderWait: 20_000 }).call(
+        'want',
+        WANT,
+      )
+      expect(accepted).toBe(true)
+      expect(told.isError, told.text).toBe(false)
+      expect(told.text).toContain('Booked with')
+      expect(told.structured).toMatchObject({ acceptance: 'accepted' })
+      expect(told.structured.receipt).toMatch(/#receipt=/)
+      expect(w.seen.reserves).toHaveLength(1)
     },
   )
 
