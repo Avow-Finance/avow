@@ -2,11 +2,13 @@ import {
   agentProposalJson,
   dollars,
   encodeApiBody,
+  isKeySignature,
   isTrialProposal,
   mandateHash,
   pairingCode,
   SANDBOX_PATHS,
   sandboxBusinessId,
+  setupSigningKeyDigest,
   TRIAL_BUYER_REASONS,
   verifyApiRequest,
 } from '@avow-finance/spec'
@@ -61,7 +63,13 @@ const json = (body: unknown, status = 200) =>
  * supplier. The administrator approves on the ask after `approveAfter` asks, signing the mandate
  * for whatever key the agent asked with, as the console does.
  */
-function sandbox(store: ReturnType<typeof memoryStore>, approveAfter = 1, bindAfter = 1) {
+function sandbox(
+  store: ReturnType<typeof memoryStore>,
+  approveAfter = 1,
+  bindAfter = 1,
+  /** What the deployment's setup choices say, or none for one from before them. */
+  choices: object | null = null,
+) {
   const asks: { body: unknown; signer: string | null }[] = []
   // Asks made before the agent knew its business, with who signed them and under what.
   const openAsks: { body: unknown; signer: string; verifyingContract: string }[] = []
@@ -82,6 +90,7 @@ function sandbox(store: ReturnType<typeof memoryStore>, approveAfter = 1, bindAf
     const url = new URL(String(input))
     const path = url.pathname
     if (path === '/config.json') return json(wire(deployment))
+    if (path === SANDBOX_PATHS.setupChoices && choices) return json(choices)
     if (url.origin === new URL(supplier.url).origin && path === '/profile') {
       return json({
         businessId: supplier.id,
@@ -741,5 +750,84 @@ describe('the approval link', () => {
     const id = 'ab'.repeat(16)
     expect(approvalRequestLink(id)).toBe(`https://testnet.avow.finance/#sign-${id}`)
     expect(() => approvalRequestLink('../agents')).toThrow(RangeError)
+  })
+})
+
+describe('an agent that only sells', () => {
+  const selling = {
+    buyer: null,
+    seller: {
+      currency: 'USD' as const,
+      limits: [
+        {
+          category: 'service' as const,
+          item: 'Test H100 hour',
+          minUnitPrice: dollars(2),
+          maxUnitsPerOrder: 8,
+          maxUnitsPerDay: 20,
+        },
+      ],
+      maxOrderValue: dollars(100),
+      maxOutstanding: dollars(200),
+      maxDeliveryHorizon: 86_400n,
+      minLateCancellationBps: 0,
+      minNoShowBps: 0,
+      maxFreeCancelWindow: 0n,
+      buyers: [],
+      excludedBuyers: [],
+      excludedCountries: [],
+      requiresBusinessCheck: false,
+      negotiable: [],
+      approvalRule: { kind: 'never' as const },
+      expiry: 1_900_000_000n,
+    },
+    reasons: { buyer: null, seller: { terms: 'It sells test hours' } },
+  }
+
+  /** What the agent asks with, read off its first ask, before anyone approves it. */
+  async function firstAsk(choices: object | null, businessId?: string) {
+    const store = memoryStore()
+    const at = sandbox(store, 99, 99, choices)
+    const stop = new AbortController()
+    await expect(
+      connectToBusiness({
+        store,
+        fetch: at.fetch,
+        label: 'Shop agent',
+        sell: true,
+        proposal: selling,
+        ...(businessId ? { businessId } : {}),
+        signal: stop.signal,
+        onEvent: (e) => e.type === 'waiting' && stop.abort(new Error('Enough')),
+      }),
+    ).rejects.toThrow('Enough')
+    const kept = JSON.parse((await store.read('request')) ?? '{}')
+    const body = (businessId ? at.asks : at.openAsks)[0]?.body as Record<string, unknown>
+    return { body, agentKey: privateKeyToAccount(kept.agentKey).address }
+  }
+
+  it.each([
+    ['whoever approves', undefined],
+    ['a named business', BUSINESS],
+  ])(
+    'asks %s to sell and buy nothing, with its signing key proving itself',
+    async (_, businessId) => {
+      const { body, agentKey } = await firstAsk({ budget: true, sellerOnly: true }, businessId)
+      expect(body.proposal).toMatchObject({ buyer: null, seller: { currency: 'USD' } })
+      const signingKey = body.signingKey as `0x${string}`
+      const digest = setupSigningKeyDigest(
+        { agentKey, signingKey },
+        { chainId: deployment.chainId, verifyingContract: deployment.factory },
+      )
+      expect(isKeySignature(digest, body.signingKeyProof as `0x${string}`, signingKey)).toBe(true)
+    },
+  )
+
+  it('sends no proof to a deployment that takes no such agent, which would refuse it', async () => {
+    for (const choices of [null, { budget: true }, { budget: true, sellerOnly: false }]) {
+      const { body } = await firstAsk(choices)
+      expect(body).not.toHaveProperty('signingKeyProof')
+      expect(body.proposal).toMatchObject({ buyer: null })
+    }
   })
 })

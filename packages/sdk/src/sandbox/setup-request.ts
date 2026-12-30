@@ -9,7 +9,6 @@ import {
   pairingCode,
   parseApprovalRequest,
   parseSetupCeilings,
-  parseSetupChoices,
   type ReasonCode,
   SANDBOX_PATHS,
   type SandboxDeployment,
@@ -55,13 +54,13 @@ import {
   approvalLink,
   type ConnectEvent,
   openRequestKey,
-  pause,
   pickUpAuthority,
   SANDBOX_CONSOLE_URL,
   waitToBeBound,
 } from './connect.js'
 import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
+import { tryReadSetupChoices } from './setup-choices.js'
 import { setupNameWords, shownSetupName } from './setup-words.js'
 import {
   type AgentItem,
@@ -105,9 +104,9 @@ export const setupLink = (requestId: string, consoleUrl: string = SANDBOX_CONSOL
   `${new URL(consoleUrl).origin}/${setupHash(requestId)}`
 
 /**
- * What an agent proposes. The SDK makes the seller's signing key, so the terms leave it out. Avow
- * takes a setup only with a buyer's mandate for now, so a proposal always carries one, with a
- * seller's beside it when the agent sells.
+ * What an agent proposes. The SDK makes the seller's signing key, so the terms leave it out. It
+ * proposes a buyer's mandate, a seller's or both, and one without a buyer's only where the deployment
+ * takes an agent that only sells.
  */
 export interface SetupProposal {
   /**
@@ -120,7 +119,11 @@ export interface SetupProposal {
   business: SetupDraftBusiness
   /** The name the person sees for the agent, held to `AGENT_LABEL_RULE`. */
   label: string
-  buyer: SetupBuyer
+  /**
+   * The buyer's mandate, or null for an agent that only sells. Only a deployment whose setup choices
+   * say `sellerOnly` takes one without it.
+   */
+  buyer: SetupBuyer | null
   seller: Omit<SellerMandateTerms, 'signingKey'> | null
   /** One line in the agent's own words for each limit it proposes. */
   reasons: SetupTerms['reasons']
@@ -147,6 +150,9 @@ export interface SetupProposal {
    */
   alternatives?: SetupAlternative[]
 }
+
+/** A setup's proposal with a buyer's mandate, as one for a want always has. */
+export type BuyingSetupProposal = SetupProposal & { buyer: SetupBuyer }
 
 /**
  * What became of the link the folder's person was given before, when the agent picks a setup up
@@ -522,36 +528,6 @@ export async function readSetupCeilings(
   }
 }
 
-/** The waits between tries at reading the setup choices, in milliseconds. */
-const CHOICES_RETRY_WAITS = [250, 1000]
-
-/**
- * What the deployment says it takes in a setup, or null when it couldn't be read. A deployment that
- * serves no such answer, as one from before budgets does, takes none, which is `NO_SETUP_CHOICES`.
- * A server error, a limit on reads or no answer says nothing of what Avow takes, so it's tried again
- * and then answered as unread, for the caller to say so.
- */
-async function tryReadSetupChoices(
-  deployment: Pick<SandboxDeployment, 'apiUrl'>,
-  send: typeof fetch,
-): Promise<SetupChoices | null> {
-  for (let tries = 0; ; tries++) {
-    try {
-      const response = await send(`${deployment.apiUrl}${SANDBOX_PATHS.setupChoices}`, {
-        signal: AbortSignal.timeout(5_000),
-      })
-      if (response.ok) return parseSetupChoices(await response.json())
-      const passing = response.status >= 500 || response.status === 429 || response.status === 408
-      if (!passing) return NO_SETUP_CHOICES
-    } catch {
-      // No answer, or one cut short, which another try may get whole.
-    }
-    const wait = CHOICES_RETRY_WAITS[tries]
-    if (wait === undefined) return null
-    await pause(wait)
-  }
-}
-
 /**
  * Which choices a setup's booking may offer on the deployment, as Avow publishes them, or
  * `NO_SETUP_CHOICES` when it publishes none, as a deployment from before budgets does, or the
@@ -893,8 +869,14 @@ export async function setUpAvow(o: SetUpOptions): Promise<AgentItem> {
     const { buyer, seller } = proposal
     // The seller's signing key isn't made yet, and no ceiling reads it.
     const terms = { buyer, seller: seller ? { ...seller, signingKey: zeroAddress } : null }
+    if (!buyer && choices?.sellerOnly !== true) {
+      throw new SetupProposalRefused({
+        code: 'setup.buyer_required',
+        detail: "This deployment takes a setup only with a buyer's mandate",
+      })
+    }
     const problem =
-      askPriceProblem(buyer, choices) ??
+      (buyer && askPriceProblem(buyer, choices)) ??
       setupCeilingProblem(terms, { now, ceilings }) ??
       (proposal.alternatives ?? [])
         .map((a) => setupCeilingProblem({ buyer: a.buyer, seller: null }, { now, ceilings }))

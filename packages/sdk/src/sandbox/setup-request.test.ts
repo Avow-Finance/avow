@@ -144,6 +144,8 @@ function avow(
     businessOptional?: boolean
     /** Whether Avow says its pages show a price to ask above. */
     askAbovePrice?: boolean
+    /** Whether Avow says it takes an agent that only sells. */
+    sellerOnly?: boolean
     /** The option the setup's page asks to refresh, said with every answer. */
     refreshes?: string
   } = {},
@@ -180,12 +182,15 @@ function avow(
     if (path === SANDBOX_PATHS.setupCeilings && o.ceilings) return json(wire(o.ceilings))
     if (
       path === SANDBOX_PATHS.setupChoices &&
-      (o.budgets !== undefined || o.businessOptional !== undefined || o.askAbovePrice !== undefined)
+      [o.budgets, o.businessOptional, o.askAbovePrice, o.sellerOnly].some(
+        (said) => said !== undefined,
+      )
     ) {
       return json({
         budget: o.budgets ?? false,
         ...(o.businessOptional === undefined ? {} : { businessOptional: o.businessOptional }),
         ...(o.askAbovePrice === undefined ? {} : { askAbovePrice: o.askAbovePrice }),
+        ...(o.sellerOnly === undefined ? {} : { sellerOnly: o.sellerOnly }),
       })
     }
     if (path === SANDBOX_PATHS.supplier(BUSINESS)) {
@@ -504,6 +509,46 @@ describe("a setup that leaves out the business's name or country", () => {
     })
     await expect(refused).rejects.toMatchObject({ missing: ['legalName', 'country'] })
     expect(world.asks).toHaveLength(0)
+  })
+})
+
+describe('a setup for an agent that only sells', () => {
+  const selling = () => ({
+    ...proposal,
+    buyer: null,
+    seller: sellerProposed(),
+    reasons: { buyer: null, seller: { terms: 'It sells eval runs' } },
+  })
+
+  it("asks with a seller's mandate and no buyer's where Avow says it takes one", async () => {
+    const world = avow({ sellerOnly: true, activeAfter: 99 })
+    const stop = new AbortController()
+    await expect(
+      setUpAvow({
+        proposal: selling(),
+        store: memoryStore(),
+        fetch: world.fetch,
+        pollEvery: 1,
+        signal: stop.signal,
+        onEvent: (e) => e.type === 'waiting' && stop.abort(new Error('Enough')),
+      }),
+    ).rejects.toThrow('Enough')
+    expect(world.asks[0]?.body).toMatchObject({
+      terms: { buyer: null, seller: { currency: 'USD' } },
+      signingKeyProof: expect.stringMatching(/^0x/),
+    })
+  })
+
+  it('makes no key and sends nothing anywhere else', async () => {
+    for (const says of [{}, { budgets: true }, { sellerOnly: false }]) {
+      const store = memoryStore()
+      const world = avow(says)
+      await expect(
+        setUpAvow({ proposal: selling(), store, fetch: world.fetch, pollEvery: 1 }),
+      ).rejects.toMatchObject({ reason: 'setup.buyer_required' })
+      expect(world.asks).toHaveLength(0)
+      expect(await savedSetup(store)).toBeNull()
+    }
   })
 })
 

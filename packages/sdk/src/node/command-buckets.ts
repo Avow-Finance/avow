@@ -114,6 +114,21 @@ export function onlyReads(args: readonly string[]): boolean {
   return false
 }
 
+/** The commands that only ever buy, or ask for more to buy with, which an agent that only sells never runs. */
+const BUYS: ReadonlySet<string> = new Set([
+  'want',
+  'order',
+  'negotiate',
+  'tender',
+  'ask-to-change',
+  'top-up',
+  'loop',
+] satisfies (keyof typeof COMMAND_BUCKETS)[])
+
+/** Whether a command line buys, or asks for more to buy with. */
+export const buys = (args: readonly string[]): boolean =>
+  BUYS.has(args[0] ?? '') && !onlyReads(args)
+
 /** The files create-avow-agent puts in the folder it makes, which its own `npm start` sets up. */
 const SAMPLE_FILES = ['business.ts', 'agent.ts'] as const
 

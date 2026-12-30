@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
+import { onlySells } from '../sandbox/only-sells.js'
 import {
   readSetupStanding,
   type SetupProposal,
@@ -61,7 +62,10 @@ export function readSetUpArgs(
     return { error: `${args[1]} has to hold one JSON object` }
   }
   try {
-    return { action: 'start', proposal: readSetupInput(json as Record<string, unknown>) }
+    return {
+      action: 'start',
+      proposal: readSetupInput(json as Record<string, unknown>, undefined, undefined, true),
+    }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
@@ -230,6 +234,8 @@ export async function setUpCommand(args: readonly string[]): Promise<void> {
   }).catch(fail)
   const m = item.mandate.message
   console.log(
-    `Connected. This agent can commit for ${m.businessId} within the limits your person approved, until ${momentWords(m.expiry, offset)}.`,
+    onlySells(item)
+      ? `Connected. This agent can sell for ${m.businessId} within the limits your person approved, until ${momentWords(m.expiry, offset)}. It can't buy anything.`
+      : `Connected. This agent can commit for ${m.businessId} within the limits your person approved, until ${momentWords(m.expiry, offset)}.`,
   )
 }

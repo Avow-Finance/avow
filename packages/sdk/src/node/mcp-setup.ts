@@ -644,8 +644,10 @@ export function setupTools(o: {
       const trial = args.try === true && args.buyer === undefined ? await trialOf() : undefined
       const suggestion = starts && args.try !== true ? await suggestionFor(args.buyer) : null
       const named = args.name ? args : { ...args, name: (o.unnamed ?? (() => UNNAMED_AGENT))() }
-      const drafted = starts ? readSetupInput(named, trial, suggestion?.context) : null
-      if (drafted && trial === undefined) {
+      const drafted = starts
+        ? readSetupInput(named, trial, suggestion?.context, suggestion?.choices.sellerOnly === true)
+        : null
+      if (drafted?.buyer && trial === undefined) {
         // A list that can't be read checks nothing here, and Avow and the mandate check still hold.
         const listed = await sandboxTestSellers({
           ...(o.screenUrl ? { screenUrl: o.screenUrl } : {}),

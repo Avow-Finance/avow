@@ -1,6 +1,7 @@
 import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { approvalLink, connectToBusiness } from '../sandbox/connect.js'
+import { onlySells } from '../sandbox/only-sells.js'
 import { TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { UNNAMED_AGENT } from './agent-name.js'
 import { fileStore } from './platform.js'
@@ -110,6 +111,12 @@ export async function connectCommand(args: readonly string[]): Promise<void> {
     process.exit(1)
   })
   const m = item.mandate.message
+  if (onlySells(item)) {
+    console.log(
+      `Connected. This agent can sell for ${m.businessId} until ${new Date(Number(m.expiry) * 1000).toISOString()}. It can't buy anything.`,
+    )
+    return
+  }
   console.log(
     `Connected. This agent can commit for ${m.businessId} within the limits its administrator signed, until ${new Date(Number(m.expiry) * 1000).toISOString()}.`,
   )

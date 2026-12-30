@@ -21,6 +21,7 @@ import { loadBusinessItem } from '../sandbox/business-store.js'
 import { loadSandboxDeployment } from '../sandbox/deployment.js'
 import { AlreadyBought } from '../sandbox/intents.js'
 import { systemClock } from '../sandbox/mailbox-context.js'
+import { ONLY_SELLS, onlySells } from '../sandbox/only-sells.js'
 import { sandboxServices } from '../sandbox/services.js'
 import { sessionUrl } from '../sandbox/session.js'
 import {
@@ -46,7 +47,7 @@ import {
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
 import { namerFrom } from './business-words.js'
-import { bucketOf, noAgentChosen } from './command-buckets.js'
+import { bucketOf, noAgentChosen, buys } from './command-buckets.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
@@ -251,6 +252,14 @@ async function main(given: readonly string[]): Promise<void> {
     await (args[0] === 'connect' ? connectCommand : setUpCommand)(read.own)
     if (read.picksUp) console.log(carryOnLine(read.next))
     return read.next ? main(read.next) : undefined
+  }
+  // An agent that only sells is told so before a command that buys reads or sends anything.
+  if (buys(args)) {
+    const item = await loadAgentItem(fileStore())
+    if (item && onlySells(item)) {
+      console.error(ONLY_SELLS)
+      process.exit(1)
+    }
   }
   // Its agent ordering from another business, or listening for orders to its own.
   if (args[0] === 'offer') return offerCommand(args.slice(1))

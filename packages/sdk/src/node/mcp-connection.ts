@@ -1,7 +1,9 @@
 import type { Address } from 'viem'
 import { approvalLink, connectToBusiness, savedRequest } from '../sandbox/connect.js'
 import { folderKeyStanding, type KeyStanding } from '../sandbox/key-standing.js'
+import { onlySells } from '../sandbox/only-sells.js'
 import { type AgentItem, loadAgentItem, type SandboxStore } from '../sandbox/store.js'
+import type { ConnectProposal } from '../sandbox/trial.js'
 import { UNNAMED_AGENT } from './agent-name.js'
 import { waitFor } from './carry-on.js'
 
@@ -27,7 +29,14 @@ export type Connection =
     }
   /** Approved, and picking up its authority from Avow. */
   | { at: 'enrolling'; businessId: string; agentId: string }
-  | { at: 'connected'; businessId: string; agentId: string; expiry: number }
+  | {
+      at: 'connected'
+      businessId: string
+      agentId: string
+      expiry: number
+      /** Set for an agent that only sells, whose key can pay for nothing. */
+      onlySells?: true
+    }
   /**
    * The folder holds an agent whose key the chain shows its business revoked, which stops it for
    * good, so this folder can never connect again.
@@ -42,11 +51,19 @@ export interface ConnectAsk {
   sell: boolean
   /** Whether the request carries Avow's trial proposal, which the SDK builds. */
   trial?: boolean
+  /** What an agent that only sells proposes to sell, with its reason, in place of any buying. */
+  selling?: ConnectProposal
 }
 
 const connected = (item: AgentItem): Extract<Connection, { at: 'connected' }> => {
   const m = item.mandate.message
-  return { at: 'connected', businessId: m.businessId, agentId: m.agentId, expiry: Number(m.expiry) }
+  return {
+    at: 'connected',
+    businessId: m.businessId,
+    agentId: m.agentId,
+    expiry: Number(m.expiry),
+    ...(onlySells(item) ? { onlySells: true as const } : {}),
+  }
 }
 
 /**
@@ -139,6 +156,7 @@ export function mcpConnection(o: {
           label,
           sell: ask.sell,
           ...(ask.trial ? { proposal: 'try' as const } : {}),
+          ...(ask.selling ? { proposal: ask.selling } : {}),
           ...(o.fetch ? { fetch: o.fetch } : {}),
           ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
           onEvent: (e) => {

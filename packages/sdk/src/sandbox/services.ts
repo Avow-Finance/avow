@@ -119,6 +119,7 @@ import {
   systemClock,
 } from './mailbox-context.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
+import { AgentOnlySells, onlySells } from './only-sells.js'
 import type { OrderClaim, TakenAs } from './order-claim.js'
 import {
   acceptableOffers,
@@ -2535,8 +2536,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ? { ok: true as const, value: order }
       : { ok: false as const, reason: 'message.invalid' as const }
   }
-  const buyerAgent = () =>
-    (buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send }))
+  const buyerAgent = async () => {
+    if (onlySells(context.item)) throw new AgentOnlySells()
+    buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send })
+    return buyerChecks
+  }
   const checkBuyer = async (o: Parameters<SandboxAgent['checkOrder']>[0]) =>
     (await buyerAgent()).checkOrder(o)
 

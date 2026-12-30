@@ -60,6 +60,7 @@ import {
 import { type AuctionOutcome, readOutcome } from './auction-reading.js'
 import { awardChosenWords } from './choice-words.js'
 import { type MailboxOptions, mailboxContext, systemClock } from './mailbox-context.js'
+import { AgentOnlySells, onlySells } from './only-sells.js'
 import { publishedOffers } from './published-offers.js'
 import { holdOffer, mandateToHold, type SellerStanding, saleCheckBeside } from './seller-mandate.js'
 import { sellerStandingOf } from './seller-mandate-read.js'
@@ -802,8 +803,11 @@ export async function sandboxAuctions(o: MailboxOptions = {}): Promise<SandboxAu
   const { store, deployment, domain } = context
   const { business } = context.item
   let buyer: Promise<SandboxAgent> | undefined
-  const buyerAgent = () =>
-    (buyer ??= sandboxAgent({ store, deployment, session: null, fetch: context.send }))
+  const buyerAgent = async () => {
+    if (onlySells(context.item)) throw new AgentOnlySells()
+    buyer ??= sandboxAgent({ store, deployment, session: null, fetch: context.send })
+    return buyer
+  }
   let services: Promise<SandboxServices> | undefined
   const servicesHere = () => (services ??= sandboxServices(o))
   const sellerStanding = sellerStandingOf({

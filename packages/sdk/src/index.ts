@@ -158,6 +158,7 @@ export {
   type OfferSearchInput,
   type OfferSearchOutcome,
 } from './sandbox/offer-search.js'
+export { AgentOnlySells, onlySells } from './sandbox/only-sells.js'
 export { PURCHASE_WINDOW } from './sandbox/purchases.js'
 export {
   type AskedChange,

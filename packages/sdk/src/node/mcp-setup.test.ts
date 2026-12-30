@@ -171,7 +171,7 @@ describe("a setup's input", () => {
   it("refuses a seller's mandate alone, since a buyer's is required for now", () => {
     const seller = { terms: {}, reason: 'It sells evaluation runs' }
     expect(() => readSetupInput({ ...input, buyer: undefined, seller })).toThrow(
-      "Avow doesn't take a setup without a buyer's mandate yet",
+      "This deployment doesn't take a setup without a buyer's mandate",
     )
   })
 
@@ -192,11 +192,11 @@ describe("a setup's categories and trial", () => {
         reasons: { ...input.buyer.reasons, categories: 'GPUs and test services' },
       },
     })
-    expect(p.buyer.categories).toEqual(['compute', 'service'])
+    expect(p.buyer?.categories).toEqual(['compute', 'service'])
     expect(p.reasons.buyer?.categories).toBe('GPUs and test services')
     // Left out, the proposal names none and carries no reason for them.
     const plain = readSetupInput(input)
-    expect('categories' in plain.buyer).toBe(false)
+    expect(plain.buyer).not.toHaveProperty('categories')
     expect(plain.reasons.buyer && 'categories' in plain.reasons.buyer).toBe(false)
   })
 
@@ -625,8 +625,8 @@ describe("a setup that starts from Avow's figures", () => {
     // A field filled with nothing says nothing, whatever its name.
     const blank = { askAbove: 50, inPeriod: null, periodDays: null, priceLimit: null, reasons }
     const p = readSetupInput({ ...unsaid, buyer: blank }, undefined, context)
-    expect(p.buyer.approvalAbovePrice).toBe(50_000_000n)
-    expect(p.buyer.pricePeriodLimit).toEqual(suggested.pricePeriodLimit)
+    expect(p.buyer?.approvalAbovePrice).toBe(50_000_000n)
+    expect(p.buyer?.pricePeriodLimit).toEqual(suggested.pricePeriodLimit)
   })
 
   it("asks for the period when the person's own price leaves Avow's no room", () => {
