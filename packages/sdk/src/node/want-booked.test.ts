@@ -76,6 +76,13 @@ vi.mock('../sandbox/services.js', async (original) => {
           const order = await mine.read(orderId)
           return funds ? funded(order, `0x${'11'.repeat(32)}`) : order
         },
+        buy: async (p: Parameters<typeof mine.buy>[0]) =>
+          funds && 'resume' in p
+            ? {
+                ok: true as const,
+                order: funded(await mine.read(p.resume), `0x${'11'.repeat(32)}`),
+              }
+            : mine.buy(p),
       }
     },
   }

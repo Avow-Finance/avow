@@ -442,7 +442,7 @@ describe('a want a person decides while its seller holds the price', () => {
         }
         const answer = await w.fetch(input, init)
         if (path.startsWith(`${SANDBOX_PATHS.serviceOrders}/`)) {
-          accepted = (await answer.clone().json()).status === 'accepted'
+          accepted = ((await answer.clone().json()) as { status: string }).status === 'accepted'
         }
         return answer
       }) as typeof globalThis.fetch
