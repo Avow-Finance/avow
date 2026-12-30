@@ -620,6 +620,32 @@ describe("a connected app's tools", () => {
     await a.served.stop()
   })
 
+  it('says approving can still book a dropped booking only while it can', async () => {
+    const a = await app()
+    await a.call('want', want())
+    a.seller.keepsOrder = true
+    await a.call('withdraw_order', { order: a.seen.orders[0]?.orderId })
+    const held = await a.call('request_status', { id: REQUEST })
+    expect(held.text).toContain('approving there can still book it')
+    chain.finalized = bookingApprovalLapse(a.request().terms) + 61n
+    const over = await a.call('request_status', { id: REQUEST })
+    expect(over.text).toContain('Nothing was reserved.')
+    expect(over.text).not.toContain('can still book it')
+    await a.served.stop()
+  })
+
+  it('still says what a decided booking came to when its record of drops is damaged', async () => {
+    const a = await app()
+    await a.call('want', want())
+    a.decide('declined')
+    await a.store.write('dropped', '{}')
+    const said = await a.call('request_status', { id: REQUEST })
+    expect(said.structured).toMatchObject({ state: 'declined' })
+    expect(said.text).toContain('turned down')
+    expect(JSON.stringify(said)).not.toContain('#sign-')
+    await a.served.stop()
+  })
+
   it('says nothing can land once the booking its passkey would fund has lapsed', async () => {
     const a = await app()
     await a.call('want', want())
@@ -660,6 +686,9 @@ describe("a connected app's tools", () => {
     await vi.waitFor(async () => expect(await s.served.open()).toBe(0))
     const booked = await s.call('order', { order: orderId })
     expect(booked.text).toContain(`${consoleUrl}/#agent-`)
+    // The app's page ends its connection with no passkey, so no line says stopping takes one.
+    expect(booked.text).toContain('Stopping this app ends its new commitments')
+    expect(booked.text).not.toMatch(/takes your passkey|with the business's passkey/)
     const report = await s.call('commitments')
     expect(report.structured.console).toBe(consoleUrl)
     await s.call('authority')

@@ -108,7 +108,7 @@ import {
 import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
-import { connectedTool, isConnectedApp } from './connected-tools.js'
+import { connectedAnswer, connectedTool, isConnectedApp } from './connected-tools.js'
 import { type ConsoleLinks, withConsole } from './console-links.js'
 import { eventSentence } from './event-words.js'
 import {
@@ -1699,7 +1699,7 @@ export function mcpAgentOn(host: McpHost) {
     if (request.kind !== 'booking') throw new Error(`Request ${requestId} asks about no booking.`)
     const money = await (await services()).heldForRequest(request)
     return {
-      text: `Your person dropped the order this request asked about, so this agent funds nothing new for it. Don't send its link to your person, and if they were sent it, tell them to leave it, since approving there can still book it. ${heldSentence(money)} If they want it after all, ask them first.`,
+      text: `Your person dropped the order this request asked about, so this agent funds nothing new for it. Don't send its link to your person, and if they were sent it, tell them to leave it${isOver(money) ? '' : ', since approving there can still book it'}. ${heldSentence(money)} If they want it after all, ask them first.`,
       structured: { id: request.id, kind: request.kind, state: 'order_dropped', held: money.at },
       isError: false,
     }
@@ -1722,9 +1722,15 @@ export function mcpAgentOn(host: McpHost) {
     for (const [, id] of asks.matchAll(signing)) {
       if (id && (await bookingDropped(id))) return droppedAnswer(id)
     }
-    // A request decided since is said as it stands, without the link to it.
+    // A request decided since is said as it stands, without the link to it. With a record that can't
+    // be read the link goes too, and what became of the booking is still said.
     const [, decided] = String(link ?? '').match(/#sign-([0-9a-f]{32})$/) ?? []
-    if (!decided || !(await bookingDropped(decided))) return answer
+    const gone = (id: string) =>
+      bookingDropped(id).catch((error: unknown) => {
+        if (error instanceof DroppedUnread) return true
+        throw error
+      })
+    if (!decided || !(await gone(decided))) return answer
     const { link: _, ...structured } = answer.structured
     return { ...answer, structured }
   }
@@ -3001,7 +3007,8 @@ export function mcpAgentOn(host: McpHost) {
           if (!(error instanceof DroppedUnread)) throw error
           return { text: error.message, structured: {}, isError: true }
         })
-      const answer = withConsole(inHostCalls(said, has), await consoleLinks())
+      const worded = connected ? connectedAnswer(said) : said
+      const answer = withConsole(inHostCalls(worded, has), await consoleLinks())
       const next = answer.structured.nextStep
       return sendable(name, {
         ...answer,

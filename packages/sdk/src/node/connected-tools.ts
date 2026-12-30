@@ -1,4 +1,7 @@
+import { STOPS_AGENT } from './booked-chat.js'
+import { STOP_DOES } from './booked-report.js'
 import { CONNECTED_WAIT, type HasTool } from './host-calls.js'
+import type { ToolAnswer } from './tool-answer.js'
 import type { GuidedTool } from './tool-description.js'
 
 /**
@@ -74,3 +77,15 @@ export function connectedTool<T extends GuidedTool & { name: string }>(tool: T):
     inputSchema: { ...tool.inputSchema, properties },
   }
 }
+
+/** What stopping a connected app says, since its page ends the connection at once with no passkey. */
+const STOPPING: readonly (readonly [string, string])[] = [
+  [STOPS_AGENT, 'Stopping this app ends its new commitments and cancels no booking.'],
+  [STOP_DOES, 'Only your person can, on that page, and it undoes no booking.'],
+]
+
+/** An answer in the words a connected app's person needs, where the rest of the SDK's differ. */
+export const connectedAnswer = (answer: ToolAnswer): ToolAnswer => ({
+  ...answer,
+  text: STOPPING.reduce((text, [from, to]) => text.replaceAll(from, to), answer.text),
+})

@@ -24,6 +24,7 @@ import {
 } from '../test/asked-order.js'
 import { NOTHING_HELD } from '../test/nothing-held.js'
 import { domain, LOCK } from '../test/sandbox-business.js'
+import { drops } from './dropped.js'
 import type { AskedChange } from './requests.js'
 import { keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
 import { bargainForWant, bargainSteps, openingTerms } from './want-bargain.js'
@@ -615,6 +616,18 @@ describe('an order from a key that only signs', () => {
     expect(w.seen.reserves).toEqual([])
     expect(w.seen.asks).toHaveLength(1)
     expect(w.seen.reportedIn).toBe(PASSKEY_TRANSACTION)
+  })
+
+  it('asks nobody about an order its person dropped', async () => {
+    const w = await signsOnly()
+    const now = () => BigInt(Math.floor(Date.now() / 1000))
+    const { orderId, commitmentId } = w
+    // Kept by another run of the folder, which still waits on Avow to take the order back.
+    await drops(w.store, now).keep(async () => ({ orderId, commitmentId }))
+    const outcome = await w.buying.buy({ resume: orderId, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
+    expect(w.seen.asks).toEqual([])
+    expect(w.seen.reserves).toEqual([])
   })
 
   it('finds a reserve that landed while nothing ran', async () => {
