@@ -52,16 +52,16 @@ describe('a funded order for a chat', () => {
       'Booked with sandbox business "Hillside GPU", which no check has verified',
     )
     expect(named.facts.sellerShown).toEqual({
-      name: '"Hillside GPU"',
+      said: '"Hillside GPU"',
       label: 'sandbox business, not verified',
     })
     expect(chat('accepted').facts.sellerShown).toEqual({
-      name: '"Tinderbrook"',
+      said: '"Tinderbrook"',
       label: 'test business',
     })
     // With no name served the ID stands, and an unread list says it may be a test business.
     expect(chat('accepted', { supplier: 'sandbox-h', unread: true }).facts.sellerShown).toEqual({
-      name: 'sandbox-h',
+      said: 'sandbox-h',
       label: 'sandbox business, not verified, and it may be a test business',
     })
   })

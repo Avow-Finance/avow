@@ -88,12 +88,12 @@ function renderOrder(c) {
   const words = missed
     ? "The seller didn't accept in time, so nothing is booked and the reserve goes back to your business"
     : ORDER_WORDS[c.status] || 'Where it stands: ' + c.status;
-  root.append(el('p', 'title', booked && seller ? 'Booked with ' + seller.name : booked ? 'Booked' : 'Order for ' + what));
+  root.append(el('p', 'title', booked && seller ? 'Booked with ' + seller.said : booked ? 'Booked' : 'Order for ' + what));
   if (!booked) root.append(el('p', 'text', words));
   const facts = [];
   if (booked) facts.push({ label: 'What', value: what });
   if (typeof c.price === 'number') facts.push({ label: 'Price', value: usd(c.price) });
-  if (seller) facts.push({ label: 'Seller', value: seller.name + ' (' + seller.label + ')' });
+  if (seller) facts.push({ label: 'Seller', value: seller.said + ' (' + seller.label + ')' });
   if (facts.length > 0) root.append(rows(facts));
   if (c.receipt) root.append(linkTo('See the receipt', c.receipt));
   else if (c.link) root.append(linkTo('Check this booking', c.link));

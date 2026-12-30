@@ -90,7 +90,7 @@ const order = {
   price: 748.8,
   receipt: RECEIPT,
   link: `https://example.test/#verify=${'b'.repeat(400)}`,
-  sellerShown: { name: '"Hillside GPU"', label: 'sandbox business, not verified' },
+  sellerShown: { said: '"Hillside GPU"', label: 'sandbox business, not verified' },
 }
 
 describe('the booking card once an order is funded', () => {

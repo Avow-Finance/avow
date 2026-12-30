@@ -28,11 +28,11 @@ export function cardSeller(
   supplier: string,
   registered: string | null,
   told: OrderTelling,
-): { name: string; label: string } {
+): { said: string; label: string } {
   const listed = told.testName(supplier)
   const name = listed === undefined ? registered : testBusinessName(listed)
   return {
-    name: name ? quotedText(name) : supplier,
+    said: name ? quotedText(name) : supplier,
     label: told.unread
       ? `${UNVERIFIED_LABEL}, and it may be a ${TEST_BUSINESS_LABEL}`
       : listed === undefined
