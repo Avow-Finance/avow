@@ -86,7 +86,8 @@ export type ThreadBuyStep =
   | { step: 'agreed'; order: ThreadOrder }
   /** The mandate hands the agreed booking to a person, who is asked, and the thread waits on them. */
   | { step: 'asked'; asked: AskedChange }
-  | { step: 'reserved'; fundedIn: Hex | null }
+  /** The reserve landed, with the thread order as Avow holds it from then on. */
+  | { step: 'reserved'; fundedIn: Hex | null; order: ThreadOrder }
   | { step: 'accepted'; acceptedIn: Hex | null }
 
 /** How seeing a thread through ended, for now or for good. */
@@ -659,7 +660,7 @@ export function threadBuying(deps: ThreadBuyingDeps) {
           ...(askAgainAt === undefined ? {} : { askAgainAt }),
         })
       }
-      p.onStep?.({ step: 'reserved', fundedIn: funded.fundedIn })
+      p.onStep?.({ step: 'reserved', ...funded })
       order = funded.order
     }
   }

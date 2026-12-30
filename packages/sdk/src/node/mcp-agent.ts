@@ -51,6 +51,7 @@ import {
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
+import { loadSandboxDeployment, processFetch } from '../sandbox/deployment.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
@@ -75,6 +76,7 @@ import {
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
 import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
+import { sandboxSupplierNames } from '../sandbox/supplier-profile.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
 import { offsetsOf } from '../sandbox/time-words.js'
@@ -89,7 +91,13 @@ import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-repor
 import { namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
 import { retryFacts } from './booking-words.js'
-import { maybeTestBusiness, type Namer, namerFrom } from './business-words.js'
+import {
+  BUSINESS_NAME_WORDS,
+  maybeTestBusiness,
+  type Namer,
+  namedBusinessWords,
+  namerFrom,
+} from './business-words.js'
 import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
@@ -362,22 +370,25 @@ async function bookableById(agent: SandboxAgent) {
 /**
  * Every supplier the mandate in force names, sorted by id so that nothing reads their order as a
  * preference, each as the answer says it, with whether it's one of Avow's test businesses and the
- * adapter URL the folder books a GPU at, where it reaches one.
+ * adapter URL the folder books a GPU at, where it reaches one. Any other business goes by the name
+ * in `registered`, labelled as one no check has verified, or by its id where that holds none.
  */
 function mandateSuppliers(
   named: readonly string[],
   reached: readonly SandboxSupplier[],
   namer: Namer,
+  registered: ReadonlyMap<string, string>,
 ) {
   return [...new Set(named)]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .map((id) => {
-      const name = namer.testName(id) ?? null
+      const testName = namer.testName(id)
+      const own = testName === undefined ? registered.get(id) : undefined
       return {
         id,
-        said: namer.name(id),
-        name,
-        testBusiness: name !== null,
+        said: own === undefined ? namer.name(id) : namedBusinessWords(id, own),
+        name: testName ?? own ?? null,
+        testBusiness: testName !== undefined,
         url: reached.find((s) => s.id === id)?.url ?? null,
       }
     })
@@ -543,6 +554,9 @@ export function mcpAgentOn(host: McpHost) {
     telling,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
     ...(options.wantBargainWait === undefined ? {} : { wantBargainWait: options.wantBargainWait }),
+    ...(options.wantAcceptanceWait === undefined
+      ? {}
+      : { wantAcceptanceWait: options.wantAcceptanceWait }),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   })
   const wantSetup = wantSetupTool({
@@ -685,6 +699,24 @@ export function mcpAgentOn(host: McpHost) {
     return authorityAnswer(await open('authority'))
   }
 
+  /** The names Avow serves for these suppliers, by business id, and none when it can't be asked. */
+  async function registeredNames(ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    if (ids.length === 0) return new Map()
+    const send = options.fetch ?? processFetch
+    try {
+      const { apiUrl } = await loadSandboxDeployment(undefined, send)
+      return await sandboxSupplierNames(apiUrl, [...new Set(ids)], send)
+    } catch {
+      return new Map()
+    }
+  }
+
+  /** The name Avow serves for a seller that's none of the test businesses an answer knows. */
+  const registeredName = async (supplier: string, { testName }: Pick<Namer, 'testName'>) =>
+    testName(supplier) === undefined
+      ? ((await registeredNames([supplier])).get(supplier) ?? null)
+      : null
+
   /** What the agent can commit now, under the newest mandate it holds. */
   async function authorityAnswer(agent: SandboxAgent): Promise<ToolAnswer> {
     const { approvalRule: rule, approvalAbovePrice: abovePrice } = agent.mandate.message
@@ -704,7 +736,10 @@ export function mcpAgentOn(host: McpHost) {
         ...(options.fetch ? { fetch: options.fetch } : {}),
       }),
     )
-    const suppliers = mandateSuppliers(limits.suppliers, agent.suppliers, named)
+    const registered = await registeredNames(
+      limits.suppliers.filter((id) => named.testName(id) === undefined),
+    )
+    const suppliers = mandateSuppliers(limits.suppliers, agent.suppliers, named, registered)
     return {
       text: [
         now === null
@@ -727,7 +762,7 @@ export function mcpAgentOn(host: McpHost) {
         suppliers.length === 0
           ? 'Its mandate names no supplier.'
           : `Its mandate lets it commit only with ${listed(suppliers.map((s) => s.said))}.`,
-        ...named.words(),
+        ...new Set([...named.words(), ...(registered.size > 0 ? [BUSINESS_NAME_WORDS] : [])]),
         ...askSentence(rule, abovePrice),
       ].join(' '),
       structured: {
@@ -2117,11 +2152,14 @@ export function mcpAgentOn(host: McpHost) {
     const bought = sentHere && now.buyer.businessId === mine.businessId
     // Once the reserve is on the lock the person reads the report every booking gives.
     if (terms && receipt && agent && bought) {
+      const { supplier } = now.offer
+      const registered = await registeredName(supplier, told)
       const { text, facts } = orderChat({
         order: now,
         terms,
         receipt,
-        supplier: now.offer.supplier,
+        supplier,
+        registered,
         agentKey: agent.mandate.message.agentKey,
         listed: serviceOfferQuote(now.offer, now.quantity).total,
         told,
@@ -2426,7 +2464,9 @@ export function mcpAgentOn(host: McpHost) {
       const { supplier } = base
       const { agentKey } = agent.mandate.message
       const listed = serviceOfferQuote(base, terms.quantity).total
-      return orderChat({ order, terms, receipt, supplier, agentKey, listed, told, rest }).text
+      const registered = await registeredName(supplier, told)
+      const said = { order, terms, receipt, supplier, registered, agentKey, listed, told, rest }
+      return orderChat(said).text
     },
     wait: options.orderWait ?? ORDER_WAIT_MS,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),

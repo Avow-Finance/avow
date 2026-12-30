@@ -9,7 +9,10 @@ import {
   type ThreadOrder,
 } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
+import type { SandboxServices } from '../sandbox/services.js'
 import type { WantChoice } from '../sandbox/want.js'
+import { STATUS_WAIT_MAX } from './carry-on.js'
+import { wantBooking } from './mcp-want.js'
 import { bargainedLines, bargainFacts, bargainingLines, bargainStartWords } from './want-bargain.js'
 
 const HOUR = 3600n
@@ -246,5 +249,78 @@ describe("a bargained booking's report", () => {
   it('leaves the opening out before the agreed terms are funded', () => {
     const facts = bargainFacts(tinderbrook, null, want, AT + 100n)
     expect(facts).toMatchObject({ status: 'bargain', receipt: null, stop: null, acceptance: null })
+  })
+})
+
+describe('how long a want waits once its reserve landed', () => {
+  const at = BigInt(Math.floor(Date.now() / 1000))
+  const example = receiptExample({
+    at,
+    chainId: 42431,
+    lock: '0x00000000000000000000000000000000000010c4',
+    fundedIn: `0x${'ef'.repeat(32)}`,
+    buyerBusinessId: 'sandbox-buyer',
+    mandateHash: `0x${'cd'.repeat(32)}`,
+    arbiter: '0x00000000000000000000000000000000000a4b17',
+  })
+  const reserved = {
+    orderId: 'thread-1',
+    thread: example.thread,
+    buyer: {
+      businessId: 'sandbox-buyer',
+      account: example.link.reference.lock,
+      lock: example.link.reference.lock,
+      chainId: 42431,
+      mandateHash: `0x${'cd'.repeat(32)}`,
+    },
+    requestedAt: at,
+    status: 'reserved',
+    reserve: { fundedIn: example.link.fundedIn, amount: 76_800_000n, acceptBy: at + 900n },
+    acceptedIn: null,
+  } as unknown as ThreadOrder
+
+  const want = {
+    what: 'H100',
+    quantity: 192,
+    deliverBy: at + 48n * HOUR,
+    maxTotal: dollars(400),
+    offsetMinutes: 0,
+  }
+
+  /** A want whose bargain is funded at once and whose seller never accepts. */
+  const silent = async (since: number) => {
+    const { bookWant } = wantBooking({
+      clock: () => at + 1n,
+      services: async () => ({
+        checkWant: async () => {},
+        findForWant: async () => ({
+          ...choice,
+          candidate: { ...choice.candidate, version: EXAMPLE_OFFER },
+        }),
+        reportChoice: () => null,
+        bargain: (_: unknown, __: unknown, p: Parameters<SandboxServices['bargain']>[2]) => {
+          p?.onThreadStep?.({ step: 'agreed', order: reserved })
+          p?.onThreadStep?.({ step: 'reserved', fundedIn: null, order: reserved })
+          return new Promise(() => {})
+        },
+      }),
+      wantAcceptanceWait: 1_500,
+    } as unknown as Parameters<typeof wantBooking>[0])
+    const started = Date.now()
+    const told = await bookWant(want, undefined, {}, undefined, undefined, since)
+    return { told, took: Date.now() - started }
+  }
+
+  it('waits its short time for the seller, and answers at once when the call has no time left', async () => {
+    const waited = await silent(Date.now())
+    expect(waited.took).toBeGreaterThanOrEqual(1_400)
+    // The call already waited as long as a client gives it, such as on its person's approval.
+    const late = await silent(Date.now() - STATUS_WAIT_MAX * 1000)
+    expect(late.took).toBeLessThan(1_000)
+    for (const { told } of [waited, late]) {
+      expect(told.text).toContain('**Not booked yet.**')
+      expect(told.text).toMatch(/#receipt=/)
+      expect(told.structured).toMatchObject({ acceptance: 'awaited' })
+    }
   })
 })

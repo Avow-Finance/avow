@@ -356,6 +356,39 @@ describe('a want a person decides while its seller holds the price', () => {
     expect(w.seen.orders).toHaveLength(1)
   })
 
+  /** A listed price inside the agent's limits, which no person decides. */
+  async function listedWant(accepts: () => boolean, orderWait: number) {
+    const w = await askingFolder(chain, undefined, 'never')
+    w.seller.answersOrders = true
+    w.seller.accepts = accepts
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-listed-'))
+    const agent = await w.store.read('agent')
+    if (agent === null) throw new Error('no agent')
+    await fileStore(join(dir, SANDBOX_DIR)).write('agent', agent)
+    const told = await mcpAgent(dir, { fetch: w.fetch, pollEvery: 5, orderWait }).call('want', WANT)
+    return { ...w, told }
+  }
+
+  it('waits for a slow seller at a listed price too, and says booked once it accepted', async () => {
+    let reported: number | null = null
+    const { told, seen } = await listedWant(() => {
+      reported ??= Date.now()
+      return Date.now() - reported > 1_000
+    }, 20_000)
+    expect(told.text).toContain('Booked with')
+    expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
+    expect(seen.reserves).toHaveLength(1)
+  })
+
+  it('says a silent seller at a listed price is awaited, with the receipt', async () => {
+    const { told, seen } = await listedWant(() => false, 2_000)
+    expect(told.text).toContain('Not booked yet')
+    expect(told.text).not.toContain('Booked with')
+    expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+    expect(told.structured.receipt).toMatch(/#receipt=/)
+    expect(seen.reserves).toHaveLength(1)
+  })
+
   it('gives the link for a price it bargained to, says the moves, then books at that price', async () => {
     // The link comes at once, however long a call may wait for a decision.
     const w = await serverWanting(true, 60_000)

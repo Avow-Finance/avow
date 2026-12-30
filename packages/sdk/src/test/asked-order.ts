@@ -147,6 +147,8 @@ export async function askingFolder(
     tampers: false,
     holds: true,
     answersOrders: false,
+    /** Whether the seller has accepted a reported reserve by now. */
+    accepts: () => true,
     soldOut: false,
     /** How Avow shows the seller a withdrawn thread: as it is, still open, or as another buyer's. */
     threadShown: 'withdrawn' as 'withdrawn' | 'open' | 'strangers',
@@ -173,7 +175,11 @@ export async function askingFolder(
   let quote: unknown = null
   let status = 'requested'
   let asked: Record<string, unknown> | null = null
-  const order = () => ({
+  const order = () => {
+    if (status === 'reserved' && sellerAct.accepts()) status = 'accepted'
+    return shownOrder()
+  }
+  const shownOrder = () => ({
     ...request,
     buyer: {
       businessId: BUYER,
@@ -196,12 +202,10 @@ export async function askingFolder(
           },
         }
       : {}),
-    ...(status === 'accepted'
-      ? {
-          reserve: { fundedIn: null, amount: String(dollars(50)), acceptBy: '1900000000' },
-          acceptedIn: zeroHash.replace('00', 'bb'),
-        }
+    ...(status === 'reserved' || status === 'accepted'
+      ? { reserve: { fundedIn: null, amount: String(dollars(50)), acceptBy: '1900000000' } }
       : {}),
+    ...(status === 'accepted' ? { acceptedIn: zeroHash.replace('00', 'bb') } : {}),
   })
   const sellersMandate = opens ? await bargainingMandate(seller) : null
   const mailbox = threadMailbox(BUYER, {
@@ -342,7 +346,7 @@ export async function askingFolder(
           409,
         )
       }
-      status = 'accepted'
+      status = 'reserved'
       return json(order())
     }
     if (path === SANDBOX_PATHS.approvalRequests) {

@@ -20,13 +20,17 @@ const terms = {
   releaseDate: NOW + 90_000n,
 } as WantReceipt
 
-const chat = (status: string, o: { now?: bigint; supplier?: string; unread?: boolean } = {}) => {
+const chat = (
+  status: string,
+  o: { now?: bigint; supplier?: string; unread?: boolean; registered?: string } = {},
+) => {
   const namer = businessNamer(new Map([['sandbox-t', 'Tinderbrook (test business)']]))
   return orderChat({
     order: { status, reserve: { acceptBy: terms.acceptBy } },
     terms,
     receipt: 'https://try.example/#receipt=x',
     supplier: o.supplier ?? 'sandbox-t',
+    registered: o.registered ?? null,
     agentKey: `0x${'1a'.repeat(20)}`,
     listed: terms.price,
     told: {
@@ -42,6 +46,26 @@ const chat = (status: string, o: { now?: bigint; supplier?: string; unread?: boo
 }
 
 describe('a funded order for a chat', () => {
+  it('names a seller by the name it registered, and says no check has verified it', () => {
+    const named = chat('accepted', { supplier: 'sandbox-h', registered: 'Hillside GPU' })
+    expect(named.text).toContain(
+      'Booked with sandbox business "Hillside GPU", which no check has verified',
+    )
+    expect(named.facts.sellerShown).toEqual({
+      name: '"Hillside GPU"',
+      label: 'sandbox business, not verified',
+    })
+    expect(chat('accepted').facts.sellerShown).toEqual({
+      name: '"Tinderbrook"',
+      label: 'test business',
+    })
+    // With no name served the ID stands, and an unread list says it may be a test business.
+    expect(chat('accepted', { supplier: 'sandbox-h', unread: true }).facts.sellerShown).toEqual({
+      name: 'sandbox-h',
+      label: 'sandbox business, not verified, and it may be a test business',
+    })
+  })
+
   it('says booked only once the seller accepted', () => {
     const accepted = chat('accepted')
     expect(accepted.text).toMatch(/^\*\*Booked with "Tinderbrook" \(test business\)\.\*\*/)

@@ -30,6 +30,8 @@ const STYLE = `
 .differs { font-weight: 600; }
 .option { border: 1px solid color-mix(in srgb, var(--muted) 35%, transparent); border-radius: 12px; padding: 12px 14px; margin-top: 10px; }
 .note { color: var(--muted); margin-top: 12px; font-size: 13px; }
+.address { overflow-wrap: anywhere; }
+button.link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
 button[disabled] { opacity: 0.55; cursor: default; }
 `
 
@@ -46,7 +48,7 @@ const ORDER_WORDS = {
   requested: 'Sent, waiting for the seller to quote',
   quoted: 'Quoted, being checked and funded',
   reserved: 'Reserve funded, waiting for the seller to accept',
-  accepted: 'Accepted on the lock',
+  accepted: 'Booked',
   expired: 'Lapsed, so nothing is owed',
   declined: 'Declined by the seller',
   withdrawn: 'Withdrawn',
@@ -58,6 +60,43 @@ function rows(list) {
     dl.append(el('dt', '', row.label), el('dd', row.differs ? 'differs' : '', row.value));
   }
   return dl;
+}
+
+// Dollars as a person reads them, such as $748.80.
+const usd = (n) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(n);
+
+// A link by a short label. The client opens it, and shows the address only when it can't.
+function linkTo(label, url) {
+  const actions = el('div', 'actions');
+  const open = el('button', 'link', label);
+  open.type = 'button';
+  open.addEventListener('click', () =>
+    send('ui/open-link', { url }).then((r) => { if (r && r.isError) throw r; }).catch(() => {
+      open.replaceWith(el('p', 'text address', label + ': ' + url));
+      resize();
+    }));
+  actions.append(open);
+  return actions;
+}
+
+// Where an order stands. It reads as booked only once the seller's acceptance is on the lock.
+function renderOrder(c) {
+  const seller = c.sellerShown;
+  const booked = c.status === 'accepted';
+  const missed = c.acceptance === 'missed';
+  const what = c.quantity + ' of ' + JSON.stringify(c.item);
+  const words = missed
+    ? "The seller didn't accept in time, so nothing is booked and the reserve goes back to your business"
+    : ORDER_WORDS[c.status] || 'Where it stands: ' + c.status;
+  root.append(el('p', 'title', booked && seller ? 'Booked with ' + seller.name : booked ? 'Booked' : 'Order for ' + what));
+  if (!booked) root.append(el('p', 'text', words));
+  const facts = [];
+  if (booked) facts.push({ label: 'What', value: what });
+  if (typeof c.price === 'number') facts.push({ label: 'Price', value: usd(c.price) });
+  if (seller) facts.push({ label: 'Seller', value: seller.name + ' (' + seller.label + ')' });
+  if (facts.length > 0) root.append(rows(facts));
+  if (c.receipt) root.append(linkTo('See the receipt', c.receipt));
+  else if (c.link) root.append(linkTo('Check this booking', c.link));
 }
 
 async function confirm(choice) {
@@ -180,9 +219,11 @@ function render(c) {
     renderCard(c);
   } else if (c.status === 'committed') {
     card = null;
-    root.append(el('p', 'title', 'Booked'));
+    const booked = c.acceptance === 'accepted';
+    root.append(el('p', 'title', booked ? 'Booked' : 'Reserved, waiting for the seller to accept'));
+    if (c.seller) root.append(el('p', 'text', 'With ' + c.seller));
     if (c.startAt) root.append(el('p', 'text', 'Starts ' + c.startAt.local + ', which is ' + c.startAt.utc + '.'));
-    root.append(el('p', 'text', 'Anyone can check the commitment at ' + c.link));
+    if (c.receipt || c.link) root.append(linkTo(c.receipt ? 'See the receipt' : 'Check this booking', c.receipt || c.link));
     root.append(stateLineOf('done', 'Reserve funded in your business lock'));
   } else if (c.status === 'expired') {
     card = null;
@@ -190,9 +231,7 @@ function render(c) {
   } else if (typeof c.order === 'string') {
     // An order's own answer, after a Confirm or when the agent reads where it stands.
     card = null;
-    const words = ORDER_WORDS[c.status] || 'Where it stands: ' + c.status;
-    root.append(el('p', 'title', 'Order for ' + c.quantity + ' of ' + JSON.stringify(c.item)), el('p', 'text', words));
-    if (c.link) root.append(el('p', 'text', 'Anyone can check the commitment at ' + c.link));
+    renderOrder(c);
   } else if (c.status === 'no_fit') {
     const by = c.fitting > 0 && c.refusedBy ? c.refusedBy.by : null;
     const what = c.what || 'booked';
