@@ -82,7 +82,7 @@ import {
   sandboxServices,
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
-import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
+import { type AgentItem, loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
 import { sandboxSupplierNames } from '../sandbox/supplier-profile.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
@@ -762,7 +762,33 @@ export function mcpAgentOn(host: McpHost) {
 
   const screen = options.screen ?? (() => null)
 
+  /**
+   * What an agent that only sells may do. Its folder's record says it, so nothing is read from the
+   * chain and no buying limit is told, since it has none to use.
+   */
+  function sellingAuthority({ mandate: { message: m }, mandateHash }: AgentItem): ToolAnswer {
+    return {
+      text: [
+        `This agent only sells for ${m.businessId}, until ${when(Number(m.expiry))} unless the business stops it first.`,
+        "It can't buy, and its key can't pay for anything.",
+        `What it may sell is its seller's mandate, which its own SDK holds it to. ${SELLER_MANDATE_HELD_BY}`,
+        'To buy, your person connects a second agent under a name of its own.',
+      ].join(' '),
+      structured: {
+        onlySells: true,
+        businessId: m.businessId,
+        agentId: m.agentId,
+        expiry: Number(m.expiry),
+        mandateHash,
+        screen: screen(),
+      },
+      isError: false,
+    }
+  }
+
   async function authority(): Promise<ToolAnswer> {
+    const item = await loadAgentItem(store)
+    if (item && onlySells(item)) return sellingAuthority(item)
     return authorityAnswer(await open('authority'))
   }
 
@@ -2880,6 +2906,8 @@ export function mcpAgentOn(host: McpHost) {
    */
   async function withAuthority(told: ToolAnswer): Promise<ToolAnswer> {
     if (told.isError || told.structured.at !== 'connected') return told
+    // The answer already says an agent that only sells can't buy, and it has no limits to add.
+    if (told.structured.onlySells === true) return told
     try {
       const now = await authorityAnswer(await open(null))
       return {
