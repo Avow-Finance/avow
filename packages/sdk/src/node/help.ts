@@ -58,8 +58,10 @@ export const HELP_ALL = `avow-sandbox [start | job | fresh] [--provider local|an
   connect  connects the agent in this folder to a business, through a link where you sign in
            or set up the business and approve, with --business <id> to name one up front,
            --name for what the console calls it, --sell when it also quotes and accepts
-           jobs and service orders for the business, and --try to ask with Avow's trial
-           proposal. --then <command> carries on into try, loop, order or listen once the
+           jobs and service orders for the business, --only-sell <file> when it sells and never
+           buys, and --try to ask with Avow's trial proposal. The file holds terms, a seller's
+           mandate's terms without signingKey, and reason, in the shape the MCP server's connect
+           takes as seller, and some Avow deployments don't take it yet. --then <command> carries on into try, loop, order or listen once the
            agent holds its authority, within its mandate
   set-up   sets up a new business from this folder's agent. --proposal <file> holds the business
            drafted and the mandates proposed, a buyer's mandate required for now and a seller's

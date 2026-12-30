@@ -2,18 +2,32 @@ import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { approvalLink, connectToBusiness } from '../sandbox/connect.js'
 import { onlySells } from '../sandbox/only-sells.js'
-import { TRIAL_SENTENCE } from '../sandbox/trial.js'
+import { type ConnectProposal, TRIAL_SENTENCE } from '../sandbox/trial.js'
 import { UNNAMED_AGENT } from './agent-name.js'
+import { jsonObjectIn, type ReadFile } from './json-file.js'
 import { fileStore } from './platform.js'
+import { sellingProposal } from './setup-input.js'
+
+/** What `avow-sandbox connect` was asked to do. */
+export interface ConnectArgs {
+  businessId: string | null
+  label: string
+  sell: boolean
+  trial: boolean
+  /** What an agent that only sells proposes, there only when its terms were given. */
+  selling?: ConnectProposal
+}
 
 /** What `avow-sandbox connect` takes, read from its arguments, or why it can't run. */
 export function readConnectArgs(
   args: readonly string[],
-): { businessId: string | null; label: string; sell: boolean; trial: boolean } | { error: string } {
+  readFile?: ReadFile,
+): ConnectArgs | { error: string } {
   let businessId: string | null = null
   let label = UNNAMED_AGENT
   let sell = false
   let trial = false
+  let terms: string | null = null
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]
     const value = args[i + 1]
@@ -26,26 +40,37 @@ export function readConnectArgs(
       continue
     }
     if (
-      (flag === '--business' || flag === '--name') &&
+      (flag === '--business' || flag === '--name' || flag === '--only-sell') &&
       (value === undefined || value.startsWith('--'))
     ) {
       return { error: `${flag} needs a value` }
     }
     if (flag === '--business') businessId = value ?? null
     else if (flag === '--name') label = value ?? label
+    else if (flag === '--only-sell') terms = value ?? null
     else return { error: `connect doesn't take ${flag}` }
     i++
   }
+  if (terms !== null && trial) {
+    return { error: "Give --only-sell or --try, not both. --try proposes Avow's trial, which buys" }
+  }
   // With no --business, whoever opens the link signs in, or sets up their business, and approves.
-  return { businessId, label, sell, trial }
+  if (terms === null) return { businessId, label, sell, trial }
+  try {
+    const selling = sellingProposal(jsonObjectIn(terms, 'connect', readFile))
+    return { businessId, label, sell: true, trial, selling }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 /**
- * `avow-sandbox connect [--business <id>] [--sell] [--try]`. Connects the agent in this folder to a
+ * `avow-sandbox connect [--business <id>] [--sell] [--only-sell <file>] [--try]`. Connects the agent in this folder to a
  * business, with its own key kept in .avow here, and waits while the administrator approves it in
  * the console. Without `--business`, the person who opens the link signs in, or sets up their
  * business, there. With `--sell` it also makes a signing key to quote and accept jobs for the
- * business with. With `--try` the request carries Avow's trial proposal, which the SDK builds from
+ * business with. With `--only-sell` it sells and never buys, and the file holds the terms its person
+ * gave it. With `--try` the request carries Avow's trial proposal, which the SDK builds from
  * the test businesses: services and GPU time, $20 a commitment, $50 at once, for a week.
  */
 export async function connectCommand(args: readonly string[]): Promise<void> {
@@ -63,6 +88,7 @@ export async function connectCommand(args: readonly string[]): Promise<void> {
     label: read.label,
     sell: read.sell,
     ...(read.trial ? { proposal: 'try' as const } : {}),
+    ...(read.selling ? { proposal: read.selling } : {}),
     signal: stop.signal,
     onEvent: (event) => {
       if (event.type === 'asked') {
@@ -87,6 +113,12 @@ export async function connectCommand(args: readonly string[]): Promise<void> {
             ...(read.trial
               ? [
                   `It proposes ${TRIAL_SENTENCE}, as Avow's trial proposal. Your person sets the limits that land when they approve.`,
+                  '',
+                ]
+              : []),
+            ...(read.selling
+              ? [
+                  "It proposes only what it may sell, from the file you gave. Some Avow deployments don't connect an agent that only sells yet, and their page shows buying limits too.",
                   '',
                 ]
               : []),

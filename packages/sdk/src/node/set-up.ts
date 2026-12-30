@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { quotedText } from '@avow-finance/spec'
 import { renderUnicodeCompact } from 'uqr'
 import { sandboxBookingRefresher } from '../sandbox/booking-refresh.js'
@@ -28,6 +27,7 @@ import {
   setupUnheard,
   withdrawSetupQuotes,
 } from '../sandbox/want-setup.js'
+import { jsonObjectIn, type ReadFile } from './json-file.js'
 import { withNextStep } from './next-step.js'
 import { fileStore } from './platform.js'
 import { readSetupInput } from './setup-input.js'
@@ -37,7 +37,7 @@ import { bookingRefreshedLine } from './want-setup.js'
 /** What `avow-sandbox set-up` does, read from its arguments, or why it can't run. */
 export function readSetUpArgs(
   args: readonly string[],
-  readFile: (path: string) => string = (path) => readFileSync(path, 'utf8'),
+  readFile?: ReadFile,
 ):
   | { action: 'start'; proposal: SetupProposal | null }
   | { action: 'status' }
@@ -52,19 +52,10 @@ export function readSetUpArgs(
   if (first !== '--proposal' || args.length !== 2 || !args[1]) {
     return { error: 'set-up takes --proposal <file>, status or cancel, or nothing to resume' }
   }
-  let json: unknown
-  try {
-    json = JSON.parse(readFile(args[1]))
-  } catch {
-    return { error: `${args[1]} isn't a JSON file set-up can read` }
-  }
-  if (typeof json !== 'object' || json === null || Array.isArray(json)) {
-    return { error: `${args[1]} has to hold one JSON object` }
-  }
   try {
     return {
       action: 'start',
-      proposal: readSetupInput(json as Record<string, unknown>, undefined, undefined, true),
+      proposal: readSetupInput(jsonObjectIn(args[1], 'set-up', readFile), undefined, undefined, true),
     }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
