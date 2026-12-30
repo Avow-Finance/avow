@@ -55,7 +55,12 @@ export function readSetUpArgs(
   try {
     return {
       action: 'start',
-      proposal: readSetupInput(jsonObjectIn(args[1], 'set-up', readFile), undefined, undefined, true),
+      proposal: readSetupInput(
+        jsonObjectIn(args[1], 'set-up', readFile),
+        undefined,
+        undefined,
+        true,
+      ),
     }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
