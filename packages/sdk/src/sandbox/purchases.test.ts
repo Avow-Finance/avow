@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
+import { WithdrawalUnconfirmed } from './dropped.js'
 import { orderAgainBefore, PURCHASE_WINDOW, RESEND_LEAST } from './purchases.js'
 
 const commits = vi.fn()
@@ -251,6 +252,53 @@ describe('a purchase whose supplier has not answered', () => {
     }
     expect(m.paths).not.toContain(SANDBOX_PATHS.serviceWithdraw(ids[5] as string))
     expect(await m.buying.unfinished()).toEqual([])
+  })
+
+  it('sends no order again for one its person dropped as it lapsed', async () => {
+    const m = await mailbox()
+    const lapse = m.hooks.onRead
+    m.hooks.onRead = async (id) => {
+      await lapse(id)
+      // Avow takes back no lapsed order, so it refuses this.
+      await expect(m.buying.withdrawOrder(id)).rejects.toBeInstanceOf(WithdrawalUnconfirmed)
+    }
+    const outcome = await m.buying.buy({ offer, quantity: 2, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
+    expect(m.sent).toHaveLength(1)
+    expect(commits).not.toHaveBeenCalled()
+  })
+
+  it('drops the next order too when it was being sent as its person dropped the last', async () => {
+    const m = await mailbox()
+    let dropping: Promise<unknown> | null = null
+    // The first withdrawal is the buyer's own, of the lapsed order it's about to send again.
+    m.hooks.onWithdraw = (id) => {
+      dropping ??= m.buying.withdrawOrder(id).catch((error: unknown) => error)
+    }
+    const lapse = m.hooks.onRead
+    m.hooks.onRead = async (id) => {
+      if (m.sent.length === 1) return lapse(id)
+      await m.quote(id)
+    }
+    const outcome = await m.buying.buy({ offer, quantity: 2, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
+    expect(m.sent).toHaveLength(2)
+    expect(commits).not.toHaveBeenCalled()
+    expect(await dropping).toMatchObject({ orderId: m.sent[1]?.orderId, status: 'withdrawn' })
+  })
+
+  it('drops the order that stands when its person names the one it replaced', async () => {
+    const m = await mailbox()
+    const lapse = m.hooks.onRead
+    m.hooks.onRead = async (id) => {
+      const [first] = m.sent
+      if (m.sent.length === 1) return lapse(id)
+      await m.buying.withdrawOrder(String(first?.orderId))
+    }
+    const outcome = await m.buying.buy({ offer, quantity: 2, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
+    expect(m.sent).toHaveLength(2)
+    expect(m.orders.get(String(m.sent[1]?.orderId))?.status).toBe('withdrawn')
   })
 
   it('ends as a lapse, never a refusal, with less than a minute of the hour left', async () => {
