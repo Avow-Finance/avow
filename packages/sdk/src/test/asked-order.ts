@@ -399,7 +399,9 @@ export async function askingFolder(
     const { orderId } = request
     if (typeof orderId === 'string' && path === SANDBOX_PATHS.serviceWithdraw(orderId)) {
       if (sellerAct.keepsOrder) {
-        return json({ error: { reason: 'order.out_of_step', message: 'A reserve may land' } }, 409)
+        const retryAt = String(Math.floor(Date.now() / 1000) + 180)
+        const message = "It can't be withdrawn until `retryAt`"
+        return json({ error: { reason: 'order.out_of_step', message, retryAt } }, 409)
       }
       status = 'withdrawn'
       return json(order())

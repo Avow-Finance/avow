@@ -11,6 +11,7 @@ import {
   SERVICE,
   termsPrice,
 } from '@avow-finance/spec'
+import { AvowApiError } from '../http.js'
 import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import type { AskedChange } from '../sandbox/requests.js'
 import { nearMomentWords, type OffsetAt, offsetsOf } from '../sandbox/time-words.js'
@@ -35,6 +36,8 @@ export interface Telling {
   now: bigint
   /** The minutes from UTC where the person is, or left out where nobody knows, and then it's UTC. */
   offsetAt?: OffsetAt
+  /** Whether the person's own passkey pays for each booking, since the agent's key only signs. */
+  passkeyPays?: boolean
 }
 
 /**
@@ -169,13 +172,14 @@ function whyAsked(because: SameItemAsk | undefined, told: Telling): string {
 
 /**
  * What a booking says while a person decides it, for an order or a thread alike. An approval books
- * this one booking and changes no limit, and the agent funds it by itself once it comes.
+ * this one booking and changes no limit. The agent funds it by itself once it comes, unless the
+ * person's passkey pays, which reserves the money in the same touch.
  */
 export const awaitingPersonSentence = (
   { request, because }: AskedChange,
   told: Telling = inTerminal(),
 ): string =>
-  `Nothing is booked yet. Your person decides this one booking, since ${whyAsked(because, told)}. They have until ${nearWords(request.expiresAt, told)}. Your agent books it by itself once they approve, and none of its limits change.`
+  `Nothing is booked yet. Your person decides this one booking, since ${whyAsked(because, told)}. They have until ${nearWords(request.expiresAt, told)}. ${told.passkeyPays ? "Approving reserves the money with their own passkey, and it's booked once the seller accepts. None of this app's limits change." : 'Your agent books it by itself once they approve, and none of its limits change.'}`
 
 /** What a terminal prints once a booking is put to a person, while the command waits on them. */
 export const askedLine = (asked: AskedChange, told: Telling = inTerminal()): string =>
@@ -206,3 +210,11 @@ export function personFacts({ request, link }: AskedChange) {
     },
   }
 }
+
+/** When a withdrawal Avow refused can be asked for again, or null for any other error. */
+export const landsBefore = (error: unknown): bigint | null =>
+  error instanceof AvowApiError && error.reason === 'order.out_of_step' ? error.retryAt : null
+
+/** Why an order can't be withdrawn while a reserve Avow approved for it can still land. */
+export const stillLandingSentence = (orderId: string, at: bigint, told: Telling): string =>
+  `Order ${orderId} can't be withdrawn until ${nearWords(at, told)}. Avow approved its reserve, and it can still reach your lock until then. The order is kept.`

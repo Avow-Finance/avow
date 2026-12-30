@@ -425,7 +425,10 @@ describe("a connected app's tools", () => {
     await a.call('want', want())
     const [order] = a.seen.orders
     a.seller.keepsOrder = true
-    expect((await a.call('withdraw_order', { order: order?.orderId })).isError).toBe(true)
+    const refused = await a.call('withdraw_order', { order: order?.orderId })
+    expect(refused).toMatchObject({ isError: true, structured: { status: 'still_landing' } })
+    expect(refused.text).toMatch(/can't be withdrawn until \d{1,2}:\d\d [ap]m/)
+    expect(refused.text).not.toContain('retryAt')
     expect(await a.served.open()).toBe(1)
     a.seller.keepsOrder = false
     chain.onLock = { state: 'reserved' }
@@ -531,6 +534,23 @@ describe("a connected app's tools", () => {
     // Nobody calls a tool, and nothing asks the server to carry on.
     await vi.waitFor(async () => expect(await next.served.open()).toBe(0), 10_000)
     expect(a.seen.reports).toBe(1)
+    await next.served.stop()
+  })
+
+  it("says the person's passkey pays, and times where the person is after a restart too", async () => {
+    const a = await app()
+    const at = new Date(Date.now() + (72 + 9) * 3600_000).toISOString().slice(0, 19)
+    const asked = await a.call('want', want({ deliver_by: `${at}+09:00` }))
+    expect(asked.text).toContain('Approving reserves the money with their own passkey')
+    expect(asked.text).toMatch(/They have until [^.]+\(UTC\+9\)/)
+    expect(asked.text).not.toMatch(/books it by itself|\(UTC\)/)
+    await a.served.stop()
+    const next = serving(a)
+    a.passkeySends('active')
+    const booked = await next.call('request_status', { id: REQUEST, wait_seconds: 5 })
+    expect(booked.structured).toMatchObject({ acceptance: 'accepted' })
+    expect(booked.text).toContain('(UTC+9)')
+    expect(booked.text).not.toContain('(UTC)')
     await next.served.stop()
   })
 

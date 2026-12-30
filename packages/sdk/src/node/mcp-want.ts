@@ -230,7 +230,11 @@ export function wantBooking(o: {
       ...(claim ? { claim: claim('order') } : {}),
     }
     if (choice.needsAdministrator) {
-      const held = await o.buyHeld(mine, booking)
+      const { offsetMinutes } = read
+      const held = await o.buyHeld(mine, {
+        ...booking,
+        ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+      })
       if (held && 'answer' in held) {
         const { answer } = held
         return {

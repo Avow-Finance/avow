@@ -63,6 +63,8 @@ import {
   askAgainWords,
   askedLine,
   inTerminal,
+  landsBefore,
+  stillLandingSentence,
   type Telling,
   unapprovedSentence,
 } from './person-words.js'
@@ -1152,13 +1154,19 @@ export async function withdrawCommand(args: readonly string[]): Promise<void> {
   const [order, ...rest] = args
   if (!order || rest.length > 0) return fail('withdraw takes <order>')
   const services = await sandboxServices({ store: fileStore() })
-  const thread = await services.withdrawThread(order)
-  if (thread) {
-    console.log(`Withdrew thread order ${order}. ${heldSentence(thread.money)}`)
-    return
+  try {
+    const thread = await services.withdrawThread(order)
+    if (thread) {
+      console.log(`Withdrew thread order ${order}. ${heldSentence(thread.money)}`)
+      return
+    }
+    const withdrawn = await services.withdrawOrder(order)
+    console.log(`${orderSentence(withdrawn)} ${heldSentence(withdrawn.money)}`)
+  } catch (error) {
+    const at = landsBefore(error)
+    if (at === null) throw error
+    return fail(stillLandingSentence(order, at, inTerminal()))
   }
-  const withdrawn = await services.withdrawOrder(order)
-  console.log(`${orderSentence(withdrawn)} ${heldSentence(withdrawn.money)}`)
 }
 
 /** Reads a thread order and replays its moves, from a terminal. */

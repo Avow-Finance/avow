@@ -2820,6 +2820,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             terms: { unitPrice, leadTime },
             builtAt,
             chosen: wantChosenWords(choice, w),
+            ...(w.offsetMinutes === undefined ? {} : { offsetMinutes: w.offsetMinutes }),
             fits: (terms) => bookingRequestMismatch(wantRequest(w), terms) === null,
             onHeld: async () => {
               await endThread(orderId)
@@ -2986,7 +2987,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ...(signal ? { signal } : {}),
     }
     if (choice.needsAdministrator) {
-      const decided = await buyAtHeldPrice(booking)
+      const { offsetMinutes } = w
+      const decided = await buyAtHeldPrice({
+        ...booking,
+        ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+      })
       if (decided.kind === 'unapproved') return { ...decided, choice }
       if (decided.kind === 'ordered') {
         const { outcome, asked: approved } = decided

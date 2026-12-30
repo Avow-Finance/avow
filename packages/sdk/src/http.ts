@@ -88,6 +88,8 @@ export class AvowApiError extends Error {
    * of an ask made too soon, or null for any other answer.
    */
   readonly askAgainAt: bigint | null
+  /** When Avow says the same request can be sent again, in unix seconds, or null where it doesn't. */
+  readonly retryAt: bigint | null
 
   constructor(
     message: string,
@@ -101,6 +103,7 @@ export class AvowApiError extends Error {
       waitingRequest?: string | null
       cooldownEndsAt?: bigint | null
       askAgainAt?: bigint | null
+      retryAt?: bigint | null
     },
     options?: { cause?: unknown },
   ) {
@@ -115,7 +118,15 @@ export class AvowApiError extends Error {
     this.waitingRequest = details.waitingRequest ?? null
     this.cooldownEndsAt = details.cooldownEndsAt ?? null
     this.askAgainAt = details.askAgainAt ?? null
+    this.retryAt = details.retryAt ?? null
   }
+}
+
+/** The time a refusal gives to send the same request again, or null for one that gives none. */
+function retryAtOf(json: unknown): bigint | null {
+  const { error } = (json ?? {}) as { error?: { retryAt?: unknown } }
+  const at = error?.retryAt
+  return typeof at === 'string' && /^\d{1,20}$/.test(at) ? BigInt(at) : null
 }
 
 /**
@@ -486,6 +497,7 @@ export function avowRequests(config: AvowRequestConfig) {
                 waitingRequest: parseWaitingRequest(json),
                 cooldownEndsAt: parseBidderCooldown(json),
                 askAgainAt: parseAskAgainAt(json),
+                retryAt: retryAtOf(json),
               },
             )
           }

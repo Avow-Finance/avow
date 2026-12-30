@@ -121,6 +121,8 @@ export interface HeldAsk {
   terms?: { unitPrice: bigint; leadTime: bigint }
   builtAt?: bigint
   chosen?: string
+  /** The minutes from UTC the person's want named, kept so later answers say their time. */
+  offsetMinutes?: number
   claim?: OrderClaim
   /** Whether the held terms are still ones to ask a person about. Left out, any the checks pass are. */
   fits?: (terms: ServiceTerms) => boolean
@@ -322,6 +324,7 @@ export function heldPrices(deps: HeldPriceDeps) {
         salt: k.held.booking.salt,
         purchaseId: k.purchaseId,
         chosen: k.o.chosen ?? null,
+        offsetMinutes: k.o.offsetMinutes ?? null,
         lapsesAt: k.held.booking.agreementExpiry,
         ended: false,
       },

@@ -24,6 +24,8 @@ export interface HeldBooking {
   chosen: string | null
   /** When the administrator's approval of it lapses at the latest. */
   lapsesAt: bigint
+  /** The minutes from UTC the person's want named, which times are said in, or null for none. */
+  offsetMinutes: number | null
   /** Whether its order ended, however it did, so it's never ordered again. */
   ended: boolean
 }
@@ -51,6 +53,7 @@ function readHeld(v: unknown): HeldBooking | null {
     purchaseId,
     chosen: typeof chosen === 'string' ? chosen : null,
     lapsesAt: BigInt(v.lapsesAt),
+    offsetMinutes: Number.isInteger(v.offsetMinutes) ? (v.offsetMinutes as number) : null,
     ended: v.ended === true,
   }
 }
@@ -76,6 +79,10 @@ export const heldBooking = async (
   requestId: string,
 ): Promise<HeldBooking | null> =>
   (await heldRequests(store)).find((b) => b.requestId === requestId) ?? null
+
+/** The minutes from UTC where the person is, by the newest booking a want of theirs asked about. */
+export const personOffset = async (store: SandboxStore): Promise<number | null> =>
+  (await heldRequests(store)).findLast((b) => b.offsetMinutes !== null)?.offsetMinutes ?? null
 
 /** The request that asks about a commitment at a held price, or null when the folder keeps none. */
 export const heldRequestFor = async (

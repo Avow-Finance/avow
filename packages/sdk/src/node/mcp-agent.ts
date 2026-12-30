@@ -52,7 +52,7 @@ import {
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import { approvalRequestLink } from '../sandbox/connect.js'
-import { heldBooking, heldRequests } from '../sandbox/held-bookings.js'
+import { heldBooking, heldRequests, personOffset } from '../sandbox/held-bookings.js'
 import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
@@ -150,8 +150,10 @@ import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from 
 import { type OrderTelling, orderChat } from './order-chat.js'
 import {
   awaitingPersonSentence,
+  landsBefore,
   nearWords,
   personFacts,
+  stillLandingSentence,
   turnedDownSentence,
   unapprovedSentence,
 } from './person-words.js'
@@ -1240,9 +1242,16 @@ export function mcpAgentOn(host: McpHost) {
       sandboxTestBusinesses({ suppliers, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     )
     const zone = options.zone?.() ?? null
-    const offsetAt = zone === null ? {} : { offsetAt: offsetsOf(zone) }
+    // Where this computer isn't the person's, their last want says the time where they are.
+    const theirs = zone === null ? await personOffset(store) : null
+    const offsetAt =
+      zone !== null
+        ? { offsetAt: offsetsOf(zone) }
+        : theirs === null
+          ? {}
+          : { offsetAt: () => theirs }
     const name = unread ? maybeTestBusiness : aloud
-    return { name, testName, unread, words, now: clock(), ...offsetAt }
+    return { name, testName, unread, words, now: clock(), passkeyPays: connected, ...offsetAt }
   }
 
   /** The change the model asked for, from the tool's arguments, refused when they don't fit. */
@@ -2564,7 +2573,17 @@ export function mcpAgentOn(host: McpHost) {
     // whether it was seeing it through as a thread or as the order under an award.
     await threadTools.stop(orderId)
     await auctions.stop(orderId)
-    const thread = await mine.withdrawThread(orderId)
+    const waits = async (error: unknown): Promise<ToolAnswer> => {
+      const at = landsBefore(error)
+      if (at === null) throw error
+      return {
+        text: `${stillLandingSentence(orderId, at, await telling())} Call withdraw_order again then.`,
+        structured: { order: orderId, status: 'still_landing', retryAt: Number(at) },
+        isError: true,
+      }
+    }
+    const thread = await mine.withdrawThread(orderId).catch(waits)
+    if (thread && 'text' in thread) return thread
     if (thread) {
       return {
         text: `Withdrew thread order ${orderId}, so the seller can no longer agree to it. ${heldSentence(thread.money)}`,
@@ -2581,8 +2600,9 @@ export function mcpAgentOn(host: McpHost) {
       if (run && (await mine.unfinished()).some((r) => r.orderId === orderId)) {
         seeThrough(mine, orderId)
       }
-      throw error
+      return waits(error)
     })
+    if ('text' in withdrawn) return withdrawn
     return {
       text: `Withdrew order ${orderId}. ${heldSentence(withdrawn.money)}${isOver(withdrawn.money) ? " Any link your person was sent to approve it is over, so don't send it again." : ` The order is kept, and order with order ${orderId} says where it got to.`}`,
       structured: orderFacts(withdrawn),
