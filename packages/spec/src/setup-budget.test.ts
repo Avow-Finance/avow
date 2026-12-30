@@ -1361,6 +1361,12 @@ describe('the setup choices a deployment publishes', () => {
     expect(parseSetupChoices({ budget: true, businessOptional: 'yes' })).toEqual(NO_SETUP_CHOICES)
   })
 
+  it('takes an agent that only sells only where a deployment says so', () => {
+    expect(parseSetupChoices({ budget: true, sellerOnly: true }).sellerOnly).toBe(true)
+    expect(parseSetupChoices({ budget: true, sellerOnly: false })).not.toHaveProperty('sellerOnly')
+    expect(parseSetupChoices({ budget: true })).not.toHaveProperty('sellerOnly')
+  })
+
   it('reads anything else as no budgets and no options, so a setup offers one booking allowed once', () => {
     for (const json of [null, {}, { budget: 'yes' }, [], 'true']) {
       expect(parseSetupChoices(json)).toEqual(NO_SETUP_CHOICES)

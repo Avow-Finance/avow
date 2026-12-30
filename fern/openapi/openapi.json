@@ -218,7 +218,7 @@
           "Agents"
         ],
         "summary": "Start a setup of a new business",
-        "description": "An agent whose person has no business yet sets one up: it drafts the business, proposes a buyer's mandate, a seller's or both, with a line in its own words for each limit, and gets one request whose link it sends its person. The person creates the business's passkey there, reviews the card and approves, and the limits that land are the ones they approved. Signed under the factory, since no lock is the agent's yet. A seller's proposal carries its signing key's signature over `SetupSigningKey`, proving the agent holds that key. Avow takes a setup only with a buyer's mandate for now, refusing one without as `setup.buyer_required`, and a seller's only where it takes seller's mandates. The same ask while the setup waits is answered with it, and a different one is refused with `approval_request.already_waiting`, naming the waiting one, so the agent cancels it first. A key that holds authority already is refused. The request grants nothing.\n\nSigned by the agent's key, under the factory's domain.",
+        "description": "An agent whose person has no business yet sets one up: it drafts the business, proposes a buyer's mandate, a seller's or both, with a line in its own words for each limit, and gets one request whose link it sends its person. The person creates the business's passkey there, reviews the card and approves, and the limits that land are the ones they approved. Signed under the factory, since no lock is the agent's yet. A seller's proposal carries its signing key's signature over `SetupSigningKey`, proving the agent holds that key. Avow takes a setup with no buyer's mandate only where its setup choices say `sellerOnly`, refusing one elsewhere as `setup.buyer_required`, and a seller's only where it takes seller's mandates. The same ask while the setup waits is answered with it, and a different one is refused with `approval_request.already_waiting`, naming the waiting one, so the agent cancels it first. A key that holds authority already is refused. The request grants nothing.\n\nSigned by the agent's key, under the factory's domain.",
         "security": [
           {
             "AvowSignature": []
@@ -7200,6 +7200,10 @@
               "reasons"
             ],
             "additionalProperties": false
+          },
+          "signingKeyProof": {
+            "type": "string",
+            "pattern": "^0x([0-9a-fA-F]{2})*$"
           }
         },
         "required": [
@@ -7831,6 +7835,10 @@
               "reasons"
             ],
             "additionalProperties": false
+          },
+          "signingKeyProof": {
+            "type": "string",
+            "pattern": "^0x([0-9a-fA-F]{2})*$"
           }
         },
         "required": [

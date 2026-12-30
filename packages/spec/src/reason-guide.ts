@@ -143,7 +143,7 @@ export const REASON_GUIDE: Record<ReasonCode, ReasonGuide> = {
   'setup.buyer_required': {
     area: 'setup',
     happened:
-      "The setup proposes no buyer's mandate, and Avow takes a setup only with one for now, so nothing was asked.",
+      "The setup proposes no buyer's mandate, and this deployment doesn't take an agent that only sells, so nothing was asked.",
     next: "Propose a buyer's mandate, with a seller's mandate beside it when the agent sells.",
   },
   'setup.approval_used': {

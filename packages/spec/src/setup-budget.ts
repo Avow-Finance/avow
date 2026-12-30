@@ -418,6 +418,8 @@ export interface SetupChoices {
   readonly options: boolean
   readonly businessOptional: boolean
   readonly askAbovePrice: boolean
+  /** That it takes an agent that only sells, in a setup or a connect request. Absent, it takes none. */
+  readonly sellerOnly?: true
   readonly suggested?: SuggestedLimits
 }
 
@@ -442,6 +444,7 @@ export const setupChoicesJson = z.object({
   options: z.boolean().optional(),
   businessOptional: z.boolean().optional(),
   askAbovePrice: z.boolean().optional(),
+  sellerOnly: z.boolean().optional(),
   suggested: suggestedLimitsJson.optional().catch(undefined),
 })
 
@@ -454,6 +457,7 @@ export function parseSetupChoices(json: unknown): SetupChoices {
         options: read.data.options === true,
         businessOptional: read.data.businessOptional === true,
         askAbovePrice: read.data.askAbovePrice === true,
+        ...(read.data.sellerOnly === true ? { sellerOnly: true as const } : {}),
         ...(read.data.askAbovePrice === true && read.data.suggested
           ? { suggested: read.data.suggested }
           : {}),
