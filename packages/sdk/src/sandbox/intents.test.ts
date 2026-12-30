@@ -657,6 +657,9 @@ describe('a run that stopped', () => {
     expect(await desk.neverLands(a.commitmentId, now + 900n)).toBe(false)
     now += 180n
     expect(await desk.neverLands(a.commitmentId, now + 780n)).toBe(true)
+    // The approval's own end says so even once the folder let the purchase go.
+    await desk.over(a.commitmentId)
+    expect(await desk.neverLands(a.commitmentId, now + 780n)).toBe(true)
     lands(a.commitmentId, 'reserved')
     expect(await desk.neverLands(a.commitmentId, now + 780n)).toBe(false)
   })

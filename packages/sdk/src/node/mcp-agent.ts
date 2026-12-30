@@ -21,6 +21,7 @@ import {
   offerVersionId,
   PRICE_LIMIT_ENFORCED_BY,
   PRICE_LIMIT_LAYERS,
+  pairingCode,
   publishedOffer,
   quotedText,
   type RefusalAmounts,
@@ -51,10 +52,15 @@ import {
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
+import { approvalRequestLink, SANDBOX_CONSOLE_URL } from '../sandbox/connect.js'
 import { loadSandboxDeployment, processFetch } from '../sandbox/deployment.js'
+import { DroppedUnread, drops, WithdrawalUnconfirmed } from '../sandbox/dropped.js'
+import { heldBooking, heldRequests, personOffset } from '../sandbox/held-bookings.js'
+import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
 import { AgentOnlySells, onlySells } from '../sandbox/only-sells.js'
+import { openWork } from '../sandbox/open-work.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
   type AskedChange,
@@ -76,7 +82,7 @@ import {
   sandboxServices,
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
-import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
+import { type AgentItem, loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
 import { sandboxSupplierNames } from '../sandbox/supplier-profile.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
@@ -104,6 +110,8 @@ import {
 import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
+import { connectedAnswer, connectedTool, isConnectedApp } from './connected-tools.js'
+import { type ConsoleLinks, withConsole } from './console-links.js'
 import { eventSentence } from './event-words.js'
 import {
   type BargainAsk,
@@ -124,12 +132,14 @@ import {
   termsLines,
   waitingAskLines,
 } from './guided-setup.js'
+import { endedWords, heldSentence } from './held-words.js'
+import { CONNECTED_LIMIT_MS, CONNECTED_STEP_MS, CONNECTED_WAIT, inHostCalls } from './host-calls.js'
 import { alreadyBoughtAnswer, readIntentArgs } from './intent-input.js'
 import { AUCTION_TOOLS, type AuctionTool, auctionTools } from './mcp-auctions.js'
 import { CARDS, type ServedCard } from './mcp-cards.js'
 import { commitmentsTool } from './mcp-commitments.js'
 import { type Connection, mcpConnection } from './mcp-connection.js'
-import { type BuyRun, type HeldAnswer, heldBookings } from './mcp-held.js'
+import { type BuyRun, type HeldAnswer, heldBookings, SELLER_ANSWERS_MS } from './mcp-held.js'
 import { KEY_STAYS, type McpHost, type McpWords } from './mcp-host.js'
 import { NOT_CONNECTED } from './mcp-instructions.js'
 import { SETUP_TOOLS, type SetupTool, setupTools } from './mcp-setup.js'
@@ -158,7 +168,10 @@ import {
   personFacts,
   turnedDownSentence,
   unapprovedSentence,
+  unconfirmedSentence,
+  withdrawableAt,
 } from './person-words.js'
+import { quotedSpans } from './quoted-spans.js'
 import {
   bookingSentence,
   declineSentence,
@@ -173,8 +186,8 @@ import {
   readOfferInput,
   readSharedOffer,
   SELLER_DECLINE_REASONS,
-  SOLD_OUT_WHILE_DECIDING,
   soldOut,
+  soldOutWhileDeciding,
   threadReceipt,
   unfinishedFor,
 } from './services.js'
@@ -251,6 +264,10 @@ const periodOfAmounts = (p: RefusalAmounts['pricePeriodLimit'] | undefined) =>
 
 /** The figures of a count that couldn't be read. */
 const NOTHING_COUNTED = { committedInPeriod: null, dailyLeft: null, oneTimeLeft: null } as const
+
+/** What a key that only signs can and can't do, which its person's connected app holds. */
+const SIGNS_ONLY_WORDS =
+  'Its key only signs and moves no money. Your passkey pays for each booking you approve, one at a time.'
 
 /** Whose count a figure comes from, as a sentence says it. */
 const COUNTED_BY = {
@@ -535,6 +552,8 @@ export function mcpAgentOn(host: McpHost) {
    * approval landed, so the first answer after it lands leads with it, once.
    */
   const approval = { unconnected: false, told: false }
+  const isSliceTool = (name: string): name is SliceTool =>
+    (SLICE_TOOLS as readonly string[]).includes(name)
   const has = (name: string) =>
     (options.tools === undefined || options.tools.includes(name)) &&
     (workers !== undefined || !isSliceTool(name))
@@ -552,7 +571,17 @@ export function mcpAgentOn(host: McpHost) {
     return approvedFirst(answer)
   }
   const launchSets = options.toolSets ?? []
+  const connected = isConnectedApp(has)
+  // Read once here, so an address that isn't one stops the server and never an answer.
+  const consoleUrl = new URL(options.consoleUrl ?? SANDBOX_CONSOLE_URL).origin
+  /** A connected app's calls each end inside one limit, so no wait inside one takes it all. */
+  const within = (ms: number) => (connected ? Math.min(ms, CONNECTED_STEP_MS) : ms)
+  const orderWait = within(options.orderWait ?? ORDER_WAIT_MS)
+  const bargainWait = connected
+    ? within(options.wantBargainWait ?? CONNECTED_STEP_MS)
+    : options.wantBargainWait
   const clock = options.now ?? (() => BigInt(Math.floor(Date.now() / 1000)))
+  const dropped = drops(store, clock)
   const log = options.log ?? ((line: string) => console.error(line))
   // An agent nobody named goes by its client's name, so the chat and the page say the same one.
   const unnamed = () => unnamedAgentIn(options.client?.() ?? null)
@@ -571,6 +600,7 @@ export function mcpAgentOn(host: McpHost) {
     store,
     clock,
     anotherAgent: words.anotherAgent,
+    asksChange: () => has('request_change'),
     services: () => services(),
     sendOnce,
     standing,
@@ -581,7 +611,7 @@ export function mcpAgentOn(host: McpHost) {
     askLead,
     telling,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
-    ...(options.wantBargainWait === undefined ? {} : { wantBargainWait: options.wantBargainWait }),
+    ...(bargainWait === undefined ? {} : { wantBargainWait: bargainWait }),
     ...(options.wantAcceptanceWait === undefined
       ? {}
       : { wantAcceptanceWait: options.wantAcceptanceWait }),
@@ -732,7 +762,33 @@ export function mcpAgentOn(host: McpHost) {
 
   const screen = options.screen ?? (() => null)
 
+  /**
+   * What an agent that only sells may do. Its folder's record says it, so nothing is read from the
+   * chain and no buying limit is told, since it has none to use.
+   */
+  function sellingAuthority({ mandate: { message: m }, mandateHash }: AgentItem): ToolAnswer {
+    return {
+      text: [
+        `This agent only sells for ${m.businessId}, until ${when(Number(m.expiry))} unless the business stops it first.`,
+        "It can't buy, and its key can't pay for anything.",
+        `What it may sell is its seller's mandate, which its own SDK holds it to. ${SELLER_MANDATE_HELD_BY}`,
+        'To buy, your person connects a second agent under a name of its own.',
+      ].join(' '),
+      structured: {
+        onlySells: true,
+        businessId: m.businessId,
+        agentId: m.agentId,
+        expiry: Number(m.expiry),
+        mandateHash,
+        screen: screen(),
+      },
+      isError: false,
+    }
+  }
+
   async function authority(): Promise<ToolAnswer> {
+    const item = await loadAgentItem(store)
+    if (item && onlySells(item)) return sellingAuthority(item)
     return authorityAnswer(await open('authority'))
   }
 
@@ -766,6 +822,8 @@ export function mcpAgentOn(host: McpHost) {
     // A count Avow couldn't give leaves what the agent can commit unknown, never all of it.
     const now =
       read && reservable({ left, dailyLeft, oneTimeLeft, period: limit && { ...limit, committed } })
+    // Read whole or not at all, so a key that moves nothing is never told as one that spends.
+    const signsOnly = await agent.signsOnly()
     const limits = await agent.limits()
     const named = await namerFrom(() =>
       sandboxTestBusinesses({
@@ -781,10 +839,13 @@ export function mcpAgentOn(host: McpHost) {
       text: [
         now === null
           ? "How much more your agent can commit right now isn't known, since Avow's count of what it committed and had approved can't be read. Try again in a minute."
-          : `Your agent can commit up to ${usd(now)} more right now.`,
+          : signsOnly
+            ? `Your agent can ask you to book up to ${usd(now)} more right now.`
+            : `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
         // A key with a one-time limit has no daily one, so nothing is said of a day.
-        ...(agent.dailyLimit === null
+        ...(signsOnly ? [SIGNS_ONLY_WORDS] : []),
+        ...(agent.dailyLimit === null || signsOnly
           ? []
           : [
               `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain${read ? `, and ${usd(dailyLeft)} of today's is left` : ''}.`,
@@ -805,7 +866,10 @@ export function mcpAgentOn(host: McpHost) {
       structured: {
         canCommitNow: now,
         heldAtOnce: { limit: agent.authority, left },
-        movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
+        movedPerDay: signsOnly
+          ? { limit: 0, left: 0 }
+          : { limit: agent.dailyLimit, left: dailyLeft },
+        ...(signsOnly ? { signsOnly } : {}),
         movedOnceLeft: oneTimeLeft,
         countedBy: counted.by,
         pricePerCommitment: priceLimit(agent.priceCapPerCommitment),
@@ -1223,16 +1287,15 @@ export function mcpAgentOn(host: McpHost) {
       case 'active':
         return 'This booking was funded on its approval, which is now used up.'
       case 'declined':
-        return 'Your business declined this booking, so nothing was booked.'
+        return 'Your business declined this booking.'
       case 'expired':
-        return ordered
-          ? 'It lapsed, so nothing was booked.'
-          : 'It lapsed, so nothing was booked. Call book again for a new card.'
+        return ordered ? 'It lapsed.' : 'It lapsed. Call book again for a new card.'
       case 'stale':
         return `Your agent's mandate changed since it asked, so this approval can never be used.${ordered ? '' : ' Call book again for a new card.'}`
       case 'executing':
+        return "Your administrator's passkey sent this booking's reserve, and Avow hasn't read it on the lock yet. It's booked only once it's there and the seller accepts."
       case 'failed':
-        throw new RangeError('a request for one booking has no change to land')
+        return "The reserve your administrator's passkey sent never reached the lock."
       case 'cancelled':
         throw new RangeError('only a setup is ever cancelled')
     }
@@ -1284,9 +1347,16 @@ export function mcpAgentOn(host: McpHost) {
       sandboxTestBusinesses({ suppliers, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     )
     const zone = options.zone?.() ?? null
-    const offsetAt = zone === null ? {} : { offsetAt: offsetsOf(zone) }
+    // Where this computer isn't the person's, their last want says the time where they are.
+    const theirs = zone === null ? await personOffset(store) : null
+    const offsetAt =
+      zone !== null
+        ? { offsetAt: offsetsOf(zone) }
+        : theirs === null
+          ? {}
+          : { offsetAt: () => theirs }
     const name = unread ? maybeTestBusiness : aloud
-    return { name, testName, unread, words, now: clock(), ...offsetAt }
+    return { name, testName, unread, words, now: clock(), passkeyPays: connected, ...offsetAt }
   }
 
   /** The change the model asked for, from the tool's arguments, refused when they don't fit. */
@@ -1493,19 +1563,19 @@ export function mcpAgentOn(host: McpHost) {
       const sent = { reason: 'supplier.not_authorized', retryAt: null, available: null } as const
       await mine.decline(orderId, { ...sent, current: null })
       return answer(
-        `${lines.join(' ')} Declined order ${orderId}, so its buyer hears supplier.not_authorized now and nothing is reserved.`,
+        `${lines.join(' ')} Declined order ${orderId}, so its buyer hears supplier.not_authorized now.`,
         { request: request.id, step: 'declined', reason: sent.reason },
       )
     }
     const built = await guidedTerms({})
     if ('needs' in built) {
       return answer(
-        `No quote was sent for order ${orderId}, and nothing was reserved or declined. ${built.needs.text} Order ${orderId} waits meanwhile. Call sell again once the mandate is signed, and it's quoted if the signed limits cover it.`,
+        `No quote was sent for order ${orderId}, and it wasn't declined. ${built.needs.text} Order ${orderId} waits meanwhile. Call sell again once the mandate is signed, and it's quoted if the signed limits cover it.`,
         { guidedSetup: built.needs.structured },
       )
     }
     return answer(
-      `No quote was sent for order ${orderId}, and nothing was reserved or declined. ${'stop' in built ? built.stop : ''}`.trim(),
+      `No quote was sent for order ${orderId}, and it wasn't declined. ${'stop' in built ? built.stop : ''}`.trim(),
     )
   }
 
@@ -1612,11 +1682,14 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   async function requestStatus(args: Record<string, unknown>): Promise<ToolAnswer> {
-    const waitMs = readWait(args)
+    const asksToWait = readWait(args)
+    const waitMs = connected ? Math.min(asksToWait, CONNECTED_WAIT * 1000) : asksToWait
     const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
     const read = (id: string) => agentRequest(id, calls)
     const found = await requestToRead(args.id, read)
     if ('text' in found) return found
+    const over = await letGoHere(found)
+    if (over) return over
     const until = Date.now() + waitMs
     const pauseMs = options.pollEvery ?? 2000
     const asked =
@@ -1629,16 +1702,134 @@ export function mcpAgentOn(host: McpHost) {
               new Promise((r) => setTimeout(r, Math.min(pauseMs, Math.max(0, until - Date.now())))),
             signal: AbortSignal.timeout(waitMs),
           })
-    // A booking turned down is named, so the person hears which one.
-    const sentence =
-      asked.request.kind === 'booking' && asked.request.status.state === 'declined'
-        ? unapprovedSentence(asked, await telling())
-        : requestSentence(asked)
+    // Read before the booking is carried on, since the folder lets go of one that ended.
+    const money = await endedMoney(asked)
+    // Without confirm_booking this is the call that carries a decided booking on, or hears it did.
+    if (asked.request.kind === 'booking' && !has('confirm_booking')) {
+      const { state } = asked.request.status
+      const carries = state !== 'declined' || (await keptAsk(asked.request.id)) === 'kept'
+      if (state !== 'waiting' && carries) {
+        // Waiting on the person and then on the seller comes out of the one wait asked for.
+        const carried = await carryBooking(
+          asked.request.id,
+          Math.max(1000, until - Date.now()),
+        ).catch((error: unknown) => {
+          // Their no is said all the same, beside what the lock shows or that it couldn't be read.
+          if (state !== 'declined' || error instanceof AlreadyBought) throw error
+          return null
+        })
+        // A no is the answer, unless the lock holds the booking all the same.
+        if (carried && (state !== 'declined' || money?.at === 'on_lock')) return carried
+      }
+    }
+    const sentence = await decidedSentence(asked, money)
     const structured = { ...requestFacts(asked), sentence }
     const answer = { text: sentence, structured, isError: false }
     const { status } = asked.request
     // A change that failed to land says why, so it ends with what to do next about that code.
     return status.state === 'failed' ? refusedAnswer(answer, status.reason) : answer
+  }
+
+  /** Whether the folder still keeps the booking a request asks about, saw it end, or holds none. */
+  async function keptAsk(requestId: string): Promise<'kept' | 'ended' | 'unknown'> {
+    const held = await heldBooking(store, requestId)
+    if (held) return held.ended ? 'ended' : 'kept'
+    const item = await loadAgentItem(store)
+    if (!item) return 'unknown'
+    const { chainId, lock } = item.business
+    const waits = await waitingBooking(store, { chainId, verifyingContract: lock }, requestId)
+    return waits ? 'kept' : 'unknown'
+  }
+
+  /** Whether its person dropped the booking a request asks about, by this folder's own record. */
+  async function bookingDropped(requestId: string): Promise<boolean> {
+    const held = await heldBooking(store, requestId)
+    if (held) return dropped.has(held.commitmentId)
+    const item = await loadAgentItem(store)
+    if (!item) return false
+    const { chainId, lock } = item.business
+    const waits = await waitingBooking(store, { chainId, verifyingContract: lock }, requestId)
+    return waits !== null && dropped.has(waits.agreement.message.commitmentId)
+  }
+
+  /** What an answer says of a booking its person dropped, in place of the link to approve it. */
+  async function droppedAnswer(requestId: string): Promise<ToolAnswer> {
+    const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
+    const { request } = await agentRequest(requestId, calls)
+    if (request.kind !== 'booking') throw new Error(`Request ${requestId} asks about no booking.`)
+    const money = await (await services()).heldForRequest(request)
+    return {
+      text: `Your person dropped the order this request asked about, so this agent funds nothing new for it. Don't send its link to your person, and if they were sent it, tell them to leave it${isOver(money) ? '' : ', since approving there can still book it'}. ${heldSentence(money)} If they want it after all, ask them first.`,
+      structured: { id: request.id, kind: request.kind, state: 'order_dropped', held: money.at },
+      isError: false,
+    }
+  }
+
+  /**
+   * An answer with no way to approve a booking its person dropped. Every answer passes here as it
+   * leaves, so whichever tool or run wrote the link, a dropped booking's never goes out.
+   */
+  async function withoutDropped(answer: ToolAnswer): Promise<ToolAnswer> {
+    const signing = /#sign-([0-9a-f]{32})\b/g
+    const said = quotedSpans(answer.text)
+      .map((part) => (part.quoted ? '' : part.text))
+      .join(' ')
+    const { approval, link } = answer.structured as {
+      approval?: { link?: unknown }
+      link?: unknown
+    }
+    const asks = `${said} ${String(approval?.link ?? '')}`
+    for (const [, id] of asks.matchAll(signing)) {
+      if (id && (await bookingDropped(id))) return droppedAnswer(id)
+    }
+    // A request decided since is said as it stands, without the link to it. With a record that can't
+    // be read the link goes too, and what became of the booking is still said.
+    const [, decided] = String(link ?? '').match(/#sign-([0-9a-f]{32})$/) ?? []
+    const gone = (id: string) =>
+      bookingDropped(id).catch((error: unknown) => {
+        if (error instanceof DroppedUnread) return true
+        throw error
+      })
+    if (!decided || !(await gone(decided))) return answer
+    const { link: _, ...structured } = answer.structured
+    return { ...answer, structured }
+  }
+
+  /** What's held for a booking whose request came to nothing, or null for any other request. */
+  async function endedMoney({ request }: AskedChange): Promise<HeldMoney | null> {
+    const ended = ['declined', 'expired', 'stale', 'failed'].includes(request.status.state)
+    return request.kind === 'booking' && ended ? (await services()).heldForRequest(request) : null
+  }
+
+  /** Where a request stands, and for a booking that came to nothing, what's held for it. */
+  async function decidedSentence(asked: AskedChange, money: HeldMoney | null): Promise<string> {
+    if (!money) return requestSentence(asked)
+    // A booking turned down is named, so the person hears which one.
+    return asked.request.status.state === 'declined'
+      ? unapprovedSentence(asked, money, await telling())
+      : `${requestSentence(asked)} ${heldSentence(money)}`
+  }
+
+  /**
+   * The answer about a booking still waiting on the person whose order this agent withdrew or saw
+   * end, or null for one it still keeps. Its link would have them approve what nobody funds.
+   */
+  async function letGoHere({ request }: AskedChange): Promise<ToolAnswer | null> {
+    if (request.kind !== 'booking' || request.status.state !== 'waiting') return null
+    const asked = await keptAsk(request.id)
+    // A drop Avow hasn't confirmed keeps the booking, since a reserve for it may still land.
+    if (asked === 'kept' && (await bookingDropped(request.id))) return droppedAnswer(request.id)
+    // One this folder never asked about is another agent's to carry on.
+    if (asked === 'kept') return null
+    if (asked === 'unknown' && !(await askedRequests(store)).includes(request.id)) return null
+    const money = await (await services()).heldForRequest(request)
+    // An order is let go only once nothing of it could land, so only a reserve or a failed read adds.
+    const more = money.at === 'on_lock' || money.at === 'unread' ? ` ${heldSentence(money)}` : ''
+    return {
+      text: `The order this request asked about is over, so there's nothing left to approve. Don't send its link to your person, and if they were sent it, tell them to leave it.${more} If they still want it, ask for it again.`,
+      structured: { id: request.id, kind: request.kind, state: 'order_over' },
+      isError: false,
+    }
   }
 
   const commitments = commitmentsTool({
@@ -1675,8 +1866,12 @@ export function mcpAgentOn(host: McpHost) {
   })
 
   /** Carries on the order or the thread a request asked about, or null when the folder keeps none. */
-  async function carryBooking(requestId: string): Promise<ToolAnswer | null> {
-    const held = await carryHeld(requestId)
+  async function carryBooking(
+    requestId: string,
+    /** How long it may wait on the booking, in milliseconds. */
+    wait?: number,
+  ): Promise<ToolAnswer | null> {
+    const held = await carryHeld(requestId, wait)
     if (held) return held
     const item = await loadAgentItem(store)
     const domain = item && {
@@ -1689,11 +1884,11 @@ export function mcpAgentOn(host: McpHost) {
     const id = kept.agreement.message.commitmentId.toLowerCase()
     const mine = await services()
     const sent = (await mine.unfinished()).find((r) => r.commitmentId.toLowerCase() === id)
-    if (sent) return order({ order: sent.orderId })
+    if (sent) return order({ order: sent.orderId }, undefined, wait)
     const thread = (await mine.threads()).find(
       (r) => r.proposal.move.commitmentId.toLowerCase() === id,
     )
-    if (thread) return threadTools.negotiate({ order: thread.orderId })
+    if (thread) return threadTools.negotiate({ order: thread.orderId }, wait)
     const after = await afterReserve(requestId)
     if (after) return after
     return {
@@ -2021,13 +2216,33 @@ export function mcpAgentOn(host: McpHost) {
    */
   async function namingPurchase(name: string, answer: ToolAnswer): Promise<ToolAnswer> {
     if (!BUYING_TOOLS.has(name)) return answer
-    const { order: sent, reference } = answer.structured as {
+    const {
+      order: sent,
+      reference,
+      approval,
+      id,
+      alreadyBought,
+    } = answer.structured as {
+      alreadyBought?: { purchase?: unknown }
       order?: unknown
       reference?: { commitmentId?: unknown }
+      approval?: { request?: unknown }
+      id?: unknown
     }
     const made = [sent, reference?.commitmentId].find((id) => typeof id === 'string')
-    if (made === undefined) return answer
-    const purchase = await (await services()).purchaseId(made).catch(() => null)
+    // One bought before names its purchase beside the rest of what it was.
+    const before = alreadyBought?.purchase
+    if (typeof before === 'string') {
+      return { ...answer, structured: { ...answer.structured, purchase: before } }
+    }
+    const request = approval?.request ?? (name === 'request_status' ? id : undefined)
+    const asked = typeof request === 'string' ? request : null
+    if (made === undefined && asked === null) return answer
+    const mine = await services()
+    const purchase = await (made !== undefined
+      ? mine.purchaseId(made)
+      : mine.heldPriceBooking(asked ?? '').then((b) => b?.purchaseId ?? null)
+    ).catch(() => null)
     return purchase === null
       ? answer
       : { ...answer, structured: { ...answer.structured, purchase } }
@@ -2053,10 +2268,13 @@ export function mcpAgentOn(host: McpHost) {
   }
 
   function seeThrough(mine: SandboxServices, orderId: string) {
+    const stop = new AbortController()
     const run: BuyRun = {
       ended: null,
       failed: null,
       asked: null,
+      stop,
+      done: Promise.resolve(),
     }
     const onStep = (step: ServiceBuyStep) => {
       run.asked = step.step === 'asked' ? step.asked : null
@@ -2064,7 +2282,8 @@ export function mcpAgentOn(host: McpHost) {
     }
     buying.set(orderId, run)
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    const seen = mine.buy({ resume: orderId, ...every, onStep, signal: stopping.signal }).then(
+    const signal = AbortSignal.any([stopping.signal, stop.signal])
+    run.done = mine.buy({ resume: orderId, ...every, onStep, signal }).then(
       (outcome) => {
         run.ended = outcome
       },
@@ -2072,7 +2291,7 @@ export function mcpAgentOn(host: McpHost) {
         run.failed = { error }
       },
     )
-    keepSeeing(seen)
+    keepSeeing(run.done)
     return run
   }
 
@@ -2089,13 +2308,65 @@ export function mcpAgentOn(host: McpHost) {
     askLead,
     telling,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
-    wait: options.orderWait ?? ORDER_WAIT_MS,
+    wait: orderWait,
+    sellerWait: connected ? CONNECTED_STEP_MS : SELLER_ANSWERS_MS,
   })
 
+  /** The bookings kept at a held price that their person hasn't dropped. */
+  async function stillWanted() {
+    const kept = await heldRequests(store)
+    const gone = await Promise.all(kept.map((b) => dropped.has(b.commitmentId)))
+    return kept.filter((_, n) => !gone[n])
+  }
+
+  /** The console this server's links open, and for a connected app the code its pages show. */
+  async function consoleLinks(): Promise<ConsoleLinks> {
+    if (!connected) return { consoleUrl, code: null }
+    // A store that hangs costs an answer its code, and never the answer.
+    const agent = await Promise.race([
+      loadAgentItem(store).catch(() => null),
+      noneAfter(LATE_READ_MS),
+    ])
+    const key = agent && 'mandate' in agent ? agent.mandate.message.agentKey : null
+    return { consoleUrl, code: key && pairingCode(key) }
+  }
+
+  /**
+   * What a connected app hears when a call takes longer than it may. Links already waiting on the
+   * person come first, since they have only minutes to approve.
+   */
+  async function stillUnderWay(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
+    // What the store keeps says this at once, whatever is slow to answer.
+    const kept = BUYING_TOOLS.has(name)
+      ? await Promise.race([stillWanted().catch(() => []), noneAfter(LATE_READ_MS)])
+      : []
+    const waiting = kept.filter(
+      (b) =>
+        !b.ended &&
+        b.lapsesAt > clock() &&
+        (args.id === undefined ? name !== 'request_status' : b.requestId === args.id),
+    )
+    const links = waiting.map(
+      (b) =>
+        `Send your person this link, unless they decided already: ${approvalRequestLink(b.requestId)}. They approve one booking there with their passkey, ${b.quantity} × ${quotedText(b.offer.item.name)}. Then call confirm_booking with request ${b.requestId} to hear where it got to.`,
+    )
+    return {
+      text: [
+        ...links,
+        "This call is still under way, and this answer doesn't say how it ended. Make the same call again to hear where it got to, which never buys the same thing twice.",
+      ].join('\n\n'),
+      structured: { status: 'still_under_way', waiting: waiting.map((b) => b.requestId) },
+      isError: false,
+    }
+  }
+
   /** Where the booking a request asked about at a held price stands, or null when it's no such one. */
-  async function carryHeld(requestId: string): Promise<ToolAnswer | null> {
-    const at = await heldTools.carryOn(requestId)
-    return at && ('orderId' in at ? order({ order: at.orderId }) : at.answer)
+  async function carryHeld(requestId: string, wait?: number): Promise<ToolAnswer | null> {
+    const until = Date.now() + (wait ?? 0)
+    const at = await heldTools.carryOn(requestId, wait === undefined ? {} : { wait })
+    if (!at || 'answer' in at) return at && at.answer
+    const left = wait === undefined ? undefined : Math.max(0, until - Date.now())
+    return order({ order: at.orderId }, undefined, left)
   }
 
   const orderFacts = (order: ServiceOrder) => {
@@ -2120,10 +2391,22 @@ export function mcpAgentOn(host: McpHost) {
   async function order(
     args: Record<string, unknown>,
     onRead?: (order: ServiceOrder) => void,
+    /** How long it may wait on an order it carries on, in milliseconds. */
+    most = orderWait,
   ): Promise<ToolAnswer> {
-    if (args.order === undefined && orderNamesConstraints(args)) return tools.quoteOrder(args)
+    if (args.order === undefined && orderNamesConstraints(args)) {
+      // A card is confirmed with confirm_booking, so without it a limit here could hold nothing.
+      if (has('confirm_booking')) return tools.quoteOrder(args)
+      throw new RangeError(
+        'order takes no price or delivery limit here. Call want with what your person said, which holds the booking to it.',
+      )
+    }
     const mine = await services()
     let orderId = typeof args.order === 'string' ? args.order.trim() : ''
+    // A bargain is an order too, so its id carries it on here.
+    if (orderId !== '' && (await mine.threads()).some((r) => r.orderId === orderId)) {
+      return threadTools.negotiate({ order: orderId }, most)
+    }
     const said: string[] = []
     if (orderId === '') {
       const offer = readSharedOffer(args.offer)
@@ -2175,7 +2458,7 @@ export function mcpAgentOn(host: McpHost) {
     const run = buying.get(orderId) ?? (known ? seeThrough(mine, orderId) : null)
     if (run) {
       const started = Date.now()
-      const wait = options.orderWait ?? ORDER_WAIT_MS
+      const wait = most
       // The person has to hear of a new ask at once, and a later call waits on their answer.
       const told = run.asked?.request.id
       const news = () => run.asked !== null && run.asked.request.id !== told
@@ -2264,9 +2547,9 @@ export function mcpAgentOn(host: McpHost) {
         // What was turned down is named in the outcome, with no order to act on.
         ...(unapproved ? [] : [orderSentence(now)]),
         again
-          ? `The supplier hasn't answered yet, and nothing was reserved. To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${nearWords(again.orderAgainBefore, told)}.`
+          ? `${endedWords("The supplier hasn't answered yet", again.money)} To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${nearWords(again.orderAgainBefore, told)}.`
           : outcome
-            ? `${run?.held && soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome, told)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
+            ? `${run?.held && soldOut(outcome) ? soldOutWhileDeciding(outcome.money) : outcomeSentence(outcome, told)}${fromCard ? ' It came from a card your person confirmed, so it is never sent again. Make a new card to order again.' : ''}`
             : seesOn,
         checkAt,
         // A name another business wrote stands in what was turned down.
@@ -2443,7 +2726,7 @@ export function mcpAgentOn(host: McpHost) {
     if (declined) {
       const sent: OrderDeclineRequest = declined
       return {
-        text: `Declined order ${orderId}, so the buyer's agent hears why and nothing is reserved. ${declineSentence(sent)}${ownRefusal ? ` Your seller's mandate refused it as ${ownRefusal}.` : ''} ${notice}`.trim(),
+        text: `Declined order ${orderId}, so the buyer's agent hears why. ${declineSentence(sent)}${ownRefusal ? ` Your seller's mandate refused it as ${ownRefusal}.` : ''} ${notice}`.trim(),
         structured: { ...orderFacts(waiting), step: 'declined', reason: sent.reason },
         isError: false,
       }
@@ -2492,7 +2775,7 @@ export function mcpAgentOn(host: McpHost) {
       return { text: declined.why, structured: { order: orderId, step: null }, isError: true }
     }
     return {
-      text: `Declined order ${orderId}, so the buyer's agent hears why and nothing is reserved. ${declineSentence(declined.sent)}`,
+      text: `Declined order ${orderId}, so the buyer's agent hears why. ${declineSentence(declined.sent)}`,
       structured: { ...orderFacts(declined.order), step: 'declined', reason },
       isError: false,
     }
@@ -2504,25 +2787,61 @@ export function mcpAgentOn(host: McpHost) {
     const mine = await services()
     // This server stops seeing the thread through first, so it never funds what it withdraws,
     // whether it was seeing it through as a thread or as the order under an award.
+    const watched = threadTools.seeing(orderId)
     await threadTools.stop(orderId)
     await auctions.stop(orderId)
-    const thread = await mine.withdrawThread(orderId)
+    // This agent funds nothing new for it by now, whatever Avow answered.
+    const unconfirmed = async (error: unknown): Promise<ToolAnswer> => {
+      if (!(error instanceof WithdrawalUnconfirmed)) throw error
+      const at = withdrawableAt(error)
+      const answer = {
+        text: `${unconfirmedSentence(error, await telling())}${connected ? ' If your person was sent a link to approve it, tell them to leave it.' : ''}`,
+        structured: {
+          order: orderId,
+          status: at === null ? 'not_confirmed' : 'still_landing',
+          held: error.money.at,
+          retryAt: at === null ? null : Number(at),
+        },
+        isError: true,
+      }
+      return at === null ? refusedAnswer(answer, error.reason) : answer
+    }
+    const thread = await mine.withdrawThread(orderId).catch(async (error: unknown) => {
+      // Kept only where a reserve may be held, so its end is still seen through.
+      if (watched && (await mine.threads()).some((r) => r.orderId === orderId)) {
+        await threadTools.keepSeeing(orderId)
+      }
+      return unconfirmed(error)
+    })
+    if (thread && 'text' in thread) return thread
     if (thread) {
       return {
-        text: `Withdrew thread order ${orderId}. Nothing is reserved, and the seller can no longer agree to it.`,
+        text: `Withdrew thread order ${orderId}, so the seller can no longer agree to it. ${heldSentence(thread.money)}`,
         structured: { order: orderId, status: thread.status, step: 'withdrawn' },
         isError: false,
       }
     }
-    const order = await mine.withdrawOrder(orderId)
+    const run = buying.get(orderId)
+    run?.stop.abort(new Error('Stopped seeing the order through'))
+    await run?.done
+    buying.delete(orderId)
+    const withdrawn = await mine.withdrawOrder(orderId).catch(async (error: unknown) => {
+      // Kept only where a reserve may be held, so its end is still seen through.
+      if (run && (await mine.unfinished()).some((r) => r.orderId === orderId)) {
+        seeThrough(mine, orderId)
+      }
+      return unconfirmed(error)
+    })
+    if ('text' in withdrawn) return withdrawn
     return {
-      text: `Withdrew order ${orderId}. Nothing is reserved, and the supplier can no longer be funded for it.`,
-      structured: orderFacts(order),
+      text: `Withdrew order ${orderId}. ${heldSentence(withdrawn.money)}${isOver(withdrawn.money) ? " Any link your person was sent to approve it is over, so don't send it again." : ` The order is kept, and order with order ${orderId} says where it got to.`}`,
+      structured: orderFacts(withdrawn),
       isError: false,
     }
   }
 
   const threadTools = threadMoveTools(services, {
+    stopping: stopping.signal,
     readOffer: readSharedOffer,
     askLead,
     telling,
@@ -2540,7 +2859,7 @@ export function mcpAgentOn(host: McpHost) {
       const said = { order, terms, receipt, supplier, registered, agentKey, listed, told, rest }
       return orderChat(said).text
     },
-    wait: options.orderWait ?? ORDER_WAIT_MS,
+    wait: orderWait,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
   })
 
@@ -2587,6 +2906,8 @@ export function mcpAgentOn(host: McpHost) {
    */
   async function withAuthority(told: ToolAnswer): Promise<ToolAnswer> {
     if (told.isError || told.structured.at !== 'connected') return told
+    // The answer already says an agent that only sells can't buy, and it has no limits to add.
+    if (told.structured.onlySells === true) return told
     try {
       const now = await authorityAnswer(await open(null))
       return {
@@ -2622,8 +2943,6 @@ export function mcpAgentOn(host: McpHost) {
     (REQUEST_TOOLS as readonly string[]).includes(name)
   const isServiceTool = (name: string): name is ServiceTool =>
     (SERVICE_TOOLS as readonly string[]).includes(name)
-  const isSliceTool = (name: string): name is SliceTool =>
-    (SLICE_TOOLS as readonly string[]).includes(name)
   const isAuctionTool = (name: string): name is AuctionTool =>
     (AUCTION_TOOLS as readonly string[]).includes(name)
   const auctions = auctionTools({
@@ -2663,8 +2982,35 @@ export function mcpAgentOn(host: McpHost) {
      */
     async stop(): Promise<void> {
       stopping.abort()
-      await Promise.allSettled([...seeing])
+      await Promise.allSettled([...seeing, ...threadTools.runs()])
       await workers?.stop()
+    },
+    /**
+     * Sees through everything the store keeps unfinished: orders, bargains and bookings a person
+     * decides while a seller holds the price. Work this server already follows is left to its run,
+     * and a run that stopped on an error is started again, so a caller can ask as often as it likes.
+     * Nothing new is bought, and a bargain's own next move is never made here.
+     */
+    async carryOn(): Promise<void> {
+      const { orders, threads, asks } = await openWork(store)
+      if (orders.length + threads.length + asks.length === 0) return
+      const mine = await services()
+      for (const id of orders) {
+        const run = buying.get(id)
+        if (!run || run.failed) seeThrough(mine, id)
+      }
+      for (const id of asks) await heldTools.follow(id)
+      for (const id of threads) await threadTools.keepSeeing(id)
+    },
+    /**
+     * How many orders, bargains and asks are unfinished: the ones the store keeps, and the bookings a
+     * call left under way that it holds nothing of yet. Those are read first, so one written meanwhile
+     * may count twice for a moment and never drops out between the two.
+     */
+    async open(): Promise<number> {
+      const unkept = heldTools.unkept()
+      const { orders, threads, asks } = await openWork(store)
+      return unkept + orders.length + threads.length + asks.length
     },
     /**
      * The tool sets listed now: `buying`, the ones the server started with, the ones the folder
@@ -2683,12 +3029,13 @@ export function mcpAgentOn(host: McpHost) {
           t.name === 'test_sellers' ? testSellersTool(has) : t,
         ]),
       )
-      return toolsIn(await agentSets())
+      // A server that names its tools lists every one of them, whichever set each is in.
+      return toolsIn(options.tools ? TOOL_SETS : await agentSets())
         .flatMap((name) => {
           const t = byName.get(name)
           return t ? [t] : []
         })
-        .map((t) => words.tool(listedTool(t)))
+        .map((t) => words.tool(listedTool(isConnectedApp(has) ? connectedTool(t) : t)))
     },
     /** The cards the tools this server has are shown on, and no others. */
     cards: (): readonly ServedCard[] =>
@@ -2700,8 +3047,46 @@ export function mcpAgentOn(host: McpHost) {
      * since the client may run the model's shell anywhere. Every answer the server sends comes from
      * here, so none leaves with facts JSON can't carry.
      */
-    async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-      const answer = await namingPurchase(name, await this.answerHere(name, args))
+    async call(
+      name: string,
+      args: Record<string, unknown>,
+      /** Given a promise that ends when the call's own work does, answered or not, and never fails. */
+      working?: (ended: Promise<void>) => void,
+    ): Promise<ToolAnswer> {
+      const whole = this.wholeAnswer(name, args)
+      working?.(
+        whole.then(
+          () => {},
+          () => {},
+        ),
+      )
+      if (!connected) return whole
+      // The work goes on past the limit, and the same call made again finds it.
+      whole.catch(() => {})
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<ToolAnswer>((answer) => {
+        timer = setTimeout(
+          () =>
+            // Both are read from the store at once, so a slow one costs the answer half a second in all.
+            void Promise.all([stillUnderWay(name, args), consoleLinks()]).then(([said, links]) =>
+              answer(sendable(name, withConsole(inHostCalls(said, has), links))),
+            ),
+          options.callLimit ?? CONNECTED_LIMIT_MS,
+        )
+      })
+      return Promise.race([whole, late]).finally(() => clearTimeout(timer))
+    },
+    /** One tool call's whole answer, however long it takes. */
+    async wholeAnswer(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
+      const said = await namingPurchase(name, await this.answerHere(name, args))
+        .then(withoutDropped)
+        .catch((error: unknown) => {
+          // With a record it can't read, no link goes out that may be for a dropped booking.
+          if (!(error instanceof DroppedUnread)) throw error
+          return { text: error.message, structured: {}, isError: true }
+        })
+      const worded = connected ? connectedAnswer(said) : said
+      const answer = withConsole(inHostCalls(worded, has), await consoleLinks())
       const next = answer.structured.nextStep
       return sendable(name, {
         ...answer,
@@ -2847,6 +3232,12 @@ export function mcpAgentOn(host: McpHost) {
   }
 }
 
+/** How long a late answer waits on the store for the links it opens with, in milliseconds. */
+const LATE_READ_MS = 500
+
+const noneAfter = (ms: number) =>
+  new Promise<never[]>((done) => void setTimeout(done, ms, []).unref())
+
 /** The tools whose answer can name a purchase. */
 const BUYING_TOOLS: ReadonlySet<string> = new Set([
   'want',
@@ -2855,6 +3246,7 @@ const BUYING_TOOLS: ReadonlySet<string> = new Set([
   'book',
   'confirm_booking',
   'order_award',
+  'request_status',
 ])
 
 const unknownTool = (name: string): ToolAnswer => ({

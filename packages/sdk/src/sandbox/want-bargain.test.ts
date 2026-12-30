@@ -14,6 +14,7 @@ import { type Hex, keccak256, stringToHex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { noIntents } from '../test/no-intents.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import type { ServicePreflight } from './agent.js'
 import { sellerBargainMove } from './seller-bargain.js'
 import type { SellerStanding } from './seller-mandate.js'
@@ -166,7 +167,7 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     else await seller.declineThread(order.orderId, { reason: picked.reason })
   }
   const buying = threadBuying({
-    mayStillLand: async () => false,
+    whatIsHeld: async () => NOTHING_HELD,
     businessId: BUYER,
     store: memoryStore(),
     domain,
@@ -222,6 +223,7 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     negotiate: buying.negotiate,
     counterOffer: buyer.counterOffer,
     acceptProposal: buyer.acceptProposal,
+    moneyOf: async () => NOTHING_HELD,
     withdrawThread: async (orderId: string) => buyer.declineThread(orderId, null),
     now: () => NOW + 10n,
     secret: async () => SECRET,

@@ -31,6 +31,7 @@ export * from './job/customer.js'
 export * from './job/quote.js'
 export * from './lock.js'
 export * from './moderato.js'
+export * from './passkey-reserve.js'
 export * from './report.js'
 export {
   type AccountLock,
@@ -103,6 +104,7 @@ export {
   trustedFactory,
   trustedFactoryAddresses,
 } from './sandbox/deployment.js'
+export { WithdrawalUnconfirmed } from './sandbox/dropped.js'
 export * from './sandbox/fees.js'
 export {
   FIRM_QUOTE_WAIT_MS,
@@ -116,6 +118,7 @@ export {
   NO_BUSINESS_YET,
   sellFirmQuote,
 } from './sandbox/firm-quote-selling.js'
+export type { HeldMoney } from './sandbox/held-money.js'
 export {
   AlreadyBought,
   type BuyingIntent,

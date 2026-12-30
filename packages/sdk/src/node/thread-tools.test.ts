@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import type { SandboxServices } from '../sandbox/services.js'
 import type { ThreadBuyOutcome } from '../sandbox/thread-buying.js'
 import { ThreadMoveRefusal } from '../sandbox/thread-moves.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import { threadReceipt } from './services.js'
 import { readCounterFlags, readNegotiateFlags } from './thread-commands.js'
 import { MOVE_AS_AGREED, threadFacts, threadMoves } from './thread-facts.js'
@@ -242,6 +243,7 @@ describe('the negotiate tool', () => {
         ok: false,
         turn: null,
         reason: 'proposal.unacceptable',
+        money: NOTHING_HELD,
         order: thread([{ side: 'supplier', kind: 'decline' }]),
       }),
     ).toBe('The thread ended with reason code proposal.unacceptable, and nothing was reserved.')

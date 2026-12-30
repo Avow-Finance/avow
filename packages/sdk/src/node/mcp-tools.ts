@@ -845,7 +845,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Declines a service order to your business before the buyer funds it, for an agent connected to sell, so the buyer's agent learns why instead of waiting for the order to lapse. Give a reason code from the list, and only the fields it allows. Use supplier.not_authorized when your seller's mandate refuses the order, since a decline names no limit. offer.superseded names the version of the item you publish now, which this server reads from your folder. A time to ask again is advice to the buyer, and nothing holds either side to it. Nothing is reserved, and a declined order takes no quote.",
+      "Declines a service order to your business before the buyer funds it, for an agent connected to sell, so the buyer's agent learns why instead of waiting for the order to lapse. Give a reason code from the list, and only the fields it allows. Use supplier.not_authorized when your seller's mandate refuses the order, since a decline names no limit. offer.superseded names the version of the item you publish now, which this server reads from your folder. A time to ask again is advice to the buyer, and nothing holds either side to it. A declined order takes no quote.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -880,7 +880,7 @@ export const MCP_TOOLS = [
       openWorldHint: true,
     },
     description:
-      "Withdraws a service order your business sent, before it's funded, so the supplier stops working on it. Any active agent of the business can withdraw one, including an order another of its agents sent. Nothing is reserved, and a quote that came back can no longer be funded. Once the lock holds the reserve, the lock decides the order and it can't be withdrawn here.",
+      "Withdraws a service order your business sent, before it's funded, so the supplier stops working on it. Any active agent of the business can withdraw one, including an order another of its agents sent. The answer says what your lock holds for it, and a quote that came back can no longer be funded. Once the lock holds the reserve, the lock decides the order and it can't be withdrawn here.",
     inputSchema: {
       type: 'object',
       properties: {

@@ -92,6 +92,32 @@ describe('an agent that only sells, asked to buy', () => {
     expect(done.status).toBe(1)
   })
 
+  it('says of its authority that it only sells, with no buying limit and nothing read or sent', async () => {
+    const folder = tempFolder('avow-only-sells-')
+    await sellingFolder(fileStore(join(folder, '.avow')))
+    let sent = 0
+    const agent = mcpAgent(folder, {
+      fetch: (async () => {
+        sent += 1
+        throw new Error('Nothing is sent')
+      }) as typeof fetch,
+    })
+    const told = await agent.call('authority', {})
+    expect(told.isError).toBe(false)
+    expect(told.text).toContain('This agent only sells for sandbox-shop')
+    expect(told.text).toContain('No lock or keychain holds a seller to it')
+    expect(told.text).not.toMatch(/\$|commit up to|a day|at once/)
+    expect(Object.keys(told.structured).sort()).toEqual([
+      'agentId',
+      'businessId',
+      'expiry',
+      'mandateHash',
+      'onlySells',
+      'screen',
+    ])
+    expect(sent).toBe(0)
+  })
+
   it('is told apart by its mandate alone', async () => {
     const sells = await loadAgentItem(await sellingFolder())
     const buys = await loadAgentItem(

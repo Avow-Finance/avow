@@ -40,18 +40,30 @@ import { threadMailbox } from './thread-mailbox.js'
  */
 export interface AskedChain {
   witness: Hex | null
-  onLock: { state: string } | null
+  onLock: { state: string; acceptBy?: bigint } | null
+  /** Whether the lock can't be read just now. */
+  unread?: boolean
   /** Whether the lock's events say the seller never accepted a reserve it gave back. */
   neverAccepted?: boolean
   profile: unknown
   /** The finalized block's time, in unix seconds. */
   finalized?: bigint
+  /** Whether the keychain lets the buyer's key only sign. */
+  signsOnly?: boolean
 }
 
-const BUYER = 'sandbox-buyer'
+/** What the keychain answers of the buyer's key, or null for any other read. */
+export function keychainAnswers(chain: AskedChain, functionName: string) {
+  if (functionName === 'getKey') return { enforceLimits: true, isRevoked: false }
+  if (functionName === 'getAllowedCalls') return [true, chain.signsOnly ? [] : [{ target: LOCK }]]
+  return null
+}
+
+const BUYER_ID = 'sandbox-buyer'
 export const SELLER = 'sandbox-seller'
 const HOUR = 3600n
 export const REQUEST = 'c0'.repeat(16)
+const REQUEST_ID = REQUEST
 
 const draft = {
   item: { name: 'Transcript', summary: 'One hour of audio transcribed into English text' },
@@ -69,6 +81,9 @@ const draft = {
   },
 } as const
 
+/** The transaction a person's passkey funds a reserve in. */
+export const PASSKEY_TRANSACTION: Hex = `0x${'7a'.repeat(32)}`
+
 export const QUOTE_ASK = 'd0'.repeat(16)
 
 /** Two units at $50, whose $50 reserve is above the $40 the buyer's agent may reserve by itself. */
@@ -76,7 +91,7 @@ export async function quotedOrder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
   /** Which bookings it asks about: above a $40 reserve, none, or above a price, for an order at $100. */
-  rule: 'above' | 'never' | { askAbove: bigint } = 'above',
+  rule: 'above' | 'never' | 'always' | { askAbove: bigint } = 'above',
 ) {
   const w = await askingFolder(chain, caps, rule)
   const placed = await w.buying.order({ offer: w.version, quantity: 2 })
@@ -101,18 +116,20 @@ export async function openToBargain(...o: Parameters<typeof askingFolder>) {
 export async function askingFolder(
   chain: AskedChain,
   caps?: { perCommitment: bigint; atOnce: bigint },
-  rule: 'above' | 'never' | { askAbove: bigint } = 'above',
+  rule: 'above' | 'never' | 'always' | { askAbove: bigint } = 'above',
   /** Whether the seller's offer opens its price, so a want under its listing is bargained for. */
   opens = false,
+  /** Who buys and the request's id, for a test with two customers in one process. */
+  ids: { buyer: string; request: string } = { buyer: BUYER_ID, request: REQUEST_ID },
 ) {
+  const { buyer: BUYER, request: REQUEST } = ids
   const buyer = await folderWithAgent(BUYER, {
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
     ...(typeof rule === 'object'
       ? { askAbove: rule.askAbove }
       : {
-          approvalRule:
-            rule === 'never' ? { kind: 'never' } : { kind: 'above', amount: dollars(40) },
+          approvalRule: rule === 'above' ? { kind: 'above', amount: dollars(40) } : { kind: rule },
         }),
     ...(caps ? { caps } : {}),
   })
@@ -131,6 +148,8 @@ export async function askingFolder(
     reserves: [] as Record<string, unknown>[],
     /** How many reports of a reserve Avow was sent. */
     reports: 0,
+    /** The transaction the last report named. */
+    reportedIn: null as string | null,
     /** The mandate versions the seller said it reads when it quoted. */
     sellerReads: null as string | null,
     /** The firm quote asks sent, the ones withdrawn, and the orders. */
@@ -154,6 +173,8 @@ export async function askingFolder(
     threadShown: 'withdrawn' as 'withdrawn' | 'open' | 'strangers',
     /** Avow refuses the buyer's withdrawal of its thread. */
     keepsThread: false,
+    /** Avow refuses the buyer's withdrawal of its order, as while an approved reserve can land. */
+    keepsOrder: false,
   }
   let held: Record<string, unknown> | null = null
   /** What Avow holds as the basis of an ask, and why it refuses one, when it does. */
@@ -193,6 +214,7 @@ export async function askingFolder(
     requestedAt: '1800000000',
     status,
     ...(status === 'requested' ? {} : { quote }),
+    ...(status === 'withdrawn' ? { withdrawnAt: '1800000000' } : {}),
     ...(status === 'declined'
       ? {
           decline: {
@@ -341,6 +363,7 @@ export async function askingFolder(
     }
     if (path.endsWith('/reserved')) {
       seen.reports++
+      seen.reportedIn = body.fundedIn
       if (!avow.finds) return json({ error: { reason: 'order.unknown', message: 'None' } }, 404)
       if (avow.lags) {
         return json({ error: { reason: 'chain.reserve_missing', message: 'Not yet' } }, 409)
@@ -381,6 +404,16 @@ export async function askingFolder(
     if (path === SANDBOX_PATHS.sellerMandates && sellersMandate) return json(sellersMandate)
     if (path === SANDBOX_PATHS.agentMandates || path === SANDBOX_PATHS.sellerMandates) {
       return json({ error: { reason: 'request.invalid', message: 'No such route' } }, 404)
+    }
+    const { orderId } = request
+    if (typeof orderId === 'string' && path === SANDBOX_PATHS.serviceWithdraw(orderId)) {
+      if (sellerAct.keepsOrder) {
+        const retryAt = String(Math.floor(Date.now() / 1000) + 180)
+        const message = "It can't be withdrawn until `retryAt`"
+        return json({ error: { reason: 'order.out_of_step', message, retryAt } }, 409)
+      }
+      status = 'withdrawn'
+      return json(order())
     }
     if (path.startsWith(SANDBOX_PATHS.serviceOrders)) return json(order())
     return json({ error: { reason: 'request.invalid', message: `No such route: ${path}` } }, 404)
@@ -433,6 +466,31 @@ export async function askingFolder(
       if (!asked) throw new Error('nothing was asked')
       const at = Math.floor(Date.now() / 1000).toString()
       asked = { ...asked, status: { state: 'active', at, transaction: null } }
+    },
+    /**
+     * The person's passkey sent the reserve itself, and it's on its way, on the lock or never
+     * landed. Avow holds no approval of theirs beside that transaction.
+     */
+    passkeySends(state: 'executing' | 'active' | 'failed', transaction = PASSKEY_TRANSACTION) {
+      if (!asked) throw new Error('nothing was asked')
+      const at = Math.floor(Date.now() / 1000).toString()
+      const how = state === 'failed' ? { reason: 'chain.reserve_missing' } : { transaction }
+      asked = { ...asked, status: { state, at, ...how } }
+      if (state === 'active') chain.onLock = { state: 'reserved', acceptBy: 1_900_000_000n }
+    },
+    /** The account's root key, which stands for its person's passkey. */
+    root: buyer.root,
+    /** The request as Avow holds it. */
+    request() {
+      const read = parseApprovalRequest(asked)
+      if (!read.ok || read.value.kind !== 'booking') throw new Error('nothing was asked')
+      return read.value
+    },
+    /** The seller accepts the reserve on the lock, some time after it landed. */
+    sellerAccepts() {
+      if (status !== 'reserved') throw new Error('no reserve to accept')
+      status = 'accepted'
+      chain.onLock = { state: 'accepted' }
     },
     /** The administrator's answer, as Avow then holds it on the request. */
     decide(state: 'approved' | 'declined') {

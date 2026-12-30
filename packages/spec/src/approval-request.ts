@@ -550,27 +550,42 @@ export const signedHumanApprovalJson = z.strictObject({
 })
 
 /**
- * Whether a booking request in this state carries a person's approval: always once approved or
- * used, never while it waits, once declined or when it lapsed unanswered, and either way once stale
- * or lapsed after an approval, since both can follow an approval or come without one.
+ * Whether a booking request in this state carries a person's approval: always once approved, never
+ * while it waits, once declined or when it lapsed unanswered, and either way once stale or lapsed
+ * after an approval, since both can follow an approval or come without one. One that was used
+ * carries it where the agent funded the reserve. Where the person's passkey funds it, the status
+ * names that transaction, which is the approval, and nothing was signed beside it.
  */
 function bookingApprovalFits(s: ApprovalStatus, carries: boolean): boolean {
   switch (s.state) {
     case 'approved':
-    case 'active':
       return carries
+    case 'active':
+      return carries === (s.transaction === null)
+    case 'executing':
+      return !carries && s.transaction !== null
     case 'waiting':
     case 'declined':
     case 'cancelled':
+    case 'failed':
       return !carries
     case 'expired':
       return s.approvedAt !== null || !carries
     case 'stale':
       return true
-    case 'executing':
-    case 'failed':
-      return false
   }
+}
+
+/**
+ * The transaction a person's passkey funded a booking request's reserve in, or null for a request
+ * that waits, was decided another way or whose reserve its agent sends. `executing` says it's on
+ * its way and `active` that Avow read the reserve on the lock. It's Avow's word, so whoever tells a
+ * person their money is reserved reads the lock first.
+ */
+export function passkeyFundedIn(request: ApprovalRequest): Hex | null {
+  const { status } = request
+  if (request.kind !== 'booking') return null
+  return status.state === 'executing' || status.state === 'active' ? status.transaction : null
 }
 
 const recordBase = {
@@ -682,18 +697,12 @@ export const approvalRequestJson = z
         basis: KIND_FIELDS.booking.basis,
         /**
          * The administrator's approval of the booking, signed by the business account, once they
-         * approved it, and null until then. The agent sends it with the reserve request.
+         * approved it, and null until then. The agent sends it with the reserve request. It stays
+         * null where their passkey funds the reserve itself, for an agent whose key only signs. Avow
+         * serves such a record to that agent alone, since an SDK from before it refuses one.
          */
         humanApproval: signedHumanApprovalJson.nullable(),
       })
-      // An approved booking is funded by the agent's reserve. It has no change of its own to land.
-      .refine(
-        ({ status: s }) =>
-          s.state !== 'executing' &&
-          s.state !== 'failed' &&
-          (s.state !== 'active' || s.transaction === null),
-        'a booking has no change to land',
-      )
       .refine(
         ({ status: s, humanApproval: h }) => bookingApprovalFits(s, h !== null),
         'a booking carries its approval once a person approved it, and none before',

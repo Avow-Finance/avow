@@ -159,9 +159,9 @@ export function earlierSentence(
       return `${did('ordered')}, and it waits for the seller to accept.${receipt}`
     case 'under_way':
       if (p.order?.kind === 'held') {
-        return `${did('asked for')}, and it's your administrator's to approve, with nothing reserved yet.`
+        return `${did('asked for')}, and it's your administrator's to approve.`
       }
-      return `${did('ordered')}, and it's still under way with nothing reserved yet.`
+      return `${did('ordered')}, and it's still under way.`
     case 'unsettled':
       return `${did('ordered')}, and its reserve may still land. Ask again in three minutes to hear where it got to.`
     case 'never_landed':
@@ -989,13 +989,19 @@ export function intentDesk(deps: IntentDeskDeps) {
     if (i) await drop(i.purchaseId)
   }
 
+  /** Avow's record of the purchase a commitment was for, even once this folder let it go, or null. */
+  async function atAvow(commitmentId: Hex): Promise<PurchaseStanding | null> {
+    const id = commitmentId.toLowerCase()
+    const list = await readAtAvow((await of(commitmentId))?.purchaseId ?? null)
+    return list?.find((r) => r.commitmentId.toLowerCase() === id) ?? null
+  }
+
   /**
    * Whether an approved reserve that isn't on the lock can never land: nothing is there at a
    * finalized block past its approval's expiry, or past `acceptBy` where Avow keeps no record.
    */
   async function neverLands(commitmentId: Hex, acceptBy: bigint): Promise<boolean> {
-    const i = await of(commitmentId)
-    const p = i && (await readAtAvow(i.purchaseId))?.find((r) => r.commitmentId === i.commitmentId)
+    const p = await atAvow(commitmentId)
     const closes = p?.stage.at === 'approved' ? p.stage.expiry : acceptBy
     return (await onChain(commitmentId, closes)) === null && !(await deps.held(commitmentId))
   }
@@ -1011,8 +1017,7 @@ export function intentDesk(deps: IntentDeskDeps) {
 
   /** Whether Avow's record says it approved a commitment's reserve, or null when it holds none. */
   async function approvedAtAvow(commitmentId: Hex): Promise<boolean | null> {
-    const i = await of(commitmentId)
-    const p = i && (await readAtAvow(i.purchaseId))?.find((r) => r.commitmentId === i.commitmentId)
+    const p = await atAvow(commitmentId)
     return p ? p.stage.at === 'approved' : null
   }
 
@@ -1021,6 +1026,16 @@ export function intentDesk(deps: IntentDeskDeps) {
     const id = made.toLowerCase()
     const i = (await kept()).find((k) => k.commitmentId === id || k.order?.orderId === id)
     return i?.purchaseId ?? null
+  }
+
+  /** The commitment of what this folder made, by the id of its order or thread, or null. */
+  const commitmentOf = async (orderId: string): Promise<Hex | null> =>
+    (await kept()).find((k) => k.order?.orderId === orderId.toLowerCase())?.commitmentId ?? null
+
+  /** The receipt this folder keeps of a commitment, read without Avow or the chain, or null. */
+  const receiptOf = async (commitmentId: Hex): Promise<string | null> => {
+    const i = await of(commitmentId)
+    return i && linkOf(i.commitmentId, i.receipt)
   }
 
   /** Where the purchase with this id stands, or null for an id the business has no purchase for. */
@@ -1048,6 +1063,8 @@ export function intentDesk(deps: IntentDeskDeps) {
     approvedAtAvow,
     standing,
     idOf,
+    commitmentOf,
+    receiptOf,
   }
 }
 

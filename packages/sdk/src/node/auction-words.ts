@@ -196,8 +196,8 @@ export function awardOrderedLines(
   } else if (!head) {
     lines.push(
       r.order.status === 'closed'
-        ? 'The order ended with nothing reserved.'
-        : `The order stands ${r.order.status}, and nothing is reserved yet. ${how.order} again carries it on.`,
+        ? 'The order ended.'
+        : `The order stands ${r.order.status}. ${how.order} again carries it on.`,
     )
   } else if (r.order.status !== 'accepted') {
     lines.push(`${how.order} again reads whether the supplier accepted.`)

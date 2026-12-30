@@ -352,18 +352,19 @@ describe('a firm quote before the passkey', () => {
       salt: booked.booking.salt,
     }
     const at = { published: [listed], signingKey: signing.address, now: NOW, standing: true }
-    expect(await firmQuotedVersion(side.store, order, at)).toEqual(booked.offer)
+    const lapse = booked.booking.quote?.signed.message.expiry ?? 0n
+    const found = { version: booked.offer, expiry: lapse }
+    expect(await firmQuotedVersion(side.store, order, at)).toEqual(found)
     expect(await firmQuotedVersion(side.store, { ...order, salt: zeroHash }, at)).toBeNull()
     expect(await firmQuotedVersion(side.store, { ...order, quantity: 191 }, at)).toBeNull()
     const { salt: _, ...unsalted } = order
     expect(await firmQuotedVersion(side.store, unsalted, at)).toBeNull()
     expect(await firmQuotedVersion(side.store, order, { ...at, published: [] })).toBeNull()
-    const lapse = booked.booking.quote?.signed.message.expiry ?? 0n
     expect(await firmQuotedVersion(side.store, order, { ...at, now: lapse })).toBeNull()
     // A funded order already quoted on it is still accepted once the quote stops standing.
     expect(
       await firmQuotedVersion(side.store, order, { ...at, now: lapse, standing: false }),
-    ).toEqual(booked.offer)
+    ).toEqual(found)
   })
 
   it("asks nothing when it has no way to ask, and proposes today's ongoing authority", async () => {

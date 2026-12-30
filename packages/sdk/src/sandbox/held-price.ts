@@ -1,12 +1,15 @@
 import {
   type BookingTerms,
   bookingRequestCovers,
+  describeReason,
   enforceableTerms,
   firmQuoteProblem,
   firmQuoteSignatureProblem,
   type HumanApproval,
   heldPriceLapse,
+  isReasonCode,
   type MandateChain,
+  passkeyFundedIn,
   proposedVersion,
   type QuotedBooking,
   SERVICE_CATEGORY,
@@ -19,9 +22,11 @@ import {
   termsHash,
 } from '@avow-finance/spec'
 import { type Hex, isAddressEqual, toHex } from 'viem'
+import { isUndecided } from './booking-asks.js'
 import { pause } from './connect.js'
 import type { FirmQuoteAsker } from './firm-quote-buying.js'
 import { changeHeld, type HeldBooking, heldBooking } from './held-bookings.js'
+import { type HeldMoney, settledMoney } from './held-money.js'
 import { AlreadyBought, type BuyingIntent, type IntentDesk, unitsOf } from './intents.js'
 import type { OrderClaim } from './order-claim.js'
 import {
@@ -52,7 +57,14 @@ export type HeldBuy =
   /** No seller held a price, so the booking goes the usual way, on the seller's own short quote. */
   | { kind: 'no_hold' }
   /** The administrator declined it, or left it to lapse, and nothing was ordered. */
-  | { kind: 'unapproved'; asked: AskedChange }
+  | {
+      kind: 'unapproved'
+      asked: AskedChange
+      /** What its commitment holds, read from the lock as it ended. */
+      money: HeldMoney
+      /** How its order ended, where one went out before the person was asked. */
+      outcome?: Extract<ServiceBuyOutcome, { ok: false }>
+    }
   /** They approved it, and the order ended as `buy` says. */
   | { kind: 'ordered'; asked: AskedChange; outcome: ServiceBuyOutcome }
 
@@ -64,7 +76,9 @@ export interface HeldPriceDeps {
   asker: FirmQuoteAsker
   acting(): Promise<MandateChain>
   supplierProfile(businessId: string): Promise<SupplierProfile>
-  intents: Pick<IntentDesk, 'begin' | 'over' | 'waitsOn' | 'standing'>
+  intents: Pick<IntentDesk, 'begin' | 'over' | 'waitsOn' | 'standing' | 'idOf'>
+  /** Whether the agent's key only signs, so a person's passkey funds every booking it agrees. */
+  signsOnly(): Promise<boolean>
   /** The order this folder already sent for a commitment and still sees through, or null. */
   orderFor(commitmentId: Hex): Promise<string | null>
   /** The claim of a request's booking, which lets the kept want it's for go, if there's one. */
@@ -77,13 +91,16 @@ export interface HeldPriceDeps {
           quantity: number
           builtAt: bigint
           fixed: { commitmentId: Hex; salt: Hex }
-          purchase: string
+          purchase?: string
           chosen?: string
           claim?: OrderClaim
         }
       | { resume: string }
-    ) & { humanApproval?: Signed<HumanApproval> } & Seeing,
+    ) & { humanApproval?: Signed<HumanApproval> } & BuyingIntent &
+      Seeing,
   ): Promise<ServiceBuyOutcome>
+  /** What a booking's commitment holds of the business's money, by its own lock. */
+  heldFor(booking: HeldBooking): Promise<HeldMoney>
   /** Why the same item asks about bookings, as Avow last answered. */
   sameItem: Pick<SameItemReader, 'explained' | 'decided'>
   now(): bigint
@@ -92,6 +109,8 @@ export interface HeldPriceDeps {
 /** How a caller follows a booking at a held price, the ask first and then its order. */
 export interface Seeing {
   onStep?: (step: ServiceBuyStep) => void
+  /** Told once the store holds the booking, as its order or its ask, so a restart finds it. */
+  onKept?: () => void
   pollEvery?: number
   signal?: AbortSignal
 }
@@ -104,6 +123,8 @@ export interface HeldAsk {
   terms?: { unitPrice: bigint; leadTime: bigint }
   builtAt?: bigint
   chosen?: string
+  /** The minutes from UTC the person's want named, kept so later answers say their time. */
+  offsetMinutes?: number
   claim?: OrderClaim
   /** Whether the held terms are still ones to ask a person about. Left out, any the checks pass are. */
   fits?: (terms: ServiceTerms) => boolean
@@ -112,6 +133,15 @@ export interface HeldAsk {
    * price was bargained in. When it throws, the held price is let go and nobody is asked.
    */
   onHeld?: () => Promise<void>
+}
+
+/** An order at a held price ended before anyone was asked, with why, such as a seller that sold out. */
+export class HeldOrderEnded extends Error {
+  constructor(readonly reason: string) {
+    const why = isReasonCode(reason) ? describeReason(reason) : reason
+    super(`The order at the price the seller held ended: ${why}.`)
+    this.name = 'HeldOrderEnded'
+  }
 }
 
 const random = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)))
@@ -179,9 +209,18 @@ export function heldPrices(deps: HeldPriceDeps) {
   /**
    * Asks the seller to hold its price, then the administrator to approve that one booking, which the
    * folder keeps for `carryOn`. Null, having asked no person, when the seller holds none.
+   *
+   * An agent whose key only signs orders at that price first and asks with the agreement both sides
+   * signed, since the person's passkey funds the reserve as it approves and nothing could be signed
+   * after it. The seller's agreement then stands as long as its firm quote.
    */
-  async function ask(o: HeldAsk, intent: BuyingIntent): Promise<AskedChange | null> {
+  async function ask(
+    o: HeldAsk,
+    intent: BuyingIntent,
+    see: Pick<Seeing, 'signal' | 'onKept'> = {},
+  ): Promise<AskedChange | null> {
     await o.claim?.check()
+    const signsOnly = await deps.signsOnly()
     const held = await hold(o)
     if (!held) return null
     const { booking, quote, askId } = held
@@ -190,6 +229,7 @@ export function heldPrices(deps: HeldPriceDeps) {
       await letGo(askId)
       throw error
     })
+    if (signsOnly) return askOnOrder(held, o, intent, see)
     // One send at a time from a folder, so the same ask made at once finds this one and stops.
     return whileSending(store, async () => {
       // The want can go while the seller answers, and then nobody is asked.
@@ -211,22 +251,8 @@ export function heldPrices(deps: HeldPriceDeps) {
         },
       )
       const requestId = waits.request.id
-      await changeHeld(store, (kept) => [
-        ...kept.filter((b) => b.lapsesAt + KEPT_PAST_LAPSE > deps.now()),
-        {
-          requestId,
-          askId,
-          offer: held.offer,
-          quantity: o.quantity,
-          builtAt: held.builtAt,
-          commitmentId,
-          salt: booking.salt,
-          purchaseId,
-          chosen: o.chosen ?? null,
-          lapsesAt: booking.agreementExpiry,
-          ended: false,
-        },
-      ])
+      await keepHeld({ held, o, requestId, purchaseId })
+      see.onKept?.()
       await deps.intents.waitsOn(commitmentId, requestId)
       await o.claim?.asked(requestId)
       return deps.sameItem.explained(waits)
@@ -236,9 +262,81 @@ export function heldPrices(deps: HeldPriceDeps) {
     })
   }
 
+  /**
+   * Orders the booking at the price its seller holds, and stops once the administrator was asked
+   * about the agreement both sides signed. The order stays kept, and `carryOn` sees it through. When
+   * the order ended before anyone was asked, as when the seller turned it down, it's null, and the
+   * caller buys the usual way. Where `onHeld` ended the thread the price came from, there's no usual
+   * way left, so it throws a `HeldOrderEnded` with the order's own reason.
+   */
+  async function askOnOrder(
+    held: NonNullable<Awaited<ReturnType<typeof hold>>>,
+    o: HeldAsk,
+    intent: BuyingIntent,
+    { signal, onKept }: Pick<Seeing, 'signal' | 'onKept'>,
+  ): Promise<AskedChange | null> {
+    const { commitmentId, salt } = held.booking
+    const stop = new AbortController()
+    let asked: AskedChange | null = null
+    try {
+      const outcome = await deps.buy({
+        ...intent,
+        offer: held.offer,
+        quantity: o.quantity,
+        builtAt: held.builtAt,
+        fixed: { commitmentId, salt },
+        ...(o.chosen === undefined ? {} : { chosen: o.chosen }),
+        ...(o.claim ? { claim: o.claim } : {}),
+        onStep: (step) => {
+          if (step.step === 'ordered') onKept?.()
+          if (step.step !== 'asked') return
+          asked = step.asked
+          stop.abort()
+        },
+        signal: signal ? AbortSignal.any([stop.signal, signal]) : stop.signal,
+      })
+      // Decided or ended before this run heard it wait.
+      if (!asked && !outcome.ok && 'asked' in outcome) asked = outcome.asked ?? null
+      if (!asked && !outcome.ok && o.onHeld) throw new HeldOrderEnded(outcome.reason)
+    } catch (error) {
+      if (!asked) throw error
+    }
+    if (!asked) return null
+    const waits: AskedChange = asked
+    const purchaseId = await deps.intents.idOf(commitmentId)
+    if (purchaseId === null) throw new Error("The order's purchase isn't kept in this folder.")
+    await keepHeld({ held, o, requestId: waits.request.id, purchaseId })
+    return waits
+  }
+
+  /** Keeps the booking a request asks about, and lets go of any past its approval's lapse. */
+  const keepHeld = (k: {
+    held: NonNullable<Awaited<ReturnType<typeof hold>>>
+    o: HeldAsk
+    requestId: string
+    purchaseId: string
+  }) =>
+    changeHeld(store, (kept) => [
+      ...kept.filter((b) => b.lapsesAt + KEPT_PAST_LAPSE > deps.now()),
+      {
+        requestId: k.requestId,
+        askId: k.held.askId,
+        offer: k.held.offer,
+        quantity: k.o.quantity,
+        builtAt: k.held.builtAt,
+        commitmentId: k.held.booking.commitmentId,
+        salt: k.held.booking.salt,
+        purchaseId: k.purchaseId,
+        chosen: k.o.chosen ?? null,
+        offsetMinutes: k.o.offsetMinutes ?? null,
+        lapsesAt: k.held.booking.agreementExpiry,
+        ended: false,
+      },
+    ])
+
   /** Asks as `ask` does and books it once they approve, or answers `no_hold`. */
   async function book(o: HeldAsk, intent: BuyingIntent, see: Seeing = {}): Promise<HeldBuy> {
-    const asked = await ask(o, intent)
+    const asked = await ask(o, intent, see)
     return asked ? carryOn(asked.request.id, see) : { kind: 'no_hold' }
   }
 
@@ -276,8 +374,10 @@ export function heldPrices(deps: HeldPriceDeps) {
     const read = async () => deps.sameItem.explained(await readOwnRequest(asking, requestId))
     let asked = await read()
     if (asked.request.status.state === 'waiting') see.onStep?.({ step: 'asked', asked })
-    while (asked.request.status.state === 'waiting') {
+    while (isUndecided(asked.request)) {
       await pause(see.pollEvery ?? 3000, see.signal)
+      // A withdrawal, in this run or another of the folder's, ends it while it waits.
+      if ((await heldBooking(store, requestId))?.ended !== false) throw await orderedBefore(kept)
       asked = await read()
     }
     deps.sameItem.decided()
@@ -291,10 +391,12 @@ export function heldPrices(deps: HeldPriceDeps) {
     // from the purchase and the lock, and the purchase is never let go here.
     if (!sent && request.status.state === 'active') throw await orderedBefore(kept)
     if (!sent && !covers) {
+      // The request's word isn't enough to say what's held, since a passkey may have funded it.
+      const money = settledMoney(await deps.heldFor(kept), kept.commitmentId)
       await forget()
       await deps.intents.over(kept.commitmentId)
       await letGo(kept.askId)
-      return { kind: 'unapproved', asked }
+      return { kind: 'unapproved', asked, money }
     }
     // A run that stopped as the order went out may have left its want kept.
     if (sent) {
@@ -315,6 +417,16 @@ export function heldPrices(deps: HeldPriceDeps) {
           }),
       ...seeing,
     })
+    // An order sent before the person was asked ends with their no, or with nobody's answer.
+    const unapproved = !outcome.ok && 'asked' in outcome && outcome.asked ? outcome : null
+    if (unapproved?.asked && passkeyFundedIn(request) === null && !covers) {
+      return {
+        kind: 'unapproved',
+        asked: unapproved.asked,
+        money: unapproved.money,
+        outcome: unapproved,
+      }
+    }
     return { kind: 'ordered', asked, outcome }
   }
 

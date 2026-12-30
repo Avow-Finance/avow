@@ -1,6 +1,7 @@
 import { dollars, offerVersionId, toWire } from '@avow-finance/spec'
 import { describe, expect, it } from 'vitest'
 import type { SaleAskOutcome, SellAskOutcome } from '../sandbox/services.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import {
   type AskToSellDeps,
   askToApproveSaleCommand,
@@ -344,6 +345,7 @@ describe('order --offer', () => {
         ok: false,
         reason: 'order.expired',
         lapse: 'unanswered',
+        money: NOTHING_HELD,
         order,
         againFor: 'cd'.repeat(16),
         orderAgainBefore: 1_800_003_600n,
@@ -360,9 +362,9 @@ describe('order --offer', () => {
     )
     expect(words[1]).toMatch(/^The supplier hadn't answered order/)
     for (const w of words) expect(w).not.toMatch(/approv|person|limit|threshold|rule/i)
-    expect(outcomeSentence({ ok: false, reason: 'order.expired', order })).toBe(
-      'The order lapsed, and nothing was reserved.',
-    )
+    expect(
+      outcomeSentence({ ok: false, reason: 'order.expired', order, money: NOTHING_HELD }),
+    ).toBe('The order lapsed, and nothing was reserved.')
   })
 })
 
