@@ -47,7 +47,7 @@ import {
 import { askToChangeCommand } from './ask-to-change.js'
 import { auctionCommand, bidCommand, tenderCommand } from './auction-commands.js'
 import { namerFrom } from './business-words.js'
-import { bucketOf, noAgentChosen, buys } from './command-buckets.js'
+import { bucketOf, buys, noAgentChosen } from './command-buckets.js'
 import { connectCommand } from './connect.js'
 import { FIRST_RUN_STEPS } from './first-run.js'
 import { guidedCommand, guidedUntilSigned } from './guided-setup.js'
