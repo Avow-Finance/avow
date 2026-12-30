@@ -383,11 +383,15 @@ describe("a connected app's tools", () => {
     await a.call('want', want())
     await a.served.stop()
     a.passkeySends('active')
-    // Avow is slow to say where the request stands on every read but the first.
+    // Avow says where the request stands at once on the first read, and on the rest when it's let.
     let reads = 0
+    let lets = () => {}
+    const slow = new Promise<void>((done) => {
+      lets = done
+    })
     const fetch = (async (...args: Parameters<typeof a.fetch>) => {
       if (String(args[0]).endsWith(SANDBOX_PATHS.approvalRequest(REQUEST)) && ++reads > 1) {
-        await new Promise((r) => setTimeout(r, 3_000))
+        await slow
       }
       return a.fetch(...args)
     }) as typeof a.fetch
@@ -395,6 +399,7 @@ describe("a connected app's tools", () => {
     const answer = await next.call('request_status', { id: REQUEST })
     expect(answer.structured).toMatchObject({ status: 'picking_up' })
     expect(answer.text).not.toMatch(NONE_HELD)
+    lets()
     await next.served.stop()
   })
 
