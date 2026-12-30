@@ -137,6 +137,8 @@ export function wantBooking(o: {
   clock: () => bigint
   /** How this agent's host says a person gets another agent. */
   anotherAgent: string
+  /** Whether this agent can ask for a change with `request_change`. */
+  asksChange: () => boolean
   services: () => Promise<SandboxServices>
   /** Sends an order for units of an offer, one send per offer version and quantity at a time. */
   sendOnce: (
@@ -219,7 +221,7 @@ export function wantBooking(o: {
     if (choice.kind !== 'book') {
       return refusedAnswer(
         {
-          text: unsentLines(choice, read, o.anotherAgent).join(' '),
+          text: unsentLines(choice, read, o.anotherAgent, o.asksChange()).join(' '),
           structured: wantFacts(choice, null, clock()),
           isError: false,
         },
@@ -237,7 +239,11 @@ export function wantBooking(o: {
       ...(claim ? { claim: claim('order') } : {}),
     }
     if (choice.needsAdministrator) {
-      const held = await o.buyHeld(mine, booking)
+      const { offsetMinutes } = read
+      const held = await o.buyHeld(mine, {
+        ...booking,
+        ...(offsetMinutes === undefined ? {} : { offsetMinutes }),
+      })
       if (held && 'answer' in held) {
         const { answer } = held
         return {
@@ -429,7 +435,7 @@ export function wantBooking(o: {
     const id = orderId as string | null
     if (id === null) {
       return {
-        text: `${bargainStartWords(choice, read)} The thread didn't open in time, and nothing was reserved. Call want again to look afresh.`,
+        text: `${bargainStartWords(choice, read)} The thread didn't open in time. Call want again to look afresh.`,
         structured: bargainFacts(choice, null, read, now()),
         isError: false,
       }

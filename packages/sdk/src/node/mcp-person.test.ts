@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
 import { json } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, quotedOrder, REQUEST, SELLER } from '../test/asked-order.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { sandboxBusiness } from './business-words.js'
 import { readInTerminal, turnedDownSentence, unapprovedSentence } from './person-words.js'
@@ -482,7 +483,6 @@ describe('a want a person decides while its seller holds the price', () => {
       'Send your person this link, where they approve with their passkey: ',
     )
     expect(told.text).toContain('Its agent came down to $88.')
-    expect(told.text).toContain('Nothing is agreed or reserved.')
     expect(told.text).not.toContain('withdrew')
     expect(told.structured).toMatchObject({
       status: 'needs_administrator',
@@ -514,7 +514,7 @@ describe('a want a person decides while its seller holds the price', () => {
     const told = await server.call('want', { ...WANT, max_total: 90 })
     expect(asking).toBe(true)
     expect(told.isError).toBe(true)
-    expect(told.text).toContain('nothing was booked or reserved')
+    expect(told.text).toContain('so nothing carries that price on')
     expect(told.text).not.toContain('Call negotiate')
     expect(w.seen.orders).toEqual([])
   })
@@ -526,7 +526,9 @@ describe('a want a person decides while its seller holds the price', () => {
     const asked = await agentRequest(REQUEST, { store: w.store, fetch: w.fetch })
     const said = async (read: () => Promise<ReadonlyMap<string, string>>) =>
       wantOutcomeLines(
-        { kind: 'unapproved', asked } as Parameters<typeof wantOutcomeLines>[0],
+        { kind: 'unapproved', asked, money: NOTHING_HELD } as Parameters<
+          typeof wantOutcomeLines
+        >[0],
         wantKept(w.version).want,
         0n,
         await readInTerminal(read),
@@ -537,7 +539,7 @@ describe('a want a person decides while its seller holds the price', () => {
     const unread = 'from sandbox business sandbox-seller, which may be a test business, so nothing'
     expect(await said(() => Promise.reject(new Error('unread')))).toContain(unread)
     // A command that reads no list says the same.
-    expect(unapprovedSentence(asked)).toContain(unread)
+    expect(unapprovedSentence(asked, NOTHING_HELD)).toContain(unread)
   })
 
   it('says the seller sold out while they decided, and that nothing was reserved', async () => {

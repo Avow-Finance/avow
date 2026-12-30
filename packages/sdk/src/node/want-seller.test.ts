@@ -47,6 +47,7 @@ vi.mock('../sandbox/mailbox-context.js', async (original) => {
       // The lock holds the reserve from the moment it's funded, whatever Avow has heard.
       held: async () => (commits.mock.calls.length > 0 ? { state: 'reserved' } : null),
       commit: commits,
+      signsOnly: async () => false,
       supplierProfile: async (businessId: string) => ({ businessId }),
     }),
   }

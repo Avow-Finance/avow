@@ -20,6 +20,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import { AvowApiError } from '../http.js'
 import { noIntents } from '../test/no-intents.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import type { ServicePreflight } from './agent.js'
 import { choiceOf } from './choices.js'
 import type { SellerStanding } from './seller-mandate.js'
@@ -181,7 +182,12 @@ function mailbox(
       return o.buyerCheck ?? passes
     },
     held: async () => onLock,
-    mayStillLand: async () => o.mayStillLand ?? false,
+    whatIsHeld: async () =>
+      onLock
+        ? { at: 'on_lock', state: 'reserved' }
+        : o.mayStillLand
+          ? { at: 'may_land' }
+          : NOTHING_HELD,
     reserve: async ({ commitmentId, quote }) => {
       if (o.unsettled) throw o.unsettled
       let fundedIn: Hex | null = null

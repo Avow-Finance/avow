@@ -13,6 +13,7 @@ import {
   parseApprovalAsk,
   parseApprovalPolicy,
   parseApprovalRequest,
+  passkeyFundedIn,
 } from './approval-request.js'
 import {
   BOOKING_ACCEPT_MARGIN,
@@ -323,9 +324,8 @@ describe('a request to approve one booking', () => {
     expect(reads({ status: { state: 'expired', approvedAt: NOW }, humanApproval: h })).toBe(true)
     expect(reads({ status: { state: 'stale', at: NOW }, humanApproval: h })).toBe(true)
     expect(reads({ status: { state: 'stale', at: NOW } })).toBe(true)
-    // A booking has no change of its own to land.
+    // An agent's own reserve is never on its way here, and one that failed used no approval.
     expect(reads({ status: { state: 'executing', at: NOW, transaction: null } })).toBe(false)
-    expect(reads({ status: { state: 'failed', at: NOW, reason: 'message.invalid' } })).toBe(false)
     // An approval for another booking, or under another mandate, isn't this one's.
     const other = { ...h, message: { ...h.message, amount: h.message.amount + 1n } }
     expect(reads({ status: { state: 'approved', at: NOW }, humanApproval: other })).toBe(false)
@@ -336,6 +336,25 @@ describe('a request to approve one booking', () => {
         basis: { mandate: `0x${'44'.repeat(32)}` },
       }),
     ).toBe(false)
+  })
+
+  it("names the transaction where the person's passkey funds it, with no approval beside it", () => {
+    const transaction = `0x${'7a'.repeat(32)}` as const
+    const read = (status: object, humanApproval: unknown = null) =>
+      parseApprovalRequest(wire({ ...asked, status, humanApproval }))
+    for (const state of ['executing', 'active']) {
+      const status = { state, at: NOW, transaction }
+      const funded = read(status)
+      expect(funded.ok && passkeyFundedIn(funded.value)).toBe(transaction)
+      // One or the other approved it, and never both or neither.
+      expect(read(status, signed(expiry)).ok).toBe(false)
+      expect(read({ ...status, transaction: null }).ok).toBe(false)
+    }
+    const failed = { state: 'failed', at: NOW, reason: 'chain.reserve_missing' }
+    expect(read(failed).ok).toBe(true)
+    expect(read(failed, signed(expiry)).ok).toBe(false)
+    expect(passkeyFundedIn(asked)).toBeNull()
+    expect(passkeyFundedIn(approved)).toBeNull()
   })
 
   it('keeps an approval lasting at most an hour from when it was approved', () => {

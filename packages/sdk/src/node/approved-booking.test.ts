@@ -11,6 +11,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import type { Want } from '../sandbox/want.js'
 import type { ApprovedBookingOutcome, BookedWant } from '../sandbox/want-setup.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import { deployment, LOCK } from '../test/sandbox-business.js'
 import { orderSentence } from './services.js'
 import { approvedBookingAnswer } from './want-setup.js'
@@ -80,7 +81,7 @@ const ordered = (
 ): ApprovedBookingOutcome => ({
   kind: 'ordered',
   booked,
-  outcome: ok ? { ok: true, order } : { ok: false, reason, order },
+  outcome: ok ? { ok: true, order } : { ok: false, reason, order, money: NOTHING_HELD },
   seller: { name: 'Tinderbrook Compute (test business)', testBusiness: true },
   withdrawn: [],
   authorized: {

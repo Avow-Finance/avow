@@ -56,8 +56,8 @@ import {
   orderSentence,
   outcomeRefusal,
   outcomeSentence,
-  SOLD_OUT_WHILE_DECIDING,
   soldOut,
+  soldOutWhileDeciding,
 } from './services.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -508,6 +508,27 @@ function liftLines(
   ]
 }
 
+/**
+ * The same for a connected app, which can ask for no change to its limits: what its person would
+ * change, and the page they change it on.
+ */
+function connectedLiftLines(
+  { lift, best, agentKey }: Extract<WantChoice, { kind: 'needs_approval' }>,
+  want: Want,
+): string[] {
+  if (lift.newAgent) {
+    return [
+      "This app's connection ends before this booking would, so nothing was booked. Your person can connect the app again and approve it with their passkey, and then ask again.",
+    ]
+  }
+  return [
+    "This app's limits don't allow this booking, so nothing was booked. This app can't ask for more, so only your person can change that, with their passkey.",
+    ...lift.changes.map((c) => wantChangeSentence(c, best.candidate, want.offsetMinutes)),
+    ...splitWords(lift.changes),
+    `Where they see this app's limits: ${stopLink(agentKey)}`,
+  ]
+}
+
 /** The changes found before something no change lifts stopped the search, as they'd be made. */
 const evenWith = (b: WantBlocked, seller: SellerOf, offsetMinutes?: number): string[] =>
   b.changes.length === 0
@@ -675,12 +696,14 @@ export function unsentLines(
   choice: Exclude<WantChoice, { kind: 'book' | 'bargain' }>,
   want: Want,
   anotherAgent: string = ANOTHER_FOLDER_AGENT,
+  /** Whether this agent can ask for a change with `request_change`. */
+  asksChange = true,
 ): string[] {
   switch (choice.kind) {
     case 'needs_approval':
       return [
         ...namedSellerLines(choice, want),
-        ...liftLines(choice, want, anotherAgent),
+        ...(asksChange ? liftLines(choice, want, anotherAgent) : connectedLiftLines(choice, want)),
         figureWords(choice.best.candidate, want),
         choice.lift.changes.some((c) => c.kind === 'extend_mandate')
           ? bareCode(choice.best.refusal.code)
@@ -857,12 +880,14 @@ export function wantOutcomeLines(
   now: bigint,
   told?: Telling,
 ): string[] {
-  if (outcome.kind === 'unapproved') return [unapprovedSentence(outcome.asked, told)]
+  if (outcome.kind === 'unapproved') return [unapprovedSentence(outcome.asked, outcome.money, told)]
   if (outcome.kind !== 'booked') {
     return [...sellerLines(outcome), ...unsentLines(outcome, want)]
   }
   const { choice } = outcome
-  if (outcome.approved && soldOut(outcome.outcome)) return [SOLD_OUT_WHILE_DECIDING]
+  if (outcome.approved && soldOut(outcome.outcome)) {
+    return [soldOutWhileDeciding(outcome.outcome.money)]
+  }
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome, told)

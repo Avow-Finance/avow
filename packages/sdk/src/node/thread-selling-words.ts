@@ -28,7 +28,7 @@ export function threadSellSentence(orderId: string, step: ThreadSellStep): strin
         available: null,
         current: null,
       })
-      return `Thread ${orderId}: declined, so the buyer's agent hears why and nothing is reserved. ${said}${own}`
+      return `Thread ${orderId}: declined, so the buyer's agent hears why. ${said}${own}`
     }
     case 'accepted':
       return `Thread ${orderId}: accepted on the buyer's lock, so the commitment stands on the bargained terms. Deliver by the terms' deadline.`

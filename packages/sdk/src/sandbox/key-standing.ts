@@ -1,4 +1,4 @@
-import { refusalNextStep } from '@avow-finance/spec'
+import { type Mandate, refusalNextStep } from '@avow-finance/spec'
 import { type Address, isAddressEqual } from 'viem'
 import { Abis, Addresses } from 'viem/tempo'
 import { AvowApiError } from '../http.js'
@@ -54,6 +54,48 @@ export async function agentKeyStanding(
     return stored.isRevoked ? 'revoked' : 'live'
   } catch {
     return 'unread'
+  }
+}
+
+/**
+ * Whether the keychain lets a key only sign, as `signOnlyKeyTerms` puts one on: its limits are
+ * enforced and it may make no call at all. A read that fails throws, since taking such a key for
+ * one that spends, or the reverse, would send a person's booking down the wrong path.
+ */
+export async function keySignsOnly(
+  client: Pick<SandboxClient, 'readContract'>,
+  account: Address,
+  key: Address,
+): Promise<boolean> {
+  const keychain = { address: Addresses.accountKeychain, abi: Abis.accountKeychain } as const
+  const stored = await client.readContract({
+    ...keychain,
+    functionName: 'getKey',
+    args: [account, key],
+  })
+  if (!stored.enforceLimits) return false
+  const [scoped, calls] = await client.readContract({
+    ...keychain,
+    functionName: 'getAllowedCalls',
+    args: [account, key],
+  })
+  return scoped && calls.length === 0
+}
+
+/**
+ * The same for the key of one agent, read under a mandate that hands every booking to a person
+ * alone, since a key that only signs acts under no other. The chain is asked until it answers and
+ * then no more, since only the account's root key could ever change what the key may call.
+ */
+export function signsOnlyReader(client: SandboxClient, account: Address, key: Address) {
+  let read: Promise<boolean> | null = null
+  return (mandate: Pick<Mandate, 'approvalRule'>): Promise<boolean> => {
+    if (mandate.approvalRule.kind !== 'always') return Promise.resolve(false)
+    read ??= keySignsOnly(client, account, key).catch((error: unknown) => {
+      read = null
+      throw error
+    })
+    return read
   }
 }
 

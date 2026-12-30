@@ -46,7 +46,7 @@ import { countedInFolder, countedLimits } from './agent-count.js'
 import { pause } from './connect.js'
 import { loadSandboxDeployment, processFetch } from './deployment.js'
 import { fundFees } from './fees.js'
-import { saysRevoked } from './key-standing.js'
+import { saysRevoked, signsOnlyReader } from './key-standing.js'
 import { actingMandates } from './mandates.js'
 import { type SameItemReader, sameItemReader } from './same-item.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
@@ -109,6 +109,11 @@ export interface MailboxContext {
    * the administrator can be asked about exactly that booking.
    */
   prepareQuote(quote: SignedQuote, acting?: Promise<MandateChain>): Promise<PrepareResult>
+  /**
+   * Whether the agent's key only signs, so a person's passkey funds every booking it agrees, under
+   * the mandate it acts under now. It throws when the mandate or the chain can't be read.
+   */
+  signsOnly(acting?: Promise<MandateChain>): Promise<boolean>
   /** Whether the same item asks a person about a booking, as Avow answers, and why. */
   sameItem: SameItemReader
   /** Reads the mandates the agent acts under now, from Avow and the chain. Nothing keeps them. */
@@ -225,6 +230,10 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       isAccountSignature: tempoKeychainCheck(client),
       enrolled: item,
     })
+
+  const readSignsOnly = signsOnlyReader(client, business.account, agentKey.accessKeyAddress)
+  const signsOnly = async (mandates: Promise<MandateChain> = acting()) =>
+    readSignsOnly((await mandates).current.proof.message)
 
   const sameItem = sameItemReader({
     apiUrl: deployment.apiUrl,
@@ -451,6 +460,7 @@ export async function mailboxContext(o: MailboxOptions = {}): Promise<MailboxCon
       }),
     commit,
     prepareQuote,
+    signsOnly,
     acting,
     reportReserved,
     needSupplier,

@@ -73,6 +73,13 @@ export interface McpAgentOptions {
   orderWait?: number
   /** How long `want` waits on a bargain before it answers, in milliseconds. */
   wantBargainWait?: number
+  /**
+   * The console every link in an answer opens, where the server's isn't the testnet's own, such as a
+   * local one. Only its origin is used.
+   */
+  consoleUrl?: string
+  /** The longest any call takes on a server for a connected app, in milliseconds. */
+  callLimit?: number
   /** How long `want` waits for the seller's acceptance once a bargain is funded, in milliseconds. */
   wantAcceptanceWait?: number
   /** Unix seconds, for the pending bookings' clock. */

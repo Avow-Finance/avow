@@ -529,7 +529,10 @@ function adoptAgent(name: AgentName, deps: AgentCommandDeps): number {
       `${join(source, TEST_BUYER_FOLDER)} keeps sell-loop's test buyer, a business of its own with its root key, so it stays here and nothing moved. Once you no longer need that test buyer, move that folder out of ${source} yourself and adopt again.`,
     )
   }
-  const busy = IN_USE.filter((f) => existsSync(join(source, f)))
+  const busy = [
+    ...IN_USE.filter((f) => existsSync(join(source, f))),
+    ...readdirSync(source).filter((f) => f.startsWith('reserving-') && f.endsWith('.lock')),
+  ]
   if (busy.length > 0) {
     return fail(
       deps,
