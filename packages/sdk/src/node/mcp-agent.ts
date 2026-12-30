@@ -2571,6 +2571,7 @@ export function mcpAgentOn(host: McpHost) {
     const mine = await services()
     // This server stops seeing the thread through first, so it never funds what it withdraws,
     // whether it was seeing it through as a thread or as the order under an award.
+    const watched = threadTools.seeing(orderId)
     await threadTools.stop(orderId)
     await auctions.stop(orderId)
     const waits = async (error: unknown): Promise<ToolAnswer> => {
@@ -2582,7 +2583,13 @@ export function mcpAgentOn(host: McpHost) {
         isError: true,
       }
     }
-    const thread = await mine.withdrawThread(orderId).catch(waits)
+    const thread = await mine.withdrawThread(orderId).catch(async (error: unknown) => {
+      // Avow didn't take it back, so it's still seen through.
+      if (watched && (await mine.threads()).some((r) => r.orderId === orderId)) {
+        await threadTools.keepSeeing(orderId)
+      }
+      return waits(error)
+    })
     if (thread && 'text' in thread) return thread
     if (thread) {
       return {

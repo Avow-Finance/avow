@@ -537,6 +537,19 @@ describe("a connected app's tools", () => {
     await next.served.stop()
   })
 
+  it('sees a thread through by itself after Avow would not take it back', async () => {
+    const a = await app(undefined, true)
+    const terms = { unitPrice: 45_000_000n }
+    const { orderId } = await a.buying.openThread({ offer: a.version, quantity: 2, terms })
+    await a.served.carryOn()
+    a.seller.keepsThread = true
+    expect((await a.call('withdraw_order', { order: orderId })).isError).toBe(true)
+    // The seller agrees only now. Nobody calls a tool, and the person is asked all the same.
+    a.sellerBargains({ acceptAt: 44_000_000n })
+    await vi.waitFor(() => expect(a.seen.asks).toHaveLength(1), 4_000)
+    await a.served.stop()
+  })
+
   it("says the person's passkey pays, and times where the person is after a restart too", async () => {
     const a = await app()
     const at = new Date(Date.now() + (72 + 9) * 3600_000).toISOString().slice(0, 19)
