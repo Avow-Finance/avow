@@ -116,7 +116,8 @@ async function dropping(
     await before(pathname)
     return w.fetch(input, init)
   }) as typeof globalThis.fetch
-  const start = () => mcpAgent(dir, { fetch, pollEvery: 1, orderWait: 100 })
+  /** A server that answers a call once its order moves on, or after `orderWait` milliseconds. */
+  const start = (orderWait = 100) => mcpAgent(dir, { fetch, pollEvery: 1, orderWait })
   return { ...w, files: store, start, server: start() }
 }
 
@@ -278,7 +279,8 @@ describe('a drop Avow does not confirm', () => {
     await w.server.call('order', { offer: toWire(w.version), quantity: 2 })
     await w.sellerQuotes()
     const second = String(w.seen.orders.at(-1)?.orderId)
-    const said = await w.start().call('order', { order: second })
+    // This server answers the moment it refuses, however long a busy machine takes to get there.
+    const said = await w.start(WAIT).call('order', { order: second })
     expect(said.isError).toBe(true)
     expect(said.text).toContain("record of the orders your person dropped can't be read")
     await settle()
