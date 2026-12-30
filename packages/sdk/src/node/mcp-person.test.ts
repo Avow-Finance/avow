@@ -115,8 +115,16 @@ describe('an order a person decides, through the MCP server', () => {
       seeingThrough: true,
       ended: null,
       approval: { request: REQUEST, state: 'waiting', opened: false },
+      order: w.orderId,
     })
     expect(w.seen.reserves).toEqual([])
+    // This server lists withdraw_order only once its set is on, so the step turns that on first.
+    const turnsOn = `call enable_tools with ["advanced"], then withdraw_order with order ${w.orderId}.`
+    expect(told.text).toContain(turnsOn)
+    await w.server.call('enable_tools', { sets: ['advanced'] })
+    const listed = await w.server.call('request_status', { id: REQUEST })
+    expect(listed.text).toContain(`approve, call withdraw_order with order ${w.orderId}.`)
+    expect(listed.structured).toMatchObject({ state: 'waiting', order: w.orderId })
 
     w.decide('approved')
     // No tool confirms it. The server funds what they approved, and the next read says so.

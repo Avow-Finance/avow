@@ -60,7 +60,7 @@ import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
 import { AgentOnlySells, onlySells } from '../sandbox/only-sells.js'
-import { openWork } from '../sandbox/open-work.js'
+import { openOrderFor, openWork } from '../sandbox/open-work.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
   type AskedChange,
@@ -203,6 +203,7 @@ import {
   NEGOTIATE_NEEDS_SET,
   opensTerms,
   readToolSets,
+  TOOL_SET_OF,
   TOOL_SET_PURPOSE,
   TOOL_SET_SENTENCES,
   TOOL_SETS,
@@ -1743,13 +1744,8 @@ export function mcpAgentOn(host: McpHost) {
 
   /** Whether its person dropped the booking a request asks about, by this folder's own record. */
   async function bookingDropped(requestId: string): Promise<boolean> {
-    const held = await heldBooking(store, requestId)
-    if (held) return dropped.has(held.commitmentId)
-    const item = await loadAgentItem(store)
-    if (!item) return false
-    const { chainId, lock } = item.business
-    const waits = await waitingBooking(store, { chainId, verifyingContract: lock }, requestId)
-    return waits !== null && dropped.has(waits.agreement.message.commitmentId)
+    const commitmentId = await commitmentAsked(requestId)
+    return commitmentId !== null && dropped.has(commitmentId)
   }
 
   /** What an answer says of a booking its person dropped, in place of the link to approve it. */
@@ -1793,6 +1789,54 @@ export function mcpAgentOn(host: McpHost) {
     if (!decided || !(await gone(decided))) return answer
     const { link: _, ...structured } = answer.structured
     return { ...answer, structured }
+  }
+
+  /** The commitment a request asks about, by this folder's own record, or null where it keeps none. */
+  async function commitmentAsked(requestId: string): Promise<Hex | null> {
+    const held = await heldBooking(store, requestId)
+    if (held) return held.commitmentId
+    const item = await loadAgentItem(store)
+    if (!item) return null
+    const { chainId, lock } = item.business
+    const waits = await waitingBooking(store, { chainId, verifyingContract: lock }, requestId)
+    return waits?.agreement.message.commitmentId ?? null
+  }
+
+  /** How the agent takes an order back while its person decides, in the calls this server lists. */
+  async function withdrawStep(orderId: string): Promise<string> {
+    const listed =
+      options.tools !== undefined || (await agentSets()).includes(TOOL_SET_OF.withdraw_order)
+    return `If your person changes their mind before they approve, call ${listed ? '' : 'enable_tools with ["advanced"], then '}withdraw_order with order ${orderId}. That id is only for the call, so leave it out of what you tell them.`
+  }
+
+  /**
+   * An answer that leaves a booking waiting on its person, with the id of the order that went out for
+   * it and how to take it back. An ask made before any order went out has none, and its person's no
+   * is what ends it. Every answer passes here, so whichever tool put the booking to them says it.
+   */
+  async function withWithdrawal(answer: ToolAnswer): Promise<ToolAnswer> {
+    const { approval, id, kind, state, order } = answer.structured as {
+      approval?: { request?: unknown; state?: unknown }
+      id?: unknown
+      kind?: unknown
+      state?: unknown
+      order?: unknown
+    }
+    const asks = approval ?? (kind === 'booking' ? { request: id, state } : null)
+    if (asks?.state !== 'waiting' || typeof asks.request !== 'string') return answer
+    if (!has('withdraw_order')) return answer
+    // The answer stands without the id where the store can't be read for it.
+    const kept = async (request: string) => {
+      const commitmentId = await commitmentAsked(request)
+      return commitmentId && openOrderFor(store, commitmentId)
+    }
+    const sent = typeof order === 'string' ? order : await kept(asks.request).catch(() => null)
+    if (!sent) return answer
+    return {
+      ...answer,
+      text: `${answer.text} ${await withdrawStep(sent)}`,
+      structured: { ...answer.structured, order: sent },
+    }
   }
 
   /** What's held for a booking whose request came to nothing, or null for any other request. */
@@ -2346,16 +2390,29 @@ export function mcpAgentOn(host: McpHost) {
         b.lapsesAt > clock() &&
         (args.id === undefined ? name !== 'request_status' : b.requestId === args.id),
     )
+    const orders = has('withdraw_order')
+      ? await Promise.race([
+          Promise.all(waiting.map((b) => openOrderFor(store, b.commitmentId))).catch(() => []),
+          noneAfter(LATE_READ_MS),
+        ])
+      : []
+    const steps = await Promise.all(orders.map((id) => (id === null ? '' : withdrawStep(id))))
     const links = waiting.map(
-      (b) =>
-        `Send your person this link, unless they decided already: ${approvalRequestLink(b.requestId)}. They approve one booking there with their passkey, ${b.quantity} × ${quotedText(b.offer.item.name)}. Then call confirm_booking with request ${b.requestId} to hear where it got to.`,
+      (b, n) =>
+        `Send your person this link, unless they decided already: ${approvalRequestLink(b.requestId)}. They approve one booking there with their passkey, ${b.quantity} × ${quotedText(b.offer.item.name)}. Then call confirm_booking with request ${b.requestId} to hear where it got to.${steps[n] ? ` ${steps[n]}` : ''}`,
     )
     return {
       text: [
         ...links,
         "This call is still under way, and this answer doesn't say how it ended. Make the same call again to hear where it got to, which never buys the same thing twice.",
       ].join('\n\n'),
-      structured: { status: 'still_under_way', waiting: waiting.map((b) => b.requestId) },
+      structured: {
+        status: 'still_under_way',
+        waiting: waiting.map((b) => b.requestId),
+        orders: waiting.flatMap((b, n) =>
+          orders[n] ? [{ request: b.requestId, order: orders[n] }] : [],
+        ),
+      },
       isError: false,
     }
   }
@@ -2544,8 +2601,9 @@ export function mcpAgentOn(host: McpHost) {
         ...(led ? [`${led.lead}\n\n`] : []),
         ...said,
         ...(asked ? [awaitingPersonSentence(asked, told)] : []),
-        // What was turned down is named in the outcome, with no order to act on.
-        ...(unapproved ? [] : [orderSentence(now)]),
+        // What was turned down is named in the outcome, with no order to act on. While the person
+        // decides, the sentence above says where it stands, in words that carry no order id.
+        ...(unapproved || asked ? [] : [orderSentence(now)]),
         again
           ? `${endedWords("The supplier hasn't answered yet", again.money)} To send the same order again, call order with the same offer and quantity and again_for ${again.againFor} before ${nearWords(again.orderAgainBefore, told)}.`
           : outcome
@@ -3080,6 +3138,7 @@ export function mcpAgentOn(host: McpHost) {
     async wholeAnswer(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       const said = await namingPurchase(name, await this.answerHere(name, args))
         .then(withoutDropped)
+        .then(withWithdrawal)
         .catch((error: unknown) => {
           // With a record it can't read, no link goes out that may be for a dropped booking.
           if (!(error instanceof DroppedUnread)) throw error
