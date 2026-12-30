@@ -65,6 +65,7 @@ export type SandboxStoreItem =
   | 'sale-asks'
   | 'purchases'
   | 'intents'
+  | 'dropped'
   | 'threads'
   | 'worker'
   | 'setup'
@@ -132,8 +133,11 @@ export interface StoreProcess {
   ended(name: string): boolean
 }
 
-/** The locks a store holds across processes. `buying` covers sending an order of a purchase. */
-export type StoreLock = 'buying'
+/**
+ * The locks a store holds across processes. `buying` covers sending an order of a purchase, and
+ * `reserving-` with a commitment's id covers the one try at its reserve.
+ */
+export type StoreLock = 'buying' | `reserving-${string}`
 
 /** A store held in memory, for a test or a page that shouldn't keep anything. */
 export function memoryStore(): SandboxStore {
@@ -513,6 +517,26 @@ export const whileSending = <T>(store: SandboxStore, send: () => Promise<T>): Pr
       release?.()
     }
   })
+
+/**
+ * One try at a commitment's reserve at a time from a place, across processes too where the store
+ * holds locks, so whoever dropped its order can wait until a try that began before has ended.
+ */
+export const whileReserving = <T>(
+  store: SandboxStore,
+  commitmentId: string,
+  reserve: () => Promise<T>,
+): Promise<T> => {
+  const name = `reserving-${commitmentId.toLowerCase()}` as const
+  return inLine(name, store, async () => {
+    const release = store.hold ? await store.hold(name) : null
+    try {
+      return await reserve()
+    } finally {
+      release?.()
+    }
+  })
+}
 
 /**
  * One report of a charge at a time from a place, in this process. Reports take their own line, so a

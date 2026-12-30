@@ -1023,6 +1023,16 @@ export function intentDesk(deps: IntentDeskDeps) {
     return i?.purchaseId ?? null
   }
 
+  /** The commitment of what this folder made, by the id of its order or thread, or null. */
+  const commitmentOf = async (orderId: string): Promise<Hex | null> =>
+    (await kept()).find((k) => k.order?.orderId === orderId.toLowerCase())?.commitmentId ?? null
+
+  /** The receipt this folder keeps of a commitment, read without Avow or the chain, or null. */
+  const receiptOf = async (commitmentId: Hex): Promise<string | null> => {
+    const i = await of(commitmentId)
+    return i && linkOf(i.commitmentId, i.receipt)
+  }
+
   /** Where the purchase with this id stands, or null for an id the business has no purchase for. */
   async function standing(
     purchaseId: string,
@@ -1048,6 +1058,8 @@ export function intentDesk(deps: IntentDeskDeps) {
     approvedAtAvow,
     standing,
     idOf,
+    commitmentOf,
+    receiptOf,
   }
 }
 
