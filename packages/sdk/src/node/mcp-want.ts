@@ -3,6 +3,8 @@ import {
   OFFER_QUERY_MAX,
   quotedText,
   type ServiceOfferVersion,
+  type ServiceOrder,
+  type ThreadOrder,
 } from '@avow-finance/spec'
 import { wantChosenWords } from '../sandbox/choice-words.js'
 import { AlreadyBought, type BuyingIntent, saidOf } from '../sandbox/intents.js'
@@ -22,6 +24,7 @@ import { BargainEnded, heldForPerson } from '../sandbox/want-bargain.js'
 import { WANT_PICKS } from '../sandbox/want-pick.js'
 import { commitmentOfThread, type WantTrace } from '../sandbox/want-report.js'
 import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/want-setup.js'
+import { unheardWords } from './booked-report.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { INTENT_PROPERTIES, type NamedIntent } from './intent-input.js'
 import type { heldBookings } from './mcp-held.js'
@@ -146,8 +149,10 @@ export function wantBooking(o: {
       claim?: OrderClaim
     } & BuyingIntent,
   ) => Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
-  /** Carries an order on as the `order` tool does. */
-  order: (args: { order: string }) => Promise<ToolAnswer>
+  /** Where an order stands, with a reserve the lock took even while Avow doesn't show it. */
+  standing: (mine: SandboxServices, orderId: string) => Promise<ServiceOrder>
+  /** Carries an order on as the `order` tool does. `onRead` hears the order it answered from. */
+  order: (args: { order: string }, onRead?: (order: ServiceOrder) => void) => Promise<ToolAnswer>
   /** Asks a person to decide a booking while its seller holds the price, or null when none is held. */
   buyHeld: ReturnType<typeof heldBookings>['buy']
   /** Follows a booking a bargain just put to a person at the price its seller holds. */
@@ -161,6 +166,8 @@ export function wantBooking(o: {
   pollEvery?: number
   /** How long a want waits on a bargain before it answers, in milliseconds. */
   wantBargainWait?: number
+  /** How long a want waits for the seller's acceptance once a bargain is funded, in milliseconds. */
+  wantAcceptanceWait?: number
   fetch?: typeof fetch
 }) {
   const { store, clock, services, sendOnce, order } = o
@@ -173,6 +180,7 @@ export function wantBooking(o: {
    * order. It approves nothing and asks for nothing. A want the folder keeps comes with its
    * `claim`, so it goes out once, and one that went out already answers with how to carry it on.
    * The want is reported to Avow as it books, naming the setup that holds what was asked, if any.
+   * `since` is when the tool call it answers started, in milliseconds since 1970.
    */
   async function bookWant(
     read: Want,
@@ -180,13 +188,14 @@ export function wantBooking(o: {
     intent: NamedIntent = {},
     claim?: (as: TakenAs) => OrderClaim,
     setup?: string,
+    since = Date.now(),
   ): Promise<ToolAnswer> {
     const mine = await services()
     // The same want within the hour is a retry, so it's read back before any seller is asked.
     await mine.checkWant(read, intent)
     const choice = await mine.findForWant(read)
     const trace = mine.reportChoice(read, choice, setup)
-    const booking = bookChosen(mine, read, choice, { trace, intent }, claim)
+    const booking = bookChosen(mine, read, choice, { trace, intent, since }, claim)
     const answer = await booking.catch((error: unknown) => {
       if (error instanceof WantTaken) return takenAnswer(error.order)
       throw error
@@ -201,11 +210,11 @@ export function wantBooking(o: {
     mine: SandboxServices,
     read: Want,
     choice: WantChoice,
-    { trace, intent }: { trace: WantTrace | null; intent: NamedIntent },
+    { trace, intent, since }: { trace: WantTrace | null; intent: NamedIntent; since: number },
     claim?: (as: TakenAs) => OrderClaim,
   ): Promise<ToolAnswer> {
     if (choice.kind === 'bargain') {
-      return bargainWant(mine, read, choice, { trace, intent }, claim?.('thread'))
+      return bargainWant(mine, read, choice, { trace, intent, since }, claim?.('thread'))
     }
     if (choice.kind !== 'book') {
       return refusedAnswer(
@@ -253,8 +262,13 @@ export function wantBooking(o: {
       }
     }
     // Carried on as `order` carries on any order, which keeps seeing it through while it runs.
-    const carried = await order({ order: sent.orderId })
-    const now = await mine.read(sent.orderId)
+    let seen: ServiceOrder | null = null
+    const carried = await order({ order: sent.orderId }, (order) => {
+      seen = order
+    })
+    // The order it answered from is the one said here, since a read of it again could fail once
+    // the seller accepted, and the receipt with it.
+    const now = (seen as ServiceOrder | null) ?? (await o.standing(mine, sent.orderId))
     trace?.followed({ commitmentId: now.commitmentId })
     const open = now.status === 'requested' || now.status === 'quoted'
     // One moment for the text and the structured answer, so both read the deadline the same way.
@@ -266,7 +280,15 @@ export function wantBooking(o: {
     }
     return {
       text:
-        bookedWantChat(choice, now, read, at) ??
+        bookedWantChat(
+          choice,
+          now,
+          read,
+          at,
+          now.status === 'accepted'
+            ? []
+            : [`Call order with order ${sent.orderId} to hear whether the seller accepted.`],
+        ) ??
         [
           `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}.`,
           orderSentence(now),
@@ -287,11 +309,18 @@ export function wantBooking(o: {
 
   /** How long `want` waits on a bargain before it answers with where the thread stands. */
   const WANT_BARGAIN_WAIT = o.wantBargainWait ?? 45_000
+  /**
+   * How long it then waits for the seller to accept on the lock, which takes a selling agent a few
+   * seconds. The call as a whole stays inside what `STATUS_WAIT_MAX` leaves a client.
+   */
+  const WANT_ACCEPTANCE_WAIT = o.wantAcceptanceWait ?? 20_000
 
   /**
    * Bargains for a want whose best fit lists over the budget and opens its price, through the SDK's
-   * `bargain`, and answers with the moves once the seller accepts, the thread ends or the reserve
-   * landed, or after `WANT_BARGAIN_WAIT`. Past then it stops waiting, with the thread kept in
+   * `bargain`, and answers with the moves once the seller accepts or the thread ends, or after
+   * `WANT_BARGAIN_WAIT` with nothing reserved. Once the reserve lands it waits up to
+   * `WANT_ACCEPTANCE_WAIT` for the seller's acceptance, and a seller still silent then is said to be
+   * awaited, with the receipt. Either way it then stops waiting, with the thread kept in
    * `.avow`, and `negotiate` with its order id carries it on: it funds agreed terms under the
    * mandate and waits for the seller, and it makes no move of the agent's own.
    */
@@ -299,12 +328,13 @@ export function wantBooking(o: {
     mine: SandboxServices,
     read: Want,
     choice: Extract<WantChoice, { kind: 'bargain' }>,
-    { trace, intent }: { trace: WantTrace | null; intent: NamedIntent },
+    { trace, intent, since }: { trace: WantTrace | null; intent: NamedIntent; since: number },
     claim?: OrderClaim,
   ): Promise<ToolAnswer> {
     const stop = new AbortController()
     let orderId: string | null = null
-    let reserved = false
+    /** The funded thread and when its reserve landed, which no later failed read can lose. */
+    let funded: { order: ThreadOrder; at: number } | null = null
     let asked: AskedChange | null = null
     const every = o.pollEvery ? { pollEvery: o.pollEvery } : {}
     const run = mine
@@ -320,7 +350,7 @@ export function wantBooking(o: {
         onThreadStep: (step) => {
           if (step.step === 'opened') trace?.followed(commitmentOfThread(step.order))
           if (step.step === 'opened' || step.step === 'agreed') orderId = step.order.orderId
-          if (step.step === 'reserved') reserved = true
+          if (step.step === 'reserved') funded = { order: step.order, at: Date.now() }
           if (step.step === 'asked') asked = step.asked
         },
       })
@@ -333,19 +363,26 @@ export function wantBooking(o: {
       ended = r
     })
     const started = Date.now()
-    while (!ended && !reserved && !asked && Date.now() - started < WANT_BARGAIN_WAIT) {
+    const landed = () => funded as { order: ThreadOrder; at: number } | null
+    const until = () => {
+      const at = landed()?.at
+      return at === undefined
+        ? started + WANT_BARGAIN_WAIT
+        : Math.min(at + WANT_ACCEPTANCE_WAIT, since + STATUS_WAIT_MAX * 1000)
+    }
+    while (!ended && !asked && Date.now() < until()) {
       await new Promise((done) => setTimeout(done, 250).unref())
     }
     const now = clock
     let settled = ended as Awaited<typeof run> | null
-    if (!settled) {
-      stop.abort(new Error('Stopped waiting on the bargain'))
+    if (!settled) stop.abort(new Error('Stopped waiting on the bargain'))
+    if (!settled && !landed()) {
       const last = await run
       // A price the seller held as the wait ended is a person's to decide, so it's never dropped,
       // and a thread that ended for it is never said to be one to carry on.
       const over =
         'outcome' in last
-          ? heldForPerson(last.outcome)
+          ? heldForPerson(last.outcome) || landed() !== null
           : last.error instanceof BargainEnded || last.error instanceof AlreadyBought
       if (over) settled = last
     }
@@ -382,7 +419,9 @@ export function wantBooking(o: {
         isError: false,
       }
     }
-    if (settled && 'error' in settled) {
+    // Once the reserve landed, a failed read of the acceptance leaves the seller awaited.
+    const reserved = landed()?.order
+    if (settled && 'error' in settled && !reserved) {
       const answer = threadRefused(settled.error)
       if (answer) return { ...answer, text: `${bargainStartWords(choice, read)} ${answer.text}` }
       throw settled.error
@@ -395,7 +434,7 @@ export function wantBooking(o: {
         isError: false,
       }
     }
-    const { order } = await mine.readThread(id)
+    const order = reserved ?? (await mine.readThread(id)).order
     const waiting = asked as AskedChange | null
     if (waiting) {
       // The thread is carried on past this answer, so the agent books once the person approves.
@@ -416,13 +455,15 @@ export function wantBooking(o: {
         isError: false,
       }
     }
-    // The wait ends as the reserve lands, so the answer says it did, as every booking's does.
+    // The reserve landed and the seller hasn't accepted yet, so the answer says both.
     const at = now()
     if (bargainReceipt(order, at)) {
       const more =
         order.status === 'accepted'
           ? []
-          : [`Call negotiate with order ${id} to hear whether the seller accepted.`]
+          : settled && 'error' in settled
+            ? [unheardWords('negotiate', id, settled.error)]
+            : [`Call negotiate with order ${id} to hear whether the seller accepted.`]
       return {
         text:
           bargainedChat(choice, { order }, read, at, more) ??

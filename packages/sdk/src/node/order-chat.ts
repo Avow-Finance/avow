@@ -1,8 +1,15 @@
+import { quotedText } from '@avow-finance/spec'
 import { stopLink } from '../sandbox/connect.js'
+import { testBusinessName } from '../sandbox/test-business-name.js'
 import type { WantReceipt } from '../sandbox/want.js'
 import { bookedChat } from './booked-chat.js'
 import { acceptanceAt } from './booked-report.js'
-import { BUSINESS_NAME_WORDS, type Namer, sandboxBusiness } from './business-words.js'
+import {
+  BUSINESS_NAME_WORDS,
+  businessLabel,
+  type Namer,
+  sandboxBusiness,
+} from './business-words.js'
 import type { Telling } from './person-words.js'
 
 /**
@@ -13,12 +20,31 @@ import type { Telling } from './person-words.js'
 /** What the agent's answers know of its businesses and its person's clock. */
 export type OrderTelling = Telling & Pick<Namer, 'testName' | 'unread' | 'words'>
 
+/**
+ * The seller as the booking card shows it, its name in quotes and what it is beside that, or its
+ * business ID where no name can be read.
+ */
+export function cardSeller(
+  supplier: string,
+  registered: string | null,
+  told: OrderTelling,
+): { said: string; label: string } {
+  const listed = told.testName(supplier)
+  const name = listed === undefined ? registered : testBusinessName(listed)
+  return {
+    said: name ? quotedText(name) : supplier,
+    label: businessLabel(told, supplier),
+  }
+}
+
 export function orderChat(o: {
   order: { status: string; reserve?: { acceptBy: bigint } }
   terms: WantReceipt
   /** The `#receipt=` link. */
   receipt: string
   supplier: string
+  /** The name Avow serves for a seller that is no test business, or null for its ID alone. */
+  registered: string | null
   agentKey: `0x${string}`
   /** What the offer lists for this quantity, in micros. */
   listed: bigint
@@ -30,7 +56,7 @@ export function orderChat(o: {
   const testBusiness = told.unread ? 'unknown' : told.testName(supplier) !== undefined
   const seller = testBusiness
     ? told.name(supplier)
-    : `${sandboxBusiness(supplier)}, which no check has verified`
+    : `${o.registered === null ? sandboxBusiness(supplier) : `sandbox business ${quotedText(o.registered)}`}, which no check has verified`
   const acceptance = acceptanceAt(o.order, told.now)
   const stop = stopLink(o.agentKey)
   return {
@@ -45,6 +71,12 @@ export function orderChat(o: {
       // The lines already say how to read a quoted name.
       rest: [...o.rest, ...told.words().filter((w) => w !== BUSINESS_NAME_WORDS)],
     }),
-    facts: { seller, acceptance, receipt, stop },
+    facts: {
+      seller,
+      sellerShown: cardSeller(supplier, o.registered, told),
+      acceptance,
+      receipt,
+      stop,
+    },
   }
 }

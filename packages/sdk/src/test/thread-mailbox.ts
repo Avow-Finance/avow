@@ -25,6 +25,8 @@ const now = () => BigInt(Math.floor(Date.now() / 1000))
 export function threadMailbox(
   buyer: string,
   held: { account: Address; mandateHash: Hex } = { account: LOCK, mandateHash: MANDATE },
+  /** Whether the seller has accepted a reported reserve by now, which a read then shows. */
+  accepts: () => boolean = () => true,
 ) {
   let order: ThreadOrder | null = null
   const reported: unknown[] = []
@@ -39,6 +41,10 @@ export function threadMailbox(
     if (problem) return json({ error: { reason: problem, message: 'Refused' } }, 400)
     order = restate({ ...order.thread, moves: [...order.thread.moves, move] })
     return json(wire(order))
+  }
+  const accept = () => {
+    if (order?.status !== 'reserved' || !accepts()) return
+    order = { ...order, status: 'accepted', acceptedIn: ACCEPTED } as never
   }
   const answer = (path: string, body: Record<string, unknown>): Response => {
     if (path === SANDBOX_PATHS.threadOrders) {
@@ -76,11 +82,14 @@ export function threadMailbox(
     if (path === SANDBOX_PATHS.threadReserved(order.orderId)) {
       reported.push(body)
       const reserve = { fundedIn: body.fundedIn, amount: '1', acceptBy: `${now() + 600n}` }
-      const reserved = { ...wire(order), status: 'reserved', reserve }
-      // The seller accepts as soon as the reserve is reported, which the next read shows.
-      order = { ...order, status: 'accepted', reserve, acceptedIn: ACCEPTED } as never
+      order = { ...order, status: 'reserved', reserve } as never
+      const reserved = wire(order)
+      // Unless a test holds it back, the seller accepts as soon as the reserve is reported, which
+      // the next read shows.
+      accept()
       return json(reserved)
     }
+    accept()
     if (path === SANDBOX_PATHS.threadOrder(order.orderId)) return json(wire(order))
     return json({ error: { reason: 'request.invalid', message: `No route ${path}` } }, 404)
   }
