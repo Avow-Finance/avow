@@ -18,12 +18,17 @@ export interface BuyRun {
   asked: AskedChange | null
   /** Whether a person approved it while its seller held the price, so their minutes passed since. */
   held?: boolean
+  /** Stops seeing the order through, as before it's withdrawn. What was already sent finishes. */
+  stop: AbortController
+  done: Promise<void>
 }
 
 /** One booking a person decides while its seller holds the price, from the ask to its order. */
 interface HeldRun extends BuyRun {
   orderId: string | null
   result: HeldBuy | null
+  /** Whether it picks up a booking kept from before, whose seller held the price already. */
+  picksUp: boolean
 }
 
 /** What a tool hears of a booking at a held price: its order, or an answer while there's none. */
@@ -49,21 +54,28 @@ export function heldBookings(o: {
   pollEvery?: number
   /** How long a call waits before it answers with where the booking stands, in milliseconds. */
   wait: number
+  /** How long a call waits on a seller that's asked to hold its price, in milliseconds. */
+  sellerWait: number
 }) {
   const runs = new Map<string, HeldRun>()
+  const starting = new Map<string, Promise<HeldRun | null>>()
 
-  function start(buy: (see: Seeing) => Promise<HeldBuy>): HeldRun {
+  function start(buy: (see: Seeing) => Promise<HeldBuy>, picksUp = false): HeldRun {
+    const stop = new AbortController()
     const run: HeldRun = {
+      stop,
+      done: Promise.resolve(),
       ended: null,
       failed: null,
       asked: null,
       held: true,
       orderId: null,
       result: null,
+      picksUp,
     }
-    o.seeing((signal) =>
-      buy({
-        signal,
+    o.seeing((stopping) => {
+      run.done = buy({
+        signal: AbortSignal.any([stopping, stop.signal]),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
         onStep: (step) => {
           if (step.step === 'asked') {
@@ -78,14 +90,37 @@ export function heldBookings(o: {
       }).then(
         (result) => {
           run.result = result
-          if (result.kind === 'ordered') run.ended = result.outcome
+          if (result.kind !== 'no_hold') run.ended = result.outcome ?? null
         },
         (error: unknown) => {
           run.failed = { error }
         },
-      ),
-    )
+      )
+      return run.done
+    })
     return run
+  }
+
+  /**
+   * The run of a kept request's booking, started unless one here goes on, or null when the folder
+   * keeps none. One that stopped on an error is picked up from the folder again. The start is noted
+   * before anything is awaited, so two calls at once never start one booking twice.
+   */
+  function runOf(requestId: string): Promise<HeldRun | null> {
+    const run = runs.get(requestId)
+    if (run && !run.failed) return Promise.resolve(run)
+    const busy = starting.get(requestId)
+    if (busy) return busy
+    const started = (async () => {
+      const mine = await o.services()
+      const kept = await mine.heldPriceBooking(requestId)
+      if (!kept) return null
+      const next = start((see) => mine.carryHeldPrice(requestId, see), true)
+      runs.set(requestId, next)
+      return next
+    })().finally(() => starting.delete(requestId))
+    starting.set(requestId, started)
+    return started
   }
 
   const until = async (done: () => boolean, wait: number) => {
@@ -100,16 +135,25 @@ export function heldBookings(o: {
     if (run.failed) throw run.failed.error
     if (run.result?.kind === 'no_hold') return null
     if (run.result?.kind === 'unapproved') {
-      const { asked } = run.result
+      const { asked, money } = run.result
       return {
         answer: {
-          text: unapprovedSentence(asked, await o.telling()),
+          text: unapprovedSentence(asked, money, await o.telling()),
           structured: { status: 'unapproved', approval: personFacts(asked) },
           isError: false,
         },
       }
     }
     const { asked } = run
+    if (!asked && run.picksUp) {
+      return {
+        answer: {
+          text: "This booking is being picked up from where it stood, and this answer doesn't say yet what your person decided or what's held. Make the same call again to hear.",
+          structured: { status: 'picking_up' },
+          isError: false,
+        },
+      }
+    }
     // The person has their link by now, unless the seller or Avow is still being asked.
     if (!asked) {
       return {
@@ -133,7 +177,7 @@ export function heldBookings(o: {
   /** What a call hears of a booking it just started, once there's something to say. */
   async function firstAnswer(run: HeldRun): Promise<HeldAnswer | null> {
     // A seller has half a minute to answer, and no answer here can leave the call without one.
-    await until(() => !!(run.asked || run.orderId || run.failed || run.result), SELLER_ANSWERS_MS)
+    await until(() => !!(run.asked || run.orderId || run.failed || run.result), o.sellerWait)
     return answerOf(run)
   }
 
@@ -155,30 +199,25 @@ export function heldBookings(o: {
     ): Promise<HeldAnswer | null> {
       return firstAnswer(start((see) => mine.orderAtHeldPrice({ ...booking, ...see })))
     },
+    /** Sees a kept request's booking through, unless a run here does. One that failed starts again. */
+    async follow(requestId: string): Promise<void> {
+      await runOf(requestId)
+    },
     /** Where a request's booking got to, or null when it's about no booking at a held price. */
     async carryOn(
       requestId: string,
       /** Whether to answer with the person's link at once, as for a booking just put to them. */
-      how: { linkFirst?: boolean } = {},
+      how: { linkFirst?: boolean; wait?: number } = {},
     ): Promise<HeldAnswer | null> {
-      let run = runs.get(requestId)
-      // One that stopped on an error is picked up from the folder again.
-      if (!run || run.failed) {
-        const mine = await o.services()
-        if (!(await mine.heldPriceBooking(requestId))) {
-          if (run?.orderId) return { orderId: run.orderId }
-          return null
-        }
-        run = start((see) => mine.carryHeldPrice(requestId, see))
-        runs.set(requestId, run)
-      }
-      const at = run
+      const before = runs.get(requestId)
+      const at = await runOf(requestId)
+      if (!at) return before?.orderId ? { orderId: before.orderId } : null
       const asked = () => how.linkFirst === true && at.asked !== null
-      await until(() => !!(at.orderId || at.failed || at.result || asked()), o.wait)
+      await until(() => !!(at.orderId || at.failed || at.result || asked()), how.wait ?? o.wait)
       return answerOf(at)
     },
   }
 }
 
 /** The seller's own half minute to answer, with time for Avow to take the two asks. */
-const SELLER_ANSWERS_MS = 60_000
+export const SELLER_ANSWERS_MS = 60_000

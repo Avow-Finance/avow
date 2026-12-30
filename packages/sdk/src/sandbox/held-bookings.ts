@@ -24,6 +24,8 @@ export interface HeldBooking {
   chosen: string | null
   /** When the administrator's approval of it lapses at the latest. */
   lapsesAt: bigint
+  /** The minutes from UTC the person's want named, which times are said in, or null for none. */
+  offsetMinutes: number | null
   /** Whether its order ended, however it did, so it's never ordered again. */
   ended: boolean
 }
@@ -51,12 +53,13 @@ function readHeld(v: unknown): HeldBooking | null {
     purchaseId,
     chosen: typeof chosen === 'string' ? chosen : null,
     lapsesAt: BigInt(v.lapsesAt),
+    offsetMinutes: Number.isInteger(v.offsetMinutes) ? (v.offsetMinutes as number) : null,
     ended: v.ended === true,
   }
 }
 
 /** The bookings a folder keeps at a held price. */
-async function keptHeld(store: SandboxStore): Promise<HeldBooking[]> {
+export async function heldRequests(store: SandboxStore): Promise<HeldBooking[]> {
   const text = await store.read('held-bookings')
   const json = text ? readJson(text, 'held-bookings') : {}
   return (Array.isArray(json.bookings) ? json.bookings : []).flatMap((v) => readHeld(v) ?? [])
@@ -65,7 +68,9 @@ async function keptHeld(store: SandboxStore): Promise<HeldBooking[]> {
 /** Changes the bookings a folder keeps at a held price, one change at a time. */
 export const changeHeld = (store: SandboxStore, next: (kept: HeldBooking[]) => HeldBooking[]) =>
   inTurn(store, async () =>
-    write(store, 'held-bookings', { bookings: next(await keptHeld(store)).map((b) => toWire(b)) }),
+    write(store, 'held-bookings', {
+      bookings: next(await heldRequests(store)).map((b) => toWire(b)),
+    }),
   )
 
 /** The booking a request asked about at a held price, or null when the folder keeps none for it. */
@@ -73,15 +78,20 @@ export const heldBooking = async (
   store: SandboxStore,
   requestId: string,
 ): Promise<HeldBooking | null> =>
-  (await keptHeld(store)).find((b) => b.requestId === requestId) ?? null
+  (await heldRequests(store)).find((b) => b.requestId === requestId) ?? null
+
+/** The minutes from UTC where the person is, by the newest booking a want of theirs asked about. */
+export const personOffset = async (store: SandboxStore): Promise<number | null> =>
+  (await heldRequests(store)).findLast((b) => b.offsetMinutes !== null)?.offsetMinutes ?? null
 
 /** The request that asks about a commitment at a held price, or null when the folder keeps none. */
 export const heldRequestFor = async (
   store: SandboxStore,
   commitmentId: Hex,
 ): Promise<string | null> =>
-  (await keptHeld(store)).find((b) => b.commitmentId.toLowerCase() === commitmentId.toLowerCase())
-    ?.requestId ?? null
+  (await heldRequests(store)).find(
+    (b) => b.commitmentId.toLowerCase() === commitmentId.toLowerCase(),
+  )?.requestId ?? null
 
 /** Notes that the order for a commitment ended, so carrying its request on orders nothing more. */
 export const heldOrderEnded = async (store: SandboxStore, commitmentId: Hex): Promise<void> => {

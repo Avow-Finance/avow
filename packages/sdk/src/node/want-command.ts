@@ -70,7 +70,7 @@ import { commandZone } from './local-time.js'
 import { withNextStep } from './next-step.js'
 import { askedLine, readInTerminal, unapprovedSentence } from './person-words.js'
 import { fileStore } from './platform.js'
-import { orderSentence, outcomeSentence, SOLD_OUT_WHILE_DECIDING, soldOut } from './services.js'
+import { orderSentence, outcomeSentence, soldOut, soldOutWhileDeciding } from './services.js'
 import { withCancelLine } from './set-up.js'
 import { COMMAND_MOVES } from './thread-commands.js'
 import { threadOutcomeSentence } from './thread-tools.js'
@@ -474,9 +474,14 @@ async function carryOnEarlier(
     })
     const outcome = decided.kind === 'ordered' ? decided.outcome : null
     if (!outcome?.ok) {
-      if (decided.kind === 'unapproved') io.out(unapprovedSentence(decided.asked, await told()))
+      if (decided.kind === 'unapproved')
+        io.out(unapprovedSentence(decided.asked, decided.money, await told()))
       if (outcome) {
-        io.out(soldOut(outcome) ? SOLD_OUT_WHILE_DECIDING : outcomeSentence(outcome, await told()))
+        io.out(
+          soldOut(outcome)
+            ? soldOutWhileDeciding(outcome.money)
+            : outcomeSentence(outcome, await told()),
+        )
       }
       return false
     }

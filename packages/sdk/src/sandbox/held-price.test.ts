@@ -292,9 +292,7 @@ describe('a booking a person decides at a price its seller holds', () => {
       another: null,
       earlier: { state: 'under_way', order: { kind: 'held', orderId: REQUEST } },
     })
-    expect(String(again)).toContain(
-      "it's your administrator's to approve, with nothing reserved yet",
-    )
+    expect(String(again)).toContain("it's your administrator's to approve.")
     expect(w.seen.asks).toHaveLength(1)
     // Its own approval still books the first one.
     w.decide('approved')
@@ -487,13 +485,13 @@ describe('a bargain a person decides', () => {
     expect(w.thread()?.thread.moves.some(({ move }) => move.kind === 'decline')).toBe(false)
   })
 
-  it('says the bargain ended and nothing was booked when nobody could be asked', async () => {
+  it('says the bargain ended when nobody could be asked', async () => {
     const w = await bargaining()
     w.avow.refuses = 'service.unavailable'
     const failed = await w.want().catch((error: unknown) => error)
     expect(failed).toBeInstanceOf(BargainEnded)
     expect(String(failed)).toContain(
-      'The agent had ended the bargain by then, so nothing was booked or reserved.',
+      'The agent had ended the bargain by then, so nothing carries that price on.',
     )
     expect(refusalCodeOf(failed)).toBe('service.unavailable')
     expect(w.seen.letGo).toEqual([QUOTE_ASK])

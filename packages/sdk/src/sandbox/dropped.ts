@@ -1,6 +1,7 @@
 import { isOrderId } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { AvowApiError } from '../http.js'
+import type { HeldMoney } from './held-money.js'
 import { inTurn, isRecord, type SandboxStore, whileSending, write } from './store.js'
 
 /**
@@ -94,25 +95,24 @@ export function drops(store: SandboxStore, now: () => bigint) {
   }
 }
 
-/** What's held for an order whose withdrawal Avow hasn't confirmed, as the lock was read. */
-export type DroppedMoney =
-  | { at: 'nothing' }
-  /** The lock took its reserve, which `state` says more of. */
-  | { at: 'on_lock'; state: string; receipt: string | null }
-  | { at: 'may_land'; receipt: string | null }
-  | { at: 'unread' }
+/** What a dropped order held before, with the receipt the folder keeps of it. */
+interface HeldBefore {
+  money: HeldMoney
+  receipt: string | null
+}
 
 const CANCEL =
   "Where free cancellation is still open, your person can cancel it in Avow's console, and commitments says until when."
 
-function moneySentence(money: DroppedMoney): string {
+/** What's held for an order Avow hasn't confirmed as withdrawn, as the one reader of the lock found. */
+function moneySentence({ money, receipt: url }: HeldBefore): string {
   if (money.at === 'nothing') return 'Your lock holds nothing for it.'
   if (money.at === 'unread') {
     return "Your lock couldn't be read, so whether it holds a reserve from before isn't known. Ask again in a minute."
   }
-  const receipt = money.receipt ? ` Its receipt is ${money.receipt}` : ''
+  const receipt = url ? ` Its receipt is ${url}` : ''
   if (money.at === 'may_land') {
-    return `A reserve was already on its way and may still reach your lock, so ask again in three minutes. ${CANCEL}${receipt}`
+    return `A reserve for it may be on its way and could still reach your lock, so ask again in three minutes. ${CANCEL}${receipt}`
   }
   return money.state === 'released'
     ? `Your lock held a reserve for it and has given it back.${receipt}`
@@ -122,16 +122,16 @@ function moneySentence(money: DroppedMoney): string {
 /** Avow didn't confirm that an order was taken back. This agent funds nothing new for it anyway. */
 export class WithdrawalUnconfirmed extends Error {
   readonly reason: AvowApiError['reason']
-  readonly money: DroppedMoney
+  readonly money: HeldMoney
 
-  constructor(orderId: string, money: DroppedMoney, cause: unknown) {
+  constructor(orderId: string, before: HeldBefore, cause: unknown) {
     const why = (cause instanceof Error ? cause.message : String(cause)).replace(/[.!?]?$/, '.')
     super(
-      `Avow hasn't confirmed that order ${orderId} is withdrawn. ${why} This agent funds nothing new for it all the same. ${moneySentence(money)}`,
+      `Avow hasn't confirmed that order ${orderId} is withdrawn. ${why} This agent funds nothing new for it all the same. ${moneySentence(before)}`,
       { cause },
     )
     this.name = 'WithdrawalUnconfirmed'
     this.reason = cause instanceof AvowApiError ? cause.reason : null
-    this.money = money
+    this.money = before.money
   }
 }

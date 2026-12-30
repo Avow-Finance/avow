@@ -5,6 +5,10 @@ import { wantCountWords } from '../sandbox/want-reading.js'
 import { type Acceptance, type BookedHead, RECEIPT_SHOWS, STOP_DOES } from './booked-report.js'
 import { SELLERS_NAMES } from './offer-search.js'
 
+/** What stopping the agent takes and does, as the person reads it under the link. */
+export const STOPS_AGENT =
+  'Stopping this agent takes your passkey. It ends new commitments and cancels no booking.'
+
 /**
  * A want's booking as a person reads it in a chat, in a few short lines: with whom, what and for how
  * much, when it's delivered, what's held and until when, then the receipt and the way to stop the
@@ -65,7 +69,7 @@ export function bookedChat(o: {
     ...(o.testBusiness === 'unknown' ? [MAY_BE_TEST] : []),
     ...(o.picked ?? []),
     `${link('Receipt', head.receipt)} · ${link('Stop this agent', head.stop)}`,
-    'Stopping this agent takes your passkey. It ends new commitments and cancels no booking.',
+    STOPS_AGENT,
   ]
   const rest = [
     'The rest is for you. Send your person the lines above as they are, with each link by its name and never its address, and add nothing.',

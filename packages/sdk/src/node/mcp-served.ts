@@ -47,6 +47,17 @@ export function mcpServed(
       })
       return answer
     },
+    /**
+     * Sees through everything the store keeps unfinished, as a server does for the work its tools
+     * start. Call it once the agent is made, and again now and then: work already followed is left
+     * alone, and what stopped on an error is tried again. It buys nothing new.
+     */
+    carryOn: () => agent.carryOn(),
+    /**
+     * How many orders, bargains and asks the store keeps unfinished, read from it alone. One that
+     * ended leaves the count once `carryOn` has seen it end.
+     */
+    open: () => agent.open(),
     /** Stops every buy at its next wait. What the store keeps, the next one made over it picks up. */
     stop: () => agent.stop(),
   }

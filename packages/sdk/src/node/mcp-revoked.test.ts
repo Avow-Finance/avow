@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { REASON_GUIDE, SANDBOX_PATHS, toWire } from '@avow-finance/spec'
 import { describe, expect, it, vi } from 'vitest'
 import { folderWithAgent, json, wire } from '../test/agent-folder.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import { deployment, LOCK, supplier } from '../test/sandbox-business.js'
 import { testPing } from '../test/test-sellers.js'
 import { fileStore, SANDBOX_DIR } from './platform.js'
@@ -144,7 +145,13 @@ describe('an agent its person stopped, asked to act', () => {
 
 describe('an order or a thread its person stopped the agent in the middle of', () => {
   const ended = (status: string) =>
-    ({ ok: false, reason: 'agent.revoked', turn: null, order: { status } }) as never
+    ({
+      ok: false,
+      reason: 'agent.revoked',
+      turn: null,
+      order: { status },
+      money: status === 'reserved' ? { at: 'on_lock', state: 'reserved' } : NOTHING_HELD,
+    }) as never
 
   it.each([
     ['order', outcomeSentence],

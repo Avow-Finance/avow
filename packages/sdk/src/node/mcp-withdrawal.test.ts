@@ -237,25 +237,29 @@ describe('a drop Avow does not confirm', () => {
     await w.sellerQuotes()
     await step(() => expect(w.seen.reserves).toHaveLength(1))
     const dropped = await w.server.call('withdraw_order', { order: orderId })
-    expect(dropped.text).toContain('A reserve was already on its way and may still reach your lock')
+    expect(dropped.text).toContain(
+      'A reserve for it may be on its way and could still reach your lock',
+    )
     expect(dropped.text).not.toMatch(/holds nothing|nothing (is|was) reserved/i)
     await w.server.call('order', { order: orderId })
     await settle()
     expect(w.seen.reserves).toHaveLength(1)
   })
 
-  it("says so when the lock can't be read, and still funds nothing after", async () => {
+  it("says so when the lock can't be read, and asks for nothing more", async () => {
     const w = await dropping(refuses)
+    w.avow.reserve = 'on_its_way'
     const orderId = await ordered(w)
+    await w.sellerQuotes()
+    await step(() => expect(w.seen.reserves).toHaveLength(1))
     unread.on = true
     const dropped = await w.server.call('withdraw_order', { order: orderId })
     unread.on = false
     expect(dropped.text).toContain("Your lock couldn't be read")
     expect(dropped.text).not.toMatch(/holds nothing|nothing (is|was) reserved/i)
-    await w.sellerQuotes()
     await w.server.call('order', { order: orderId })
     await settle()
-    expect(w.seen.reserves).toEqual([])
+    expect(w.seen.reserves).toHaveLength(1)
   })
 
   it.each([
