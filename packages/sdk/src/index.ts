@@ -103,6 +103,7 @@ export {
   trustedFactory,
   trustedFactoryAddresses,
 } from './sandbox/deployment.js'
+export { WithdrawalUnconfirmed } from './sandbox/dropped.js'
 export * from './sandbox/fees.js'
 export {
   FIRM_QUOTE_WAIT_MS,
