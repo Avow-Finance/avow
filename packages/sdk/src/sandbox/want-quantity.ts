@@ -19,7 +19,7 @@ import {
   times,
   timeUnitOf,
 } from './want-numbers.js'
-import type { SellerFacts } from './want-seller.js'
+import type { MeantSeller, SellerFacts } from './want-seller.js'
 
 /**
  * The check that holds a want's quantity to its person's own words before anything is ordered,
@@ -89,6 +89,8 @@ export interface WantWordsProblem {
   detail: string
   /** The sellers the person's words could mean, for `want.seller_unclear`. */
   sellers?: SellerFacts[]
+  /** The one seller a short name fits, which the person can say yes to. */
+  meant?: MeantSeller
 }
 
 /** The most counts and lengths whose products the check tries, so long words can't make it slow. */

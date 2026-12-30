@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { WantWordsRefused } from './want-quantity.js'
 import {
   alsoNamed,
   alsoNamedSentence,
@@ -9,6 +10,7 @@ import {
   sellerWordsProblem,
   settledSentence,
   settleSeller,
+  wordsMeaning,
 } from './want-seller.js'
 
 const seller = (businessId: string, name: string, testBusiness = false): SeenSeller => ({
@@ -97,6 +99,45 @@ describe('the seller a person named', () => {
     expect(found('Northwind', practice, other, tinderbrook)).toBe('none')
     expect(found('Co', practice, other)).toBe('none')
     expect(found('...', practice, other)).toBe('none')
+  })
+})
+
+describe('a short name', () => {
+  const refusal = (said: string, sellers: SeenSeller[], rules: string[] | null, unseen = false) => {
+    try {
+      const cut = unseen ? ({ kind: 'cut' } as const) : null
+      return { settled: settleSeller(said, sellers, rules, cut).seller.businessId }
+    } catch (error) {
+      if (!(error instanceof WantWordsRefused)) throw error
+      return { code: error.problem.code, meant: error.problem.meant?.businessId ?? null }
+    }
+  }
+  const asks = (meant: string | null) => ({ code: 'want.seller_unclear', meant })
+
+  it('never settles a seller, and has one question where it fits the one the rules name', () => {
+    const seen = [tinderbrook, other]
+    for (const said of ['Tinderbrook', ' tinderbrook ', 'Tinderbrook (test business)']) {
+      expect(refusal(said, seen, ['sandbox-03']), said).toEqual(asks('sandbox-03'))
+    }
+    // Outside the rules, under rules that name nobody, with none read or a list cut short.
+    expect(refusal('Tinderbrook', seen, ['sandbox-02'])).toEqual(asks(null))
+    expect(refusal('Tinderbrook', seen, [])).toEqual(asks(null))
+    expect(refusal('Tinderbrook', seen, null)).toEqual(asks(null))
+    expect(refusal('Tinderbrook', seen, ['sandbox-03'], true)).toEqual(asks(null))
+    // Part of a name that isn't its start, or a letter out.
+    for (const said of ['Compute', 'Tinderbr0ok Compute', 'Tinderbrook Compute Japan']) {
+      expect(refusal(said, seen, ['sandbox-03']), said).not.toMatchObject({ meant: 'sandbox-03' })
+      expect(refusal(said, seen, ['sandbox-03']), said).not.toHaveProperty('settled')
+    }
+  })
+
+  it('is written as the business ID in the words of the call to make on a yes', () => {
+    const meant = { businessId: 'sandbox-03', name: 'x', testBusiness: true, said: 'Tinderbrook' }
+    const said = (words: string) => wordsMeaning({ what: 'H100 hour', words }, meant)
+    expect(said('8 H100s from tinderbrook by Friday')).toBe('8 H100s from sandbox-03 by Friday')
+    expect(said("8 of Tinderbrook's H100s")).toBe("8 of sandbox-03's H100s")
+    expect(said('8 H100s from Tinderbrooks')).toBeNull()
+    expect(said('8 H100s')).toBeNull()
   })
 })
 
