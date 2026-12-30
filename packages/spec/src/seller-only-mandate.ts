@@ -54,12 +54,15 @@ const fixed = (token: Address) =>
  */
 export function isSellerOnlyMandate(m: Mandate, token: Address): boolean {
   const { mandateId, businessId, agentId, account, agentKey, expiry, nonce, replaces, ...rest } = m
-  return sameValue(rest, fixed(token))
+  // An address names the same token whatever its case, and every other word has to match as it is.
+  const paymentLimits = rest.paymentLimits.map((l) => ({ ...l, token: lower(l.token) }))
+  return sameValue({ ...rest, paymentLimits }, fixed(lower(token)))
 }
 
-/** Whether two values hold the same fields, with addresses compared whatever their case. */
+const lower = (a: Address) => a.toLowerCase() as Address
+
+/** Whether two values hold exactly the same fields. */
 function sameValue(a: unknown, b: unknown): boolean {
-  if (typeof a === 'string' && typeof b === 'string') return a.toLowerCase() === b.toLowerCase()
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return a === b
   const [x, y] = [a, b].map((v) => Object.entries(v).filter(([, held]) => held !== undefined))
   return (
