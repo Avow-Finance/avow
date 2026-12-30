@@ -26,7 +26,7 @@ export type HeldMoney =
   | { readonly at: 'on_lock'; readonly state: LockedBacking['state'] }
   /** Nothing is on the lock yet, and a reserve Avow approved can still reach it. */
   | { readonly at: 'may_land' }
-  /** The lock, or what says whether a reserve can still reach it, couldn't be read. */
+  /** The lock couldn't be read. */
   | { readonly at: 'unread' }
 
 const NOTHING = { at: 'nothing' } as NothingHeld
@@ -61,11 +61,16 @@ export const moneyReader =
       if ((await reads.tried(commitmentId)) === false) return NOTHING
       const backing = await reads.held(commitmentId)
       if (backing) return { at: 'on_lock', state: backing.state }
+    } catch {
+      return { at: 'unread' }
+    }
+    try {
       const approved = await reads.approved(commitmentId)
       if (approved === false || (approved === null && o.approvedNone === true)) return NOTHING
       return (await reads.neverLands(commitmentId, acceptBy)) ? NOTHING : { at: 'may_land' }
     } catch {
-      return { at: 'unread' }
+      // The lock was read and holds none, and nothing says whether one was approved.
+      return { at: 'may_land' }
     }
   }
 

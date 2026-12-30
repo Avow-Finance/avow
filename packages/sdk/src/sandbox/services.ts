@@ -87,6 +87,7 @@ import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
 import { pause } from './connect.js'
+import { drops, WithdrawalUnconfirmed } from './dropped.js'
 import { sandboxFirmQuoteAsker } from './firm-quote-buying.js'
 import { firmQuotedVersion, keepFirmQuote } from './firm-quote-kept.js'
 import {
@@ -177,6 +178,7 @@ import {
   loadAgentItem,
   loadCommitments,
   readJson,
+  whileReserving,
   whileSending,
   write,
 } from './store.js'
@@ -289,6 +291,26 @@ const LANDED_READS = 5
 const HOLD_LEAVES = 45n
 /** How long a bargain waits for the seller to hold its price, since its counter-offer is running out. */
 const BARGAIN_HOLD_WAIT_MS = 15_000
+
+/** What this folder keeps of an order or a thread its person drops, and how it lets it go. */
+interface KeptToDrop {
+  commitmentId: Hex
+  acceptBy: bigint
+  letGo: () => Promise<void>
+}
+
+/** The order or thread that stands for an id, and what this folder keeps of it, if anything. */
+interface Standing {
+  orderId: string
+  kept: KeptToDrop | null
+}
+
+/** How long a drop waits for a try at the reserve that began before it, in milliseconds. */
+const TRY_ENDS_MS = 20_000
+
+/** How long past a drop a reserve could land where the folder no longer keeps its terms, in seconds. */
+const DROP_WAITS = 900n
+
 /** The most threads a seller reads for one order, to free the place of the one its buyer withdrew. */
 const THREADS_READ_MAX = 5
 
@@ -851,7 +873,9 @@ export interface SandboxServices {
   /**
    * Withdraws an order this agent's business sent, before it's funded, which any active agent of
    * the business can do, and answers with the order as it now stands. Nothing is reserved, and a
-   * quote that came back can no longer be funded. It stops `buy` waiting on the order.
+   * quote that came back can no longer be funded. It stops `buy` waiting on the order. When Avow
+   * doesn't confirm it, it throws a `WithdrawalUnconfirmed` that says what's held, and this agent
+   * funds nothing new for the order from then on, in any run on the folder.
    */
   withdrawOrder(orderId: string): Promise<ServiceOrder & { money: HeldMoney }>
   /**
@@ -1504,6 +1528,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     )
 
   const bought = purchases(store)
+  const dropped = drops(store, systemClock)
 
   /** What holds every buying path to one purchase, whichever of them the same ask comes by. */
   const intents = intentDesk({
@@ -1613,6 +1638,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   ): Promise<{ request: ServiceOrderRequest; order: ServiceOrder; purchase: Purchase | null }> {
     const now = systemClock()
     await p.claim?.check()
+    // Read in the line a drop is kept in, so an order dropped just now has no next one.
+    if (lapsed && (await dropped.has(lapsed.commitmentId))) {
+      throw new Error(`Order ${lapsed.orderId} was dropped, so it isn't sent again.`)
+    }
     // The lock holds one reserve for a commitment, so one fixed before is ordered once. An order
     // kept for it by a run that stopped is sent again unchanged.
     const { commitmentId: fixed } = p.fixed ?? {}
@@ -1717,7 +1746,75 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     return p ? { first: p.first, fixed: p.fixed, orderAgainBefore: orderAgainBefore(p, now) } : null
   }
 
-  async function withdrawOrder(orderId: string): Promise<ServiceOrder & { money: HeldMoney }> {
+  /**
+   * Takes back an order or a thread its person dropped. The drop is kept before Avow is asked, and
+   * a try at its reserve that began before is waited for, so nothing new is funded for it whatever
+   * comes of `withdraw`. One Avow doesn't confirm is let go here where nothing is held for it, so
+   * the same thing can be bought afresh. `find` says what stands for the id, and runs in the turn
+   * that keeps the drop.
+   */
+  async function dropping<T>(
+    find: () => Promise<Standing>,
+    withdraw: (orderId: string) => Promise<T>,
+  ): Promise<T> {
+    const { orderId, kept, commitmentId } = await dropped.keep(async () => {
+      const stands = await find()
+      // One that was booked is no longer kept as an order, and its purchase still names it.
+      const commitmentId =
+        stands.kept?.commitmentId ??
+        (await intents.commitmentOf(stands.orderId)) ??
+        (await dropped.commitmentOf(stands.orderId).catch(() => null))
+      return { ...stands, commitmentId }
+    })
+    // Another agent's order is its own to fund, and this folder can't stop that.
+    if (!commitmentId) return withdraw(orderId)
+    try {
+      return await withdraw(orderId)
+    } catch (error) {
+      const money = await droppedMoney(commitmentId, kept?.acceptBy ?? systemClock() + DROP_WAITS)
+      if (kept && money.at === 'nothing') {
+        await kept.letGo()
+        await intents.over(commitmentId)
+        await asks.over(commitmentId)
+      }
+      const receipt = await intents.receiptOf(commitmentId)
+      throw new WithdrawalUnconfirmed(orderId, { money, receipt }, error)
+    }
+  }
+
+  /** What a dropped commitment holds, once any try at its reserve that began before has ended. */
+  async function droppedMoney(commitmentId: Hex, acceptBy: bigint): Promise<HeldMoney> {
+    const ended = await Promise.race([
+      whileReserving(store, commitmentId, async () => true).catch(() => false),
+      new Promise<boolean>((done) => setTimeout(done, TRY_ENDS_MS, false)),
+    ])
+    const money = await whatIsHeld({ commitmentId, acceptBy })
+    return money.at === 'nothing' && !ended ? { at: 'may_land' } : money
+  }
+
+  /** The order an id stands for. One sent again takes the place of the one before it. */
+  async function standsFor(asked: string) {
+    const purchase = await bought.of(asked, systemClock())
+    const orderId = purchase?.orders.at(-1) ?? asked
+    return { orderId, purchase, mine: (await unfinished()).find((r) => r.orderId === orderId) }
+  }
+
+  async function withdrawOrder(asked: string): Promise<ServiceOrder & { money: HeldMoney }> {
+    return dropping(async () => {
+      const { orderId, purchase, mine } = await standsFor(asked)
+      if (!mine) return { orderId, kept: null }
+      const { commitmentId, offer, quantity, builtAt } = mine
+      const { acceptBy } = serviceOfferTerms(offer, quantity, builtAt, settlement).remedies
+      const letGo = () =>
+        whileSending(store, async () => {
+          await finishNow(orderId)
+          if (purchase) await bought.drop(purchase.first, systemClock())
+        })
+      return { orderId, kept: { commitmentId, acceptBy, letGo } }
+    }, takeBack)
+  }
+
+  async function takeBack(orderId: string): Promise<ServiceOrder & { money: HeldMoney }> {
     const withdrawn = await carried(
       asAgent({
         domain,
@@ -1843,6 +1940,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           againFor: purchase.first,
           orderAgainBefore: before,
         })
+      }
+      // One its person dropped meanwhile isn't sent again.
+      if (await dropped.has(mine.commitmentId)) {
+        return end({ ok: false, reason: 'order.withdrawn', order: current })
       }
       // The order it replaces stays open in the folder until the new one is kept.
       const replaces = mine.orderId
@@ -2009,9 +2110,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         agreement: quote.agreement,
         supplierSignature: quote.supplierSignature,
       }
+      // Read right before each try, in the line a drop waits on, so none starts once one is kept.
+      const commit = (...tried: Parameters<typeof context.commit>) =>
+        whileReserving(store, commitmentId, async () =>
+          (await dropped.has(commitmentId)) ? null : context.commit(...tried),
+        )
+      // This run asked for nothing yet, so only a run before it can have a reserve on its way.
+      const wasDropped = () => refused({ ok: false, reason: 'order.withdrawn' }, !earlierRun)
       if (signsOnly || earlier?.fundedIn) {
         let decided = earlier
         if (!decided) {
+          // Nobody is asked about one its person dropped.
+          if (await dropped.has(commitmentId)) return wasDropped()
           const notAsked = await asks.ask(signed, acting)
           if (notAsked) return refused(notAsked)
           decided = await asks.decided(commitmentId, o)
@@ -2027,10 +2137,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         }
         return recorded(decided.fundedIn)
       }
-      let result = await context.commit(
-        { ...signed, ...(humanApproval ? { humanApproval } : {}) },
-        acting,
-      )
+      let result = await commit({ ...signed, ...(humanApproval ? { humanApproval } : {}) }, acting)
+      if (!result) return wasDropped()
       // Every limit passed, and the mandate hands this one booking to a person. Avow can be the first
       // to say so, for the same item another agent bought or was refused a moment ago.
       const handed =
@@ -2048,7 +2156,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         }
         used = answer.used === true
         // Checked again from the start, under the mandate as it stands once they approved.
-        result = await context.commit({ ...signed, humanApproval: answer.humanApproval })
+        result = await commit({ ...signed, humanApproval: answer.humanApproval })
+        if (!result) return wasDropped()
       }
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null
@@ -2093,7 +2202,9 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     held: context.held,
     tried: intents.tried,
     approved: approvedBefore,
-    neverLands: intents.neverLands,
+    // A person's passkey can fund a booking only until it lapses, however long its seller has.
+    neverLands: async (commitmentId, acceptBy) =>
+      intents.neverLands(commitmentId, (await asks.passkeyUntil(commitmentId)) ?? acceptBy),
   })
 
   /** What the commitment an order books holds, by the terms the order builds. */
@@ -2125,7 +2236,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     mine: ServiceOrderRequest,
   ): Promise<Extract<ServiceBuyOutcome, { ok: false }>> {
     if (ending.money) return { ...ending, money: ending.money }
-    return { ...ending, money: moneyAtEnd(await heldFor(mine), ending, mine.commitmentId) }
+    const { commitmentId, offer, quantity, builtAt } = mine
+    const { acceptBy } = serviceOfferTerms(offer, quantity, builtAt, settlement).remedies
+    // With no quote there are no terms to approve a reserve on, so one nothing speaks of isn't.
+    const { order } = ending
+    const approvedNone = !('quote' in order && order.quote)
+    const money = await whatIsHeld({ commitmentId, acceptBy, approvedNone })
+    return { ...ending, money: moneyAtEnd(money, ending, commitmentId) }
   }
 
   /** Whether a commitment is on the lock or may still land there. */
@@ -3377,7 +3494,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     return declined
   }
 
-  /** Ends a thread as its buyer, and leaves its purchase and any ask about it as they are. */
+  /** Ends a thread as its buyer, as the agent's own step, and leaves its purchase as it is. */
   async function endThread(orderId: string): Promise<ThreadOrder | null> {
     const kept = (await buyingThreads.threads()).some((r) => r.orderId === orderId)
     if (!kept) {
@@ -3394,15 +3511,30 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
 
   const withdrawThread: SandboxServices['withdrawThread'] = async (orderId) => {
-    const withdrawn = await endThread(orderId)
-    if (!withdrawn) return null
-    const money = await threadMoney(whatIsHeld, withdrawn.thread, systemClock())
-    const { commitmentId } = withdrawn.thread.moves[0]?.move ?? {}
-    if (isOver(money) && commitmentId) {
-      await asks.over(commitmentId)
-      await intents.over(commitmentId)
-    }
-    return { ...withdrawn, money }
+    const threadOf = async () =>
+      (await buyingThreads.threads()).find((r) => r.orderId === orderId) ?? null
+    // A service order's drop is `withdrawOrder`'s to keep, before anything is read from Avow.
+    if (!(await threadOf()) && (await standsFor(orderId)).mine) return null
+    return dropping(
+      async () => {
+        const mine = await threadOf()
+        if (!mine) return { orderId, kept: null }
+        const { commitmentId } = mine.proposal.move
+        const letGo = () => buyingThreads.forget(orderId)
+        return { orderId, kept: { commitmentId, acceptBy: systemClock() + DROP_WAITS, letGo } }
+      },
+      async (id) => {
+        const withdrawn = await endThread(id)
+        if (!withdrawn) return null
+        const money = await threadMoney(whatIsHeld, withdrawn.thread, systemClock())
+        const { commitmentId } = withdrawn.thread.moves[0]?.move ?? {}
+        if (isOver(money) && commitmentId) {
+          await asks.over(commitmentId)
+          await intents.over(commitmentId)
+        }
+        return { ...withdrawn, money }
+      },
+    )
   }
 
   return {

@@ -58,10 +58,13 @@ describe('what a commitment holds', () => {
   })
 
   it("says it can't tell when any read fails, and never throws", async () => {
-    for (const over of [{ held: fails }, { tried: fails }, { approved: fails }]) {
+    for (const over of [{ held: fails }, { tried: fails }]) {
       expect(await read(over)).toEqual({ at: 'unread' })
     }
-    expect(await read({ approved: async () => null, neverLands: fails })).toEqual({ at: 'unread' })
+    // The lock was read and holds none, so only whether one can still land isn't known.
+    for (const over of [{ approved: fails }, { approved: async () => null, neverLands: fails }]) {
+      expect(await read(over)).toEqual({ at: 'may_land' })
+    }
   })
 
   it('ends an order only on nothing held or a reserve the lock gave back', () => {

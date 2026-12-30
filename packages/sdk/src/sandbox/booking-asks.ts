@@ -1,6 +1,7 @@
 import {
   type ApprovalRequest,
   type AvowDomain,
+  bookingApprovalLapse,
   bookingRequestCovers,
   type HumanApproval,
   type MandateChain,
@@ -166,6 +167,17 @@ export function bookingAsks(o: {
     return (await context.signsOnly().catch(() => true)) ? null : false
   }
 
+  /**
+   * When Avow's approval of a booking a passkey funds ends at the latest, or null for one the agent
+   * funds or nobody was asked about.
+   */
+  async function passkeyUntil(commitmentId: Hex): Promise<bigint | null> {
+    const id = await requestOf(commitmentId)
+    if (id === null || !(await context.signsOnly().catch(() => false))) return null
+    const { request } = await readOwnRequest(asking, id)
+    return request.kind === 'booking' ? bookingApprovalLapse(request.terms) : null
+  }
+
   /** The transaction the person's passkey funded a commitment in, or null for none this folder asked about. */
   async function paidIn(commitmentId: Hex): Promise<Hex | null> {
     const id = await requestOf(commitmentId)
@@ -179,5 +191,5 @@ export function bookingAsks(o: {
     await heldOrderEnded(store, commitmentId)
   }
 
-  return { ask, decided, used, paidIn, over }
+  return { ask, decided, used, paidIn, passkeyUntil, over }
 }

@@ -37,6 +37,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
+import { WithdrawalUnconfirmed } from '../sandbox/dropped.js'
 import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import type { HeldBuy } from '../sandbox/held-price.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
@@ -63,10 +64,9 @@ import {
   askAgainWords,
   askedLine,
   inTerminal,
-  landsBefore,
-  stillLandingSentence,
   type Telling,
   unapprovedSentence,
+  unconfirmedSentence,
 } from './person-words.js'
 import { fileStore } from './platform.js'
 import { specSentence } from './spec-sentence.js'
@@ -1163,9 +1163,8 @@ export async function withdrawCommand(args: readonly string[]): Promise<void> {
     const withdrawn = await services.withdrawOrder(order)
     console.log(`${orderSentence(withdrawn)} ${heldSentence(withdrawn.money)}`)
   } catch (error) {
-    const at = landsBefore(error)
-    if (at === null) throw error
-    return fail(stillLandingSentence(order, at, inTerminal()))
+    if (!(error instanceof WithdrawalUnconfirmed)) throw error
+    return fail(unconfirmedSentence(error, inTerminal()))
   }
 }
 

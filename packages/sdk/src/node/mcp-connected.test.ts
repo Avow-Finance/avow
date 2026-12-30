@@ -1,7 +1,15 @@
-import { keychainSignatureCheck, SANDBOX_PATHS, type SignatureCheck } from '@avow-finance/spec'
+import {
+  bookingApprovalLapse,
+  enforceableTerms,
+  keychainSignatureCheck,
+  pairingCode,
+  SANDBOX_PATHS,
+  type SignatureCheck,
+} from '@avow-finance/spec'
 import { recoverAddress } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mcpServed, placeWords } from '../mcp-entry.js'
+import { SANDBOX_CONSOLE_URL } from '../sandbox/connect.js'
 import { wire } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, keychainAnswers, REQUEST } from '../test/asked-order.js'
 import { approveOnPage } from '../test/passkey-page.js'
@@ -98,7 +106,7 @@ type Folder = Awaited<ReturnType<typeof askingFolder>>
 /** A server's agent over the buyer's records, as one is made after each restart. */
 function serving(
   w: Pick<Folder, 'store' | 'fetch'>,
-  o: { callLimit?: number; orderWait?: number } = {},
+  o: { callLimit?: number; orderWait?: number; consoleUrl?: string } = {},
 ) {
   const served = mcpServed({
     store: w.store,
@@ -537,17 +545,77 @@ describe("a connected app's tools", () => {
     await next.served.stop()
   })
 
-  it('sees a thread through by itself after Avow would not take it back', async () => {
+  it('asks nobody about a thread its person dropped, though Avow would not take it back', async () => {
     const a = await app(undefined, true)
     const terms = { unitPrice: 45_000_000n }
     const { orderId } = await a.buying.openThread({ offer: a.version, quantity: 2, terms })
-    await a.served.carryOn()
+    // Another process over the same store watches it too, and hears of no drop.
+    const next = serving(a)
+    for (const s of [a, next]) await s.served.carryOn()
     a.seller.keepsThread = true
-    expect((await a.call('withdraw_order', { order: orderId })).isError).toBe(true)
-    // The seller agrees only now. Nobody calls a tool, and the person is asked all the same.
+    const dropped = await a.call('withdraw_order', { order: orderId })
+    expect(dropped).toMatchObject({ isError: true, structured: { status: 'not_confirmed' } })
+    // The seller agrees only now.
     a.sellerBargains({ acceptAt: 44_000_000n })
-    await vi.waitFor(() => expect(a.seen.asks).toHaveLength(1), 4_000)
+    for (const s of [a, next]) await s.served.carryOn()
+    await a.call('order', { order: orderId })
+    await new Promise((r) => setTimeout(r, 700))
+    expect(a.seen.asks).toEqual([])
+    expect(a.seen.reserves).toEqual([])
     await a.served.stop()
+    await next.served.stop()
+  })
+
+  it('says nothing can land once the booking its passkey would fund has lapsed', async () => {
+    const a = await app()
+    await a.call('want', want())
+    // The passkey's transaction never arrives, and the seller's own deadline is minutes further on.
+    a.passkeySends('executing')
+    const lapses = bookingApprovalLapse(a.request().terms)
+    const { acceptBy } = enforceableTerms(a.request().terms.terms)
+    expect(lapses + 61n).toBeLessThan(acceptBy)
+    chain.finalized = lapses + 61n
+    const orderId = a.seen.orders[0]?.orderId
+    const withdrawn = await a.call('withdraw_order', { order: orderId })
+    expect(withdrawn.text).toContain('Nothing was reserved.')
+    await a.served.stop()
+  })
+
+  it('names the console it is given in every answer, with the code beside each approval', async () => {
+    const consoleUrl = 'https://console.example'
+    const a = await app(undefined, true)
+    const s = serving(a, { consoleUrl })
+    const code = pairingCode(a.item.mandate.message.agentKey)
+    const line = `Code: ${code}. Avow's page shows the same code, so check they match.`
+    const asked = await s.call('want', want())
+    const link = `${consoleUrl}/#sign-${REQUEST}`
+    expect(asked.text).toContain(`${link}. ${line}`)
+    expect(asked.structured.approval).toMatchObject({ link, code })
+    const waits = await s.call('request_status', { id: REQUEST })
+    expect(waits.text).toContain(`${link}. ${line}`)
+    expect(waits.structured).toMatchObject({ link, code })
+    const orderId = a.seen.orders[0]?.orderId
+    const order = await s.call('order', { order: orderId })
+    expect(order.text).toContain(`${link}. ${line}`)
+    const again = await s.call('want', want())
+    expect(again.text).toContain(link)
+    const late = serving(a, { consoleUrl, callLimit: 0 })
+    expect((await late.call('want', want())).text).toContain(`${link}. ${line}`)
+    a.passkeySends('active')
+    await s.call('request_status', { id: REQUEST, wait_seconds: 5 })
+    await vi.waitFor(async () => expect(await s.served.open()).toBe(0))
+    const booked = await s.call('order', { order: orderId })
+    expect(booked.text).toContain(`${consoleUrl}/#agent-`)
+    const report = await s.call('commitments')
+    expect(report.structured.console).toBe(consoleUrl)
+    await s.call('authority')
+    await s.call('withdraw_order', { order: orderId })
+    for (const said of [...s.said, ...late.said]) {
+      expect(said).not.toContain(SANDBOX_CONSOLE_URL)
+      if (said.includes('#sign-')) expect(said).toContain(line)
+    }
+    await s.served.stop()
+    await late.served.stop()
   })
 
   it("says the person's passkey pays, and times where the person is after a restart too", async () => {

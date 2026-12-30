@@ -258,6 +258,10 @@ export const MONEY_SAID: Readonly<
       'The terms set no late-cancellation charge, so it costs nothing from the reserve',
     ],
   },
+  'sandbox/dropped.ts': {
+    why: WHY.lock,
+    says: ["at === 'nothing') return 'Your lock holds nothing"],
+  },
   'sandbox/intents.ts': {
     why: WHY.lock,
     says: ["${did('ordered')}, and its reserve never landed, so nothing was booked"],

@@ -21,6 +21,7 @@ import {
   offerVersionId,
   PRICE_LIMIT_ENFORCED_BY,
   PRICE_LIMIT_LAYERS,
+  pairingCode,
   publishedOffer,
   quotedText,
   type RefusalAmounts,
@@ -51,7 +52,8 @@ import {
 } from '../sandbox/agent.js'
 import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
-import { approvalRequestLink } from '../sandbox/connect.js'
+import { approvalRequestLink, SANDBOX_CONSOLE_URL } from '../sandbox/connect.js'
+import { WithdrawalUnconfirmed } from '../sandbox/dropped.js'
 import { heldBooking, heldRequests, personOffset } from '../sandbox/held-bookings.js'
 import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
@@ -98,6 +100,7 @@ import { approvedFirst, carryOn, readWait, waitSentence } from './carry-on.js'
 import { readChangeArgs, readChangeInput } from './change-input.js'
 import { reservable } from './commitments-allowance.js'
 import { connectedTool, isConnectedApp } from './connected-tools.js'
+import { type ConsoleLinks, withConsole } from './console-links.js'
 import { eventSentence } from './event-words.js'
 import {
   type BargainAsk,
@@ -150,12 +153,12 @@ import { linkToo, NO_OPENER, openedLead, openedSentence, pairingHeadline } from 
 import { type OrderTelling, orderChat } from './order-chat.js'
 import {
   awaitingPersonSentence,
-  landsBefore,
   nearWords,
   personFacts,
-  stillLandingSentence,
   turnedDownSentence,
   unapprovedSentence,
+  unconfirmedSentence,
+  withdrawableAt,
 } from './person-words.js'
 import {
   bookingSentence,
@@ -530,6 +533,8 @@ export function mcpAgentOn(host: McpHost) {
   }
   const launchSets = options.toolSets ?? []
   const connected = isConnectedApp(has)
+  // Read once here, so an address that isn't one stops the server and never an answer.
+  const consoleUrl = new URL(options.consoleUrl ?? SANDBOX_CONSOLE_URL).origin
   /** A connected app's calls each end inside one limit, so no wait inside one takes it all. */
   const within = (ms: number) => (connected ? Math.min(ms, CONNECTED_STEP_MS) : ms)
   const orderWait = within(options.orderWait ?? ORDER_WAIT_MS)
@@ -2130,6 +2135,18 @@ export function mcpAgentOn(host: McpHost) {
     sellerWait: connected ? CONNECTED_STEP_MS : SELLER_ANSWERS_MS,
   })
 
+  /** The console this server's links open, and for a connected app the code its pages show. */
+  async function consoleLinks(): Promise<ConsoleLinks> {
+    if (!connected) return { consoleUrl, code: null }
+    // A store that hangs costs an answer its code, and never the answer.
+    const agent = await Promise.race([
+      loadAgentItem(store).catch(() => null),
+      noneAfter(LATE_READ_MS),
+    ])
+    const key = agent && 'mandate' in agent ? agent.mandate.message.agentKey : null
+    return { consoleUrl, code: key && pairingCode(key) }
+  }
+
   /**
    * What a connected app hears when a call takes longer than it may. Links already waiting on the
    * person come first, since they have only minutes to approve.
@@ -2574,21 +2591,28 @@ export function mcpAgentOn(host: McpHost) {
     const watched = threadTools.seeing(orderId)
     await threadTools.stop(orderId)
     await auctions.stop(orderId)
-    const waits = async (error: unknown): Promise<ToolAnswer> => {
-      const at = landsBefore(error)
-      if (at === null) throw error
-      return {
-        text: `${stillLandingSentence(orderId, at, await telling())} Call withdraw_order again then.`,
-        structured: { order: orderId, status: 'still_landing', retryAt: Number(at) },
+    // This agent funds nothing new for it by now, whatever Avow answered.
+    const unconfirmed = async (error: unknown): Promise<ToolAnswer> => {
+      if (!(error instanceof WithdrawalUnconfirmed)) throw error
+      const at = withdrawableAt(error)
+      const answer = {
+        text: `${unconfirmedSentence(error, await telling())}${connected ? ' If your person was sent a link to approve it, tell them to leave it.' : ''}`,
+        structured: {
+          order: orderId,
+          status: at === null ? 'not_confirmed' : 'still_landing',
+          held: error.money.at,
+          retryAt: at === null ? null : Number(at),
+        },
         isError: true,
       }
+      return at === null ? refusedAnswer(answer, error.reason) : answer
     }
     const thread = await mine.withdrawThread(orderId).catch(async (error: unknown) => {
-      // Avow didn't take it back, so it's still seen through.
+      // Kept only where a reserve may be held, so its end is still seen through.
       if (watched && (await mine.threads()).some((r) => r.orderId === orderId)) {
         await threadTools.keepSeeing(orderId)
       }
-      return waits(error)
+      return unconfirmed(error)
     })
     if (thread && 'text' in thread) return thread
     if (thread) {
@@ -2603,11 +2627,11 @@ export function mcpAgentOn(host: McpHost) {
     await run?.done
     buying.delete(orderId)
     const withdrawn = await mine.withdrawOrder(orderId).catch(async (error: unknown) => {
-      // Avow didn't take it back, so it's still seen through.
+      // Kept only where a reserve may be held, so its end is still seen through.
       if (run && (await mine.unfinished()).some((r) => r.orderId === orderId)) {
         seeThrough(mine, orderId)
       }
-      return waits(error)
+      return unconfirmed(error)
     })
     if ('text' in withdrawn) return withdrawn
     return {
@@ -2824,8 +2848,9 @@ export function mcpAgentOn(host: McpHost) {
       const late = new Promise<ToolAnswer>((answer) => {
         timer = setTimeout(
           () =>
-            void stillUnderWay(name, args).then((said) =>
-              answer(sendable(name, inHostCalls(said, has))),
+            // Both are read from the store at once, so a slow one costs the answer half a second in all.
+            void Promise.all([stillUnderWay(name, args), consoleLinks()]).then(([said, links]) =>
+              answer(sendable(name, withConsole(inHostCalls(said, has), links))),
             ),
           options.callLimit ?? CONNECTED_LIMIT_MS,
         )
@@ -2834,7 +2859,8 @@ export function mcpAgentOn(host: McpHost) {
     },
     /** One tool call's whole answer, however long it takes. */
     async wholeAnswer(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-      const answer = inHostCalls(await namingPurchase(name, await this.answerHere(name, args)), has)
+      const said = await namingPurchase(name, await this.answerHere(name, args))
+      const answer = withConsole(inHostCalls(said, has), await consoleLinks())
       const next = answer.structured.nextStep
       return sendable(name, {
         ...answer,

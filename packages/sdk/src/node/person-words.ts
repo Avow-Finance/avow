@@ -12,6 +12,7 @@ import {
   termsPrice,
 } from '@avow-finance/spec'
 import { AvowApiError } from '../http.js'
+import type { WithdrawalUnconfirmed } from '../sandbox/dropped.js'
 import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import type { AskedChange } from '../sandbox/requests.js'
 import { nearMomentWords, type OffsetAt, offsetsOf } from '../sandbox/time-words.js'
@@ -211,10 +212,14 @@ export function personFacts({ request, link }: AskedChange) {
   }
 }
 
-/** When a withdrawal Avow refused can be asked for again, or null for any other error. */
-export const landsBefore = (error: unknown): bigint | null =>
-  error instanceof AvowApiError && error.reason === 'order.out_of_step' ? error.retryAt : null
+/** When Avow says a withdrawal it didn't confirm can be asked for again, or null where it doesn't. */
+export const withdrawableAt = ({ cause }: WithdrawalUnconfirmed): bigint | null =>
+  cause instanceof AvowApiError && cause.reason === 'order.out_of_step' ? cause.retryAt : null
 
-/** Why an order can't be withdrawn while a reserve Avow approved for it can still land. */
-export const stillLandingSentence = (orderId: string, at: bigint, told: Telling): string =>
-  `Order ${orderId} can't be withdrawn until ${nearWords(at, told)}. Avow approved its reserve, and it can still reach your lock until then. The order is kept.`
+/** What a person hears of a withdrawal Avow didn't confirm, with when to ask again where it says. */
+export function unconfirmedSentence(error: WithdrawalUnconfirmed, told: Telling): string {
+  const at = withdrawableAt(error)
+  const until = at && ` It can't be withdrawn until ${nearWords(at, told)}.`
+  // Avow's own words name a field of its answer, which the time here takes the place of.
+  return `${error.message.replaceAll(' until `retryAt`', ' yet')}${until ?? ''}`
+}
