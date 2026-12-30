@@ -22,7 +22,7 @@ import {
 import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.js'
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
 import { acceptAtNotice } from './accept-at.js'
-import { RECEIPT_SHOWS } from './booked-report.js'
+import { RECEIPT_SHOWS, unheardWords } from './booked-report.js'
 import { endedWords } from './held-words.js'
 import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
@@ -326,6 +326,8 @@ type Run = {
   failed: { error: unknown } | null
   /** The request the agreed booking waits on, once the mandate handed it to a person. */
   asked: AskedChange | null
+  /** The thread once the lock took its reserve, whether or not Avow has heard. */
+  landed: ThreadOrder | null
   stop: AbortController
   done: Promise<void>
 }
@@ -367,9 +369,17 @@ export function threadMoveTools(
     if (running && !running.failed && !running.ended) return running
     const stop = new AbortController()
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
-    const run: Run = { ended: null, failed: null, asked: null, stop, done: Promise.resolve() }
+    const run: Run = {
+      ended: null,
+      failed: null,
+      asked: null,
+      landed: null,
+      stop,
+      done: Promise.resolve(),
+    }
     const onStep = (step: ThreadBuyStep) => {
       run.asked = step.step === 'asked' ? step.asked : null
+      if (step.step === 'reserved') run.landed = step.order
     }
     run.done = mine.negotiate({ resume: orderId, ...every, onStep, signal: ends(stop) }).then(
       (outcome) => {
@@ -381,6 +391,40 @@ export function threadMoveTools(
     )
     runs.set(orderId, run)
     return run
+  }
+
+  /** What's reserved, with whom and its receipt, for a thread whose seller hasn't accepted yet. */
+  async function landedAnswer(
+    mine: SandboxServices,
+    order: ThreadOrder,
+    said: string[],
+    next: string,
+  ): Promise<ToolAnswer> {
+    const receipt = threadReceipt(order)
+    const amount = order.status === 'reserved' ? formatUsd(order.reserve.amount) : ''
+    const booked = await options.bookedChat?.(order, [...said, next])
+    return {
+      text:
+        booked ??
+        [
+          ...said,
+          `${amount} is reserved with sandbox business ${order.thread.base.supplier}, awaiting its acceptance.`,
+          ...(receipt ? [`Receipt: ${receipt} ${RECEIPT_SHOWS}`] : []),
+          next,
+        ].join(' '),
+      structured: {
+        order: order.orderId,
+        status: order.status,
+        ended: null,
+        turn: null,
+        moves: order.thread.moves.length,
+        seeingThrough: runs.has(order.orderId),
+        commitmentId: order.thread.moves[0]?.move.commitmentId,
+        receipt,
+        thread: threadFacts(order, mine.businessId),
+      },
+      isError: false,
+    }
   }
 
   /** Waits a while on a run, then answers with how it ended or where the thread stands. */
@@ -397,6 +441,11 @@ export function threadMoveTools(
     const news = () => run.asked !== null && run.asked.request.id !== told
     while (!run.ended && !run.failed && !news() && Date.now() - started < wait) {
       await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
+    }
+    const { landed } = run
+    if (run.failed && landed) {
+      runs.delete(orderId)
+      return landedAnswer(mine, landed, said, unheardWords('negotiate', orderId, run.failed.error))
     }
     if (run.failed) {
       runs.delete(orderId)
@@ -436,7 +485,21 @@ export function threadMoveTools(
         threadRefusal(outcome),
       )
     }
-    const { order, problem } = await mine.readThread(orderId)
+    const read = await mine.readThread(orderId).catch((error: unknown) => {
+      if (!landed) throw error
+      return null
+    })
+    if (landed && (!read || read.problem || read.order.status !== 'accepted')) {
+      return landedAnswer(
+        mine,
+        landed,
+        said,
+        `This server keeps seeing it through while it runs. Call negotiate with order ${orderId} to hear whether the seller accepted.`,
+      )
+    }
+    if (!read)
+      throw new Error(`Thread order ${orderId} couldn't be read. Call negotiate with it again.`)
+    const { order, problem } = read
     const { asked } = run
     const led = asked && options.askLead ? await options.askLead(asked) : null
     return {

@@ -215,7 +215,7 @@ describe("a connected app's tools", () => {
     async (_how, sentence, opens) => {
       const a = await app(undefined, opens)
       if (opens) a.sellerBargains({ acceptAt: 44_000_000n })
-      a.seller.acceptsAtOnce = false
+      a.seller.accepts = () => false
       const asked = await a.call('want', sentence)
       const { purchase } = asked.structured
       const link = (asked.structured.approval as { link: string }).link

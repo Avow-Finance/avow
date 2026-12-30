@@ -643,6 +643,8 @@ export function bookedWantChat(
   order: ServiceOrder,
   want: Want,
   now: bigint,
+  /** What the model hears after everything else, such as how to read on. */
+  more: readonly string[] = [],
 ): string | null {
   const receipt = wantReceipt(order)
   const head = wantBookedHead(choice, order, now)
@@ -656,7 +658,7 @@ export function bookedWantChat(
     now,
     offsetMinutes: want.offsetMinutes,
     picked: [...rankedWords(choice.picked), ...theirsToAllow(choice.passedOver)],
-    rest: refusedFirst(choice.passedOver),
+    rest: [...refusedFirst(choice.passedOver), ...more],
   })
 }
 

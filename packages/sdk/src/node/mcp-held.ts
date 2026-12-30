@@ -1,3 +1,4 @@
+import type { ServiceOrder } from '@avow-finance/spec'
 import type { HeldBuy, Seeing } from '../sandbox/held-price.js'
 import type { AskedChange } from '../sandbox/requests.js'
 import type { SandboxServices, ServiceBuyOutcome } from '../sandbox/services.js'
@@ -45,6 +46,8 @@ export function heldBookings(o: {
   buying: Map<string, BuyRun>
   /** Sees a run through past its call, and stops it with the server. */
   seeing: (run: (signal: AbortSignal) => Promise<void>) => void
+  /** Hears an order whose reserve the lock took. */
+  landed: (order: ServiceOrder) => void
   askLead: (asked: AskedChange) => Promise<{ lead: string; opened: boolean }>
   /** What the sellers are called and the time where the person is. */
   telling: () => Promise<Telling>
@@ -82,7 +85,7 @@ export function heldBookings(o: {
             run.asked = null
             run.orderId = step.order.orderId
             o.buying.set(run.orderId, run)
-          }
+          } else if (step.step === 'reserved') o.landed(step.order)
         },
       }).then(
         (result) => {

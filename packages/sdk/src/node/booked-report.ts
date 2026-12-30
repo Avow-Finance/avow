@@ -1,5 +1,6 @@
 import { formatUsd } from '@avow-finance/spec'
 import type { SandboxCommitment } from '../sandbox/agent.js'
+import { ReserveUnreported } from '../sandbox/landed-reserve.js'
 import type { MandateLimits } from '../sandbox/mandate-limits.js'
 import { fromDollars } from '../sandbox/terms.js'
 
@@ -108,4 +109,15 @@ export function bookedHeadFacts(h: BookedHead) {
       until: Number(h.authorized.until),
     },
   }
+}
+
+/**
+ * What the model hears after a funded booking this server stopped hearing about: why, and the call
+ * that carries it on. A reserve Avow didn't take the report of says so by what caused it, since the
+ * answer already gives the amount and the receipt.
+ */
+export function unheardWords(tool: 'order' | 'negotiate', orderId: string, error: unknown): string {
+  const at = error instanceof ReserveUnreported ? error.cause : error
+  const why = (at instanceof Error ? at.message : String(at)).replace(/[.!?]?$/, '.')
+  return `The reserve is on the lock, and then Avow couldn't be asked whether the seller accepted. ${why} Call ${tool} with order ${orderId} to carry it on, which reserves nothing more.`
 }

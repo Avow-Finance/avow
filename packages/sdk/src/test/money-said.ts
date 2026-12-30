@@ -18,9 +18,14 @@ export const MONEY_SAID: Readonly<
     why: WHY.lock,
     says: ["if (acceptance === 'missed') return ['Nothing is due, since nothing was booked"],
   },
+  'node/booked-report.ts': {
+    why: WHY.lock,
+    says: ['y} Call ${tool} with order ${orderId} to carry it on, which reserves nothing'],
+  },
   'node/booking-card.ts': {
     why: WHY.until,
     says: [
+      'const MISSED = "The seller didn\'t accept in time, so nothing is booked and the reserve',
       "append(el('p', 'text', 'Nothing is booked",
       "append(open, stateLineOf('waiting', 'Nothing is booked",
       "change, sentence: 'Nothing is booked",
@@ -265,6 +270,10 @@ export const MONEY_SAID: Readonly<
   'sandbox/intents.ts': {
     why: WHY.lock,
     says: ["${did('ordered')}, and its reserve never landed, so nothing was booked"],
+  },
+  'sandbox/landed-reserve.ts': {
+    why: WHY.lock,
+    says: ['rve landed, so carry the order on to report it again, which reserves nothing'],
   },
   'sandbox/loop.ts': {
     why: WHY.before,

@@ -40,6 +40,7 @@ import {
   proposedVersion,
   publishedOffer,
   quotedText,
+  type RailState,
   type ReasonCode,
   SANDBOX_PATHS,
   type SaleContent,
@@ -118,6 +119,7 @@ import {
   unitsOf,
 } from './intents.js'
 import { heldWantClaim } from './kept-want.js'
+import { fundedReceipt, holdsReserve, landedReserve, ReserveUnreported } from './landed-reserve.js'
 import { listsNothing } from './listings-unavailable.js'
 import {
   awaitAccepted,
@@ -318,7 +320,8 @@ const THREADS_READ_MAX = 5
 export type ServiceBuyStep =
   | { step: 'ordered'; order: ServiceOrder }
   | { step: 'quoted'; order: ServiceOrder }
-  | { step: 'reserved'; fundedIn: Hex | null }
+  /** The lock took the reserve, with the order as it then stands, whether or not Avow has heard. */
+  | { step: 'reserved'; fundedIn: Hex | null; order: ServiceOrder }
   | { step: 'accepted'; acceptedIn: Hex | null }
   /**
    * The order `replaces` lapsed with no answer from the supplier, so the agent withdrew it and sent
@@ -2020,16 +2023,32 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     })
     if (!reserved.ok) return { ...reserved, order: current }
     const { fundedIn } = reserved
+    const { signal } = p
+    const landed: ServiceOrder = {
+      ...current,
+      status: 'reserved',
+      reserve: landedReserve(quote, fundedIn),
+    }
+    // Said before Avow hears of it, so nothing Avow answers can lose the reserve or its receipt.
+    if (reserved.holds) p.onStep?.({ step: 'reserved', fundedIn, order: landed })
     const reported = await reportFunded(context, {
       commitmentId: mine.commitmentId,
       builtAt: mine.builtAt,
       fundedIn,
       path: SANDBOX_PATHS.serviceReserved(mine.orderId),
       read: orderReader,
-      ...(p.signal ? { signal: p.signal } : {}),
+      ...(signal ? { signal } : {}),
+    }).catch((error: unknown) => {
+      if (!reserved.holds || signal?.aborted) throw error
+      const { commitmentId, offer } = mine
+      const { termsHash } = quote.agreement
+      const { terms, salt } = quote
+      const { amount } = landed.reserve
+      const receipt = fundedReceipt({ ...current, commitmentId, termsHash, terms, salt, fundedIn })
+      throw new ReserveUnreported({ supplier: offer.supplier, amount, receipt }, error)
     })
     if (!reported) return { ok: false, reason: 'acceptance.missed', order: current }
-    p.onStep?.({ step: 'reserved', fundedIn })
+    if (!reserved.holds) p.onStep?.({ step: 'reserved', fundedIn, order: reported })
     return { order: reported }
   }
 
@@ -2051,10 +2070,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   ): Promise<Reserved> {
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null
-    const recorded = async (transaction: Hex | null): Promise<Reserved> => {
+    const recorded = async (
+      transaction: Hex | null,
+      state: RailState | undefined,
+    ): Promise<Reserved> => {
       if (transaction) await intents.funded(commitmentId, transaction)
       await record(commitmentId, supplier, quote, transaction)
-      return { ok: true, fundedIn: transaction }
+      return { ok: true, fundedIn: transaction, holds: holdsReserve(state) }
     }
     const { acceptBy } = quote.terms.remedies
     // Whether an earlier run may have a reserve on its way already, read before this one tries. With
@@ -2073,7 +2095,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const profile = context.supplierProfile(supplier)
     acting.catch(() => {})
     profile.catch(() => {})
-    if (!(await context.held(commitmentId))) {
+    let onLock = (await context.held(commitmentId))?.state
+    if (onLock === undefined) {
       /**
        * A refusal with what its commitment holds, or the reserve itself where the lock has it after
        * all. `approvedNone` says that Avow refused this very run, or was asked for nothing.
@@ -2084,7 +2107,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ): Promise<Reserved> => {
         const money = await settled({ commitmentId, acceptBy, approvedNone })
         return money.at === 'on_lock' && money.state !== 'released'
-          ? recorded(null)
+          ? recorded(null, money.state)
           : { ...r, money }
       }
       const unapproved = (asked: AskedChange, approvedNone = true) => {
@@ -2131,11 +2154,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         if (!decided.fundedIn) return unapproved(decided.asked, false)
         // Avow says it read the reserve on the lock. The money is only said to be held once this
         // agent reads it there too, and a node that lags can take a few seconds to show it.
-        for (let tries = 1; !(await context.held(commitmentId)); tries++) {
+        let landed = await context.held(commitmentId)
+        for (let tries = 1; !landed; tries++) {
           if (tries >= LANDED_READS) throw new PurchaseUnsettled(commitmentId)
           await pause(o.pollEvery ?? 3000, o.signal)
+          landed = await context.held(commitmentId)
         }
-        return recorded(decided.fundedIn)
+        return recorded(decided.fundedIn, landed.state)
       }
       let result = await commit({ ...signed, ...(humanApproval ? { humanApproval } : {}) }, acting)
       if (!result) return wasDropped()
@@ -2161,7 +2186,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       }
       if (result.ok) {
         fundedIn = result.commitment.reservedIn ?? null
-      } else if (!(await context.held(commitmentId))) {
+        onLock = 'reserved'
+      } else {
+        onLock = (await context.held(commitmentId))?.state
+      }
+      if (!result.ok && onLock === undefined) {
         // Avow or the chain couldn't be read, which refuses nothing, so the order stays to carry on.
         if (result.reason === 'service.unavailable')
           throw new ReserveUndecided(approved === true || used)
@@ -2185,7 +2214,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       // receipt shows. A read that fails leaves it out.
       fundedIn = await asks.paidIn(commitmentId).catch(() => null)
     }
-    return recorded(fundedIn)
+    return recorded(fundedIn, onLock)
   }
 
   const asks = bookingAsks({ context, store, domain, now: systemClock })

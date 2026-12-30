@@ -619,7 +619,7 @@ describe('try first-deal', () => {
           ]
         : []),
       { step: 'quoted', order: orderOf('quoted') },
-      { step: 'reserved', fundedIn: null },
+      { step: 'reserved', fundedIn: null, order: orderOf('quoted') },
       { step: 'accepted', acceptedIn: null },
     ]
     const bought: ({ offer: ServiceOfferVersion; quantity: number } | { resume: string })[] = []

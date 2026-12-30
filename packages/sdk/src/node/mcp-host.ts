@@ -80,6 +80,8 @@ export interface McpAgentOptions {
   consoleUrl?: string
   /** The longest any call takes on a server for a connected app, in milliseconds. */
   callLimit?: number
+  /** How long `want` waits for the seller's acceptance once a bargain is funded, in milliseconds. */
+  wantAcceptanceWait?: number
   /** Unix seconds, for the pending bookings' clock. */
   now?: () => bigint
   /**

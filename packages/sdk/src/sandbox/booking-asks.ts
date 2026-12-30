@@ -50,7 +50,8 @@ export interface Decided {
 }
 
 /** Whether a reserve was made for a quote. */
-export type Reserved = { ok: true; fundedIn: Hex | null } | Unreserved
+/** `holds` is whether the lock holds the money now, which an earlier run's reserve may not. */
+export type Reserved = { ok: true; fundedIn: Hex | null; holds: boolean } | Unreserved
 
 /** How a caller follows an ask while the administrator decides. */
 export interface AskSeeing {

@@ -197,7 +197,7 @@ function mailbox(
         fundedIn = FUNDED
       }
       recorded.push(commitmentId)
-      return { ok: true, fundedIn }
+      return { ok: true, fundedIn, holds: true }
     },
     reportReserved: async (_id, { fundedIn }) => {
       if (o.neverAccepted) return null

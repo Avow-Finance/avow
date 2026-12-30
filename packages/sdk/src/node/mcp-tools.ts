@@ -322,7 +322,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'confirm_booking',
-    title: 'Book what your person confirmed',
+    title: 'Your booking',
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

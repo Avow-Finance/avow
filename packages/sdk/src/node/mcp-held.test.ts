@@ -12,6 +12,7 @@ it('starts a kept booking once however many calls ask for it at the same moment'
   const held = heldBookings({
     services: async () => mine,
     buying: new Map(),
+    landed: () => {},
     seeing: (run) => void run(new AbortController().signal),
     askLead: async () => ({ lead: '', opened: false }),
     telling: async () => {

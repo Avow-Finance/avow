@@ -14,6 +14,7 @@ import {
 import { recoverAddress } from 'viem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPendingWant, savePendingWant } from '../sandbox/want-setup.js'
+import { json } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, quotedOrder, REQUEST, SELLER } from '../test/asked-order.js'
 import { NOTHING_HELD } from '../test/nothing-held.js'
 import { LOCK } from '../test/sandbox-business.js'
@@ -371,6 +372,101 @@ describe('a want a person decides while its seller holds the price', () => {
     })
     expect(w.seen.asks).toHaveLength(1)
     expect(w.seen.orders).toHaveLength(1)
+  })
+
+  /** A listed price inside the agent's limits, which no person decides. */
+  async function listedWant(
+    accepts: () => boolean,
+    orderWait: number,
+    report: Partial<{ finds: boolean; lags: boolean }> = {},
+  ) {
+    const w = await askingFolder(chain, undefined, 'never')
+    w.seller.answersOrders = true
+    w.seller.accepts = accepts
+    Object.assign(w.avow, report)
+    const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-listed-'))
+    const agent = await w.store.read('agent')
+    if (agent === null) throw new Error('no agent')
+    await fileStore(join(dir, SANDBOX_DIR)).write('agent', agent)
+    const told = await mcpAgent(dir, { fetch: w.fetch, pollEvery: 5, orderWait }).call('want', WANT)
+    return { ...w, told }
+  }
+
+  it('waits for a slow seller at a listed price too, and says booked once it accepted', async () => {
+    let reported: number | null = null
+    const { told, seen } = await listedWant(() => {
+      reported ??= Date.now()
+      return Date.now() - reported > 1_000
+    }, 20_000)
+    expect(told.text).toContain('Booked with')
+    expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
+    expect(seen.reserves).toHaveLength(1)
+  })
+
+  it.each([
+    ['refuses the report of', { finds: false }],
+    ["hasn't found", { lags: true }],
+  ])(
+    'gives the amount and the receipt at a listed price when Avow %s a landed reserve',
+    async (_, report) => {
+      const { told, seen } = await listedWant(() => false, 2_000, report)
+      expect(told.isError, told.text).toBe(false)
+      expect(told.text).toMatch(/\*\*Not booked yet\.\*\* \$50 is held with sandbox business/)
+      expect(told.text).toMatch(/\[Receipt\]\(https:\S+#receipt=/)
+      expect(told.text).toMatch(/Call order with order [0-9a-f]{32} to hear/)
+      expect(told.structured).toMatchObject({ acceptance: 'awaited', reserved: 50 })
+      expect(seen.reserves).toHaveLength(1)
+    },
+  )
+
+  it.each([0, 500])(
+    'keeps the receipt when a read fails once the seller accepted after %i ms',
+    async (after) => {
+      const w = await askingFolder(chain, undefined, 'never')
+      w.seller.answersOrders = true
+      let reported: number | null = null
+      w.seller.accepts = () => {
+        reported ??= Date.now()
+        return Date.now() - reported >= after
+      }
+      const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-listed-'))
+      await fileStore(join(dir, SANDBOX_DIR)).write(
+        'agent',
+        (await w.store.read('agent')) as string,
+      )
+      // Once one answer showed the acceptance, Avow refuses every read of the order.
+      let accepted = false
+      const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname
+        if (accepted && path.startsWith(`${SANDBOX_PATHS.serviceOrders}/`)) {
+          return json({ error: { reason: 'request.rate_limited', message: 'Too many' } }, 429)
+        }
+        const answer = await w.fetch(input, init)
+        if (path.startsWith(`${SANDBOX_PATHS.serviceOrders}/`)) {
+          accepted = ((await answer.clone().json()) as { status: string }).status === 'accepted'
+        }
+        return answer
+      }) as typeof globalThis.fetch
+      const told = await mcpAgent(dir, { fetch, pollEvery: 5, orderWait: 20_000 }).call(
+        'want',
+        WANT,
+      )
+      expect(accepted).toBe(true)
+      expect(told.isError, told.text).toBe(false)
+      expect(told.text).toContain('Booked with')
+      expect(told.structured).toMatchObject({ acceptance: 'accepted' })
+      expect(told.structured.receipt).toMatch(/#receipt=/)
+      expect(w.seen.reserves).toHaveLength(1)
+    },
+  )
+
+  it('says a silent seller at a listed price is awaited, with the receipt', async () => {
+    const { told, seen } = await listedWant(() => false, 2_000)
+    expect(told.text).toContain('Not booked yet')
+    expect(told.text).not.toContain('Booked with')
+    expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+    expect(told.structured.receipt).toMatch(/#receipt=/)
+    expect(seen.reserves).toHaveLength(1)
   })
 
   it('gives the link for a price it bargained to, says the moves, then books at that price', async () => {
