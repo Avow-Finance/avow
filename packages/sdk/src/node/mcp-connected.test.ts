@@ -10,11 +10,12 @@ import { recoverAddress } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mcpServed, placeWords } from '../mcp-entry.js'
 import { SANDBOX_CONSOLE_URL } from '../sandbox/connect.js'
+import { openWork } from '../sandbox/open-work.js'
 import { wire } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, keychainAnswers, REQUEST } from '../test/asked-order.js'
 import { approveOnPage } from '../test/passkey-page.js'
 import { LOCK } from '../test/sandbox-business.js'
-import { CONNECTED_LIMIT_MS } from './host-calls.js'
+import { CONNECTED_LIMIT_MS, CONNECTED_STEP_MS } from './host-calls.js'
 import { TOOL_SET_OF } from './tool-sets.js'
 
 /**
@@ -813,5 +814,159 @@ describe("a connected app's tools", () => {
     expect(refused.text).toContain('Call want')
     expect(a.seen.orders).toEqual([])
     await a.served.stop()
+  })
+})
+
+describe('when the work of a call has ended', () => {
+  const body = (name: string, args: object, id = 1) =>
+    JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })
+  const factsOf = (answer: string | null) => JSON.parse(answer ?? 'null').result.structuredContent
+
+  /** An app whose seller is asked to hold its price, and isn't reached until `reach` is called. */
+  async function unreached(o: { callLimit?: number } = {}) {
+    const a = await app()
+    let reach = () => {}
+    let hears = () => {}
+    const reached = new Promise<void>((r) => {
+      reach = r
+    })
+    const asking = new Promise<void>((r) => {
+      hears = r
+    })
+    const fetch = (async (...args: Parameters<typeof a.fetch>) => {
+      if (String(args[0]).endsWith(SANDBOX_PATHS.firmQuoteAsks)) {
+        hears()
+        await reached
+      }
+      return a.fetch(...args)
+    }) as typeof a.fetch
+    await a.served.stop()
+    const { served } = serving({ store: a.store, fetch }, o)
+    const calls: Record<string, object> = {
+      want: want(),
+      order: { offer: wire(a.version), quantity: 2 },
+    }
+    const kept = async () => {
+      const { orders, threads, asks } = await openWork(a.store)
+      return orders.length + threads.length + asks.length
+    }
+    return { a, served, calls, reach, asking, kept }
+  }
+
+  it.each(['want', 'order'])(
+    'says so after the late answer to %s, with its booking open',
+    async (name) => {
+      const { a, served, calls, reach, asking, kept } = await unreached({ callLimit: 200 })
+      const opens: Promise<number>[] = []
+      const ended = vi.fn(() => void opens.push(served.open()))
+      const answer = await served.handle(body(name, calls[name] ?? {}), ended)
+      expect(factsOf(answer)).toMatchObject({ status: 'still_under_way' })
+      await asking
+      expect(ended).not.toHaveBeenCalled()
+      // Its server counts the call, so its booking isn't counted beside it.
+      expect(await served.open()).toBe(0)
+      reach()
+      await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1), 10_000)
+      expect(await Promise.all(opens)).toEqual([1])
+      expect(await kept()).toBe(1)
+      expect(a.seen.asks).toHaveLength(1)
+      await served.stop()
+      expect(ended).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each([
+    ['want', true],
+    ['order', true],
+    // A key that spends asks its person before any order goes out.
+    ['want', false],
+  ])(
+    'counts what %s goes on asking a seller after its call ended, with a key that only signs %s',
+    async (name, signsOnly) => {
+      chain.signsOnly = signsOnly
+      const { a, served, calls, reach, asking, kept } = await unreached()
+      const ended = vi.fn()
+      const answering = served.handle(body(name, calls[name] ?? {}), ended)
+      await asking
+      // The call has waited on the seller as long as it may.
+      const now = Date.now
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + CONNECTED_STEP_MS)
+      const answer = await answering.finally(() => clock.mockRestore())
+      expect(factsOf(answer)).toMatchObject({ status: 'asking_seller' })
+      await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1))
+      expect(await kept()).toBe(0)
+      expect(await served.open()).toBe(1)
+      reach()
+      // It's in the count at every read on its way into the store, and once when it's there.
+      await vi.waitFor(async () => {
+        expect(await served.open()).toBeGreaterThan(0)
+        expect(a.seen.asks).toHaveLength(1)
+      }, 10_000)
+      await vi.waitFor(async () => expect([await kept(), await served.open()]).toEqual([1, 1]))
+      await served.stop()
+    },
+  )
+
+  it('counts nothing once the booking came to nothing', async () => {
+    const { a, served, calls, reach, asking } = await unreached({ callLimit: 200 })
+    const ended = vi.fn()
+    await served.handle(body('want', calls.want ?? {}), ended)
+    await asking
+    // The purchase can't be written, so the booking fails before its order goes out.
+    vi.spyOn(a.store, 'write').mockRejectedValue(new Error('the store is gone'))
+    reach()
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1), 10_000)
+    expect(await served.open()).toBe(0)
+    expect(a.seen.orders).toEqual([])
+    await served.stop()
+    expect(ended).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets go of a booking that failed after its call answered', async () => {
+    const { a, served, calls, reach, asking } = await unreached()
+    const answering = served.handle(body('want', calls.want ?? {}))
+    await asking
+    const now = Date.now
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + CONNECTED_STEP_MS)
+    await answering.finally(() => clock.mockRestore())
+    expect(await served.open()).toBe(1)
+    vi.spyOn(a.store, 'write').mockRejectedValue(new Error('the store is gone'))
+    reach()
+    await vi.waitFor(async () => expect(await served.open()).toBe(0), 10_000)
+    expect(a.seen.orders).toEqual([])
+    await served.stop()
+  })
+
+  it('says so once when the server stops in the middle', async () => {
+    const { served, calls, reach, asking } = await unreached({ callLimit: 200 })
+    const ended = vi.fn()
+    await served.handle(body('want', calls.want ?? {}), ended)
+    await asking
+    const stopped = served.stop()
+    reach()
+    await stopped
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1), 10_000)
+  })
+
+  it('waits for every call of a batch, and for none where there is none', async () => {
+    const { served, calls, reach, asking } = await unreached({ callLimit: 200 })
+    const ended = vi.fn()
+    await served.handle(`[${body('authority', {}, 1)},${body('want', calls.want ?? {}, 2)}]`, ended)
+    await asking
+    expect(ended).not.toHaveBeenCalled()
+    reach()
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1), 10_000)
+    for (const other of ['{', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })]) {
+      const none = vi.fn()
+      await served.handle(other, none)
+      await vi.waitFor(() => expect(none).toHaveBeenCalledTimes(1))
+    }
+    // What the server does on hearing it can't fail the call or this process.
+    const throws = vi.fn(() => {
+      throw new Error('could not count')
+    })
+    expect(await served.handle(body('authority', {}), throws)).toContain('result')
+    await vi.waitFor(() => expect(throws).toHaveBeenCalledTimes(1))
+    await served.stop()
   })
 })
