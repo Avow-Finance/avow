@@ -22,6 +22,7 @@ import {
   REQUEST,
   SELLER,
 } from '../test/asked-order.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import { domain, LOCK } from '../test/sandbox-business.js'
 import type { AskedChange } from './requests.js'
 import { keepWaitingBooking, waitingBooking } from './waiting-bookings.js'
@@ -518,6 +519,7 @@ describe('a bargain the mandate hands to a person', () => {
         counterOffer: buying.counterOffer,
         acceptProposal: buying.acceptProposal,
         withdrawThread: buying.withdrawThread,
+        moneyOf: async () => NOTHING_HELD,
         now: () => BigInt(Math.floor(Date.now() / 1000)),
         secret: async () => secret,
       },

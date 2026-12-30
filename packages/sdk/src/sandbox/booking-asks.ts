@@ -13,6 +13,7 @@ import type { SignedQuote } from '../agent.js'
 import { AvowApiError } from '../http.js'
 import { pause } from './connect.js'
 import { heldOrderEnded, heldRequestFor } from './held-bookings.js'
+import type { HeldMoney } from './held-money.js'
 import type { MailboxContext } from './mailbox-context.js'
 import { type AskedChange, askForChange, bookingAsk, readOwnRequest } from './requests.js'
 import type { SandboxStore } from './store.js'
@@ -31,6 +32,8 @@ export interface Unreserved {
   ok: false
   reason: ReasonCode
   asked?: AskedChange
+  /** What its commitment holds, read from the lock as the reserve was refused. */
+  money: HeldMoney
   /** When the agent can ask its person about this again, where Avow says, in unix seconds. */
   askAgainAt?: bigint
 }
@@ -90,7 +93,7 @@ export function bookingAsks(o: {
   async function ask(
     quote: SignedQuote,
     acting: Promise<MandateChain>,
-  ): Promise<Unreserved | null> {
+  ): Promise<Omit<Unreserved, 'money'> | null> {
     const ready = await context.prepareQuote(quote, acting)
     if (!ready.ok) return ready
     let asked: AskedChange

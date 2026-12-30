@@ -1781,7 +1781,7 @@ function booker(m: {
             ? `Request ${requestId} doesn't ask about a booking, so nothing was booked.`
             : request.status.state === 'active'
               ? `Avow already approved the reserve request ${requestId} asked for, so nothing new was sent. Read this agent's commitments to hear where that booking stands.`
-              : `Request ${requestId} is ${request.status.state} and doesn't cover funding the booking under the mandate your agent holds now, so nothing was booked.`,
+              : `Request ${requestId} is ${request.status.state} and doesn't cover funding the booking under the mandate your agent holds now, so this call booked nothing.`,
           request.status.state,
         )
       }

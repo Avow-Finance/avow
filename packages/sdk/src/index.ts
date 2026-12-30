@@ -117,6 +117,7 @@ export {
   NO_BUSINESS_YET,
   sellFirmQuote,
 } from './sandbox/firm-quote-selling.js'
+export type { HeldMoney } from './sandbox/held-money.js'
 export {
   AlreadyBought,
   type BuyingIntent,

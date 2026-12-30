@@ -37,6 +37,7 @@ import {
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
 import { sandboxAgent } from '../sandbox/agent.js'
+import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import type { HeldBuy } from '../sandbox/held-price.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
@@ -54,6 +55,7 @@ import {
 import { receiptUrl, verifyUrl } from '../sandbox/session.js'
 import { howToBargain, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
+import { endedWords, heldSentence } from './held-words.js'
 import { takeIntentFlags } from './intent-input.js'
 import { withNextStep } from './next-step.js'
 import { readSearchArgs, searchSentences } from './offer-search.js'
@@ -458,35 +460,43 @@ export function orderedAgainSentence(
 /** How buying ended, in a sentence. */
 export function outcomeSentence(outcome: ServiceBuyOutcome, told: Telling = inTerminal()): string {
   if (canOrderAgain(outcome)) {
-    return `The supplier hasn't answered yet, and nothing was reserved. You can send the same order again for purchase ${outcome.againFor} before ${isoAt(outcome.orderAgainBefore)}.`
+    return `${endedWords("The supplier hasn't answered yet", outcome.money)} You can send the same order again for purchase ${outcome.againFor} before ${isoAt(outcome.orderAgainBefore)}.`
   }
   if (outcome.ok) return 'The supplier accepted, so the commitment stands.'
-  if (outcome.asked) return unapprovedSentence(outcome.asked, told)
+  const { money } = outcome
+  if (outcome.asked) return unapprovedSentence(outcome.asked, money, told)
   if (outcome.order.status === 'declined') {
-    return `The supplier declined the order, and nothing was reserved. ${declineSentence(outcome.order.decline)}`
+    return `${endedWords('The supplier declined the order', money)} ${declineSentence(outcome.order.decline)}`
   }
-  if (outcome.order.status === 'withdrawn')
-    return 'You withdrew the order, and nothing was reserved.'
-  if (outcome.reason === 'order.expired') return 'The order lapsed, and nothing was reserved.'
+  if (outcome.order.status === 'withdrawn') return endedWords('You withdrew the order', money)
+  if (outcome.reason === 'order.expired') return endedWords('The order lapsed', money)
   if (outcome.reason === 'acceptance.missed') {
     return "The supplier didn't accept in time, so the reserve goes back to the business."
   }
-  if (outcome.reason === 'approval.human_invalid') return APPROVAL_RAN_OUT
+  if (outcome.reason === 'approval.human_invalid') return approvalRanOut(money)
   return outcome.order.status === 'reserved'
     ? `The order stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
-    : `The order was refused with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome, told)}`
+    : `${endedWords(`The order was refused with reason code ${outcome.reason}`, money)}${askAgainWords(outcome, told)}`
 }
 
 /** What a person hears when their approval no longer covered the booking by the time it was funded. */
-export const APPROVAL_RAN_OUT =
-  "Not booked. Your person's approval ran out before the seller answered the order, so nothing was reserved. Ask them again if they still want it."
+export function approvalRanOut(money: HeldMoney): string {
+  const ended = endedWords(
+    "Your person's approval ran out before the seller answered the order",
+    money,
+    ', so ',
+  )
+  return isOver(money) ? `Not booked. ${ended} Ask them again if they still want it.` : ended
+}
 
 /** What a person hears when they approved a booking its seller could no longer make. */
-export const SOLD_OUT_WHILE_DECIDING =
-  'Not booked. The seller sold out while your person was deciding, and nothing was reserved.'
+export const soldOutWhileDeciding = (money: HeldMoney): string =>
+  `Not booked. ${endedWords('The seller sold out while your person was deciding', money)}`
 
 /** Whether an order ended because its seller had none left. */
-export const soldOut = (outcome: ServiceBuyOutcome): boolean =>
+export const soldOut = (
+  outcome: ServiceBuyOutcome,
+): outcome is Extract<ServiceBuyOutcome, { ok: false }> =>
   !outcome.ok &&
   outcome.order.status === 'declined' &&
   outcome.order.decline.reason === 'capacity.exhausted'
@@ -865,8 +875,9 @@ export async function seeOrderThrough(
 /** What to say of a booking a person decided at a held price, or null once the seller accepted. */
 function heldEndedWith(decided: HeldBuy): string | null {
   if (decided.kind === 'no_hold') return null
-  if (decided.kind === 'unapproved') return unapprovedSentence(decided.asked)
-  return soldOut(decided.outcome) ? SOLD_OUT_WHILE_DECIDING : endedWith(decided.outcome)
+  if (decided.kind === 'unapproved') return unapprovedSentence(decided.asked, decided.money)
+  const { outcome } = decided
+  return soldOut(outcome) ? soldOutWhileDeciding(outcome.money) : endedWith(outcome)
 }
 
 const endedWith = (outcome: ServiceBuyOutcome): string | null =>
@@ -1141,11 +1152,13 @@ export async function withdrawCommand(args: readonly string[]): Promise<void> {
   const [order, ...rest] = args
   if (!order || rest.length > 0) return fail('withdraw takes <order>')
   const services = await sandboxServices({ store: fileStore() })
-  if (await services.withdrawThread(order)) {
-    console.log(`Withdrew thread order ${order}. Nothing is reserved.`)
+  const thread = await services.withdrawThread(order)
+  if (thread) {
+    console.log(`Withdrew thread order ${order}. ${heldSentence(thread.money)}`)
     return
   }
-  console.log(orderSentence(await services.withdrawOrder(order)))
+  const withdrawn = await services.withdrawOrder(order)
+  console.log(`${orderSentence(withdrawn)} ${heldSentence(withdrawn.money)}`)
 }
 
 /** Reads a thread order and replays its moves, from a terminal. */

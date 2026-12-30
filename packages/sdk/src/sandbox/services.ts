@@ -1,4 +1,5 @@
 import {
+  type ApprovalRequest,
   type AuctionAward,
   asksAPerson,
   bookingRequestMismatch,
@@ -6,6 +7,7 @@ import {
   canonicalJson,
   type DeclineReason,
   discloseSection,
+  enforceableTerms,
   type FirmQuoteAskStanding,
   firmQuoteInboxJson,
   firmQuoteOptInStandingJson,
@@ -80,7 +82,7 @@ import { type SandboxAgent, sandboxAgent } from './agent.js'
 import type { KeptAuction } from './auction-kept.js'
 import type { SandboxAuctions } from './auctions.js'
 import { awardedClearing } from './awarded-sale.js'
-import { type AskSeeing, bookingAsks, type Reserved } from './booking-asks.js'
+import { type AskSeeing, bookingAsks, type Reserved, type Unreserved } from './booking-asks.js'
 import { keptSubject } from './bought.js'
 import { wantChosenWords } from './choice-words.js'
 import { choiceOf, keepChoice } from './choices.js'
@@ -95,6 +97,14 @@ import {
 } from './firm-quote-opt-in.js'
 import { sellFirmQuote as answerFirmQuote, type FirmQuoteSellStep } from './firm-quote-selling.js'
 import { type HeldBooking, heldBooking } from './held-bookings.js'
+import {
+  type HeldMoney,
+  HeldUnread,
+  isOver,
+  moneyAtEnd,
+  moneyReader,
+  settledMoney,
+} from './held-money.js'
 import { type HeldAsk, type HeldBuy, heldPrices, type Seeing } from './held-price.js'
 import {
   AlreadyBought,
@@ -177,6 +187,7 @@ import {
   type ThreadBuyStep,
   ThreadCopyRefusal,
   threadBuying,
+  threadMoney,
 } from './thread-buying.js'
 import { type CounterChange, threadMoves } from './thread-moves.js'
 import { type ThreadSellStep, threadSelling } from './thread-selling.js'
@@ -296,6 +307,13 @@ export type ServiceBuyStep =
   | { step: 'asked'; asked: AskedChange }
   | { step: 'ordered_again'; order: ServiceOrder; replaces: string; purchase: string }
 
+/** How buying ended before what its commitment holds was read. */
+type BuyEnding =
+  | Extract<ServiceBuyOutcome, { ok: true }>
+  | (WithoutMoney<Extract<ServiceBuyOutcome, { ok: false }>> & { money?: HeldMoney })
+
+type WithoutMoney<T> = T extends unknown ? Omit<T, 'money'> : never
+
 /** How buying a service ended. */
 export type ServiceBuyOutcome =
   | { ok: true; order: ServiceOrder }
@@ -303,6 +321,8 @@ export type ServiceBuyOutcome =
       ok: false
       reason: ReasonCode | 'order.expired' | 'acceptance.missed'
       order: ServiceOrder
+      /** What its commitment holds, read from the lock as it ended. */
+      money: HeldMoney
       /** The request the administrator declined or left to lapse, when the mandate handed them it. */
       asked?: AskedChange
       /** When the agent can ask the administrator again, where Avow refused an ask as too soon. */
@@ -327,11 +347,13 @@ export type WantOutcome =
       choice: Extract<WantChoice, { kind: 'bargain' }>
       outcome: WantBargainOutcome
     }
-  /** The administrator declined the booking or let it lapse, so nothing was ordered. */
+  /** The administrator declined the booking or let it lapse. */
   | {
       kind: 'unapproved'
       choice: Extract<WantChoice, { kind: 'book' }>
       asked: AskedChange
+      /** What its commitment holds, read from the lock as it ended. */
+      money: HeldMoney
     }
   | Exclude<WantChoice, { kind: 'book' | 'bargain' }>
 
@@ -406,6 +428,8 @@ export interface UnansweredLapse {
   ok: false
   reason: 'order.expired'
   lapse: 'unanswered'
+  /** What its commitment holds, read from the lock as it ended. */
+  money: HeldMoney
   order: ServiceOrder
   againFor: string
   orderAgainBefore: bigint
@@ -829,7 +853,17 @@ export interface SandboxServices {
    * the business can do, and answers with the order as it now stands. Nothing is reserved, and a
    * quote that came back can no longer be funded. It stops `buy` waiting on the order.
    */
-  withdrawOrder(orderId: string): Promise<ServiceOrder>
+  withdrawOrder(orderId: string): Promise<ServiceOrder & { money: HeldMoney }>
+  /**
+   * What the commitment an order books holds of the business's money, by its own lock: nothing, a
+   * reserve, one that may still land, or that it couldn't be read. Whatever says that money is held
+   * or that none is asks this, and never Avow's word of the order or the request alone.
+   */
+  heldFor(
+    booking: Pick<ServiceOrderRequest, 'commitmentId' | 'offer' | 'quantity' | 'builtAt'>,
+  ): Promise<HeldMoney>
+  /** The same for the booking a request asked a person to approve, whatever the request says of it. */
+  heldForRequest(request: Extract<ApprovalRequest, { kind: 'booking' }>): Promise<HeldMoney>
   /**
    * Reads a thread order, as either side, and replays its moves with the spec's `threadProblem`
    * before anything trusts them.
@@ -922,7 +956,7 @@ export interface SandboxServices {
    * it, or null when the id names no thread order this business opened, so the caller can withdraw
    * it as a service order.
    */
-  withdrawThread(orderId: string): Promise<ThreadOrder | null>
+  withdrawThread(orderId: string): Promise<(ThreadOrder & { money: HeldMoney }) | null>
   /** The orders waiting on this business as supplier: new ones to quote, funded ones to accept. */
   inbox(): Promise<ServiceOrder[]>
   /**
@@ -1153,7 +1187,15 @@ interface Kept {
 
 /** Services for the agent in this folder, as buyer and, when it holds a signing key, supplier. */
 export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxServices> {
-  const context = await mailboxContext(o)
+  const mailbox = await mailboxContext(o)
+  const context = {
+    ...mailbox,
+    // A lock that can't be read says so in words, wherever in a purchase the read was.
+    held: (commitmentId: Hex) =>
+      mailbox.held(commitmentId).catch((error: unknown) => {
+        throw new HeldUnread(error)
+      }),
+  }
   const { store, deployment, domain, asAgent } = context
   const { business } = context.item
   const settlement = {
@@ -1675,7 +1717,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     return p ? { first: p.first, fixed: p.fixed, orderAgainBefore: orderAgainBefore(p, now) } : null
   }
 
-  async function withdrawOrder(orderId: string): Promise<ServiceOrder> {
+  async function withdrawOrder(orderId: string): Promise<ServiceOrder & { money: HeldMoney }> {
     const withdrawn = await carried(
       asAgent({
         domain,
@@ -1684,8 +1726,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         read: orderReader,
       }),
     )
-    await finish(orderId)
-    return withdrawn
+    // Avow takes back no order while a reserve approved for it can still land.
+    const { commitmentId, offer, quantity, builtAt } = withdrawn
+    const { acceptBy } = serviceOfferTerms(offer, quantity, builtAt, settlement).remedies
+    const money = await whatIsHeld({ commitmentId, acceptBy, approvedNone: true })
+    if (isOver(money)) {
+      await finish(orderId)
+      await asks.over(commitmentId)
+      await intents.over(commitmentId)
+    }
+    return { ...withdrawn, money }
   }
 
   async function readThread(orderId: string, cursor?: ReadCursor): Promise<ReadThread> {
@@ -1756,7 +1806,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     }
     p.onStep?.({ step: 'ordered', order: current })
     // A purchase whose order lapsed is kept until its hour ends, and one answered is forgotten.
-    const end = async (outcome: ServiceBuyOutcome) => {
+    const end = async (ending: BuyEnding): Promise<ServiceBuyOutcome> => {
+      const outcome = ending.ok ? ending : await withMoney(ending, mine)
       const lapsed = !outcome.ok && outcome.reason === 'order.expired'
       const ended = purchase
       await whileSending(store, async () => {
@@ -1819,8 +1870,10 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       // A run that stopped after it asked for the reserve may have money on the lock or on its way
       // there, so both are read before anything says the order ended with nothing reserved.
       const { quote } = current
-      if (quote && (await mayBeReserved(mine.commitmentId, quote.terms.remedies.acceptBy))) {
-        current = { ...current, status: 'quoted', quote }
+      if (quote) {
+        const money = await heldFor(mine)
+        if (money.at === 'unread') throw new HeldUnread()
+        if (money.at !== 'nothing') current = { ...current, status: 'quoted', quote }
       }
     }
     if (current.status === 'expired')
@@ -1845,7 +1898,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     mine: ServiceOrderRequest,
     current: Extract<ServiceOrder, { status: 'quoted' }>,
     p: Parameters<SandboxServices['buy']>[0],
-  ): Promise<{ order: ServiceOrder } | Extract<ServiceBuyOutcome, { ok: false }>> {
+  ): Promise<{ order: ServiceOrder } | Extract<BuyEnding, { ok: false }>> {
     p.onStep?.({ step: 'quoted', order: current })
     const { quote } = current
 
@@ -1920,10 +1973,23 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     acting.catch(() => {})
     profile.catch(() => {})
     if (!(await context.held(commitmentId))) {
-      const unapproved = (asked: AskedChange) => {
+      /**
+       * A refusal with what its commitment holds, or the reserve itself where the lock has it after
+       * all. `approvedNone` says that Avow refused this very run, or was asked for nothing.
+       */
+      const refused = async (
+        r: Omit<Unreserved, 'money'>,
+        approvedNone = true,
+      ): Promise<Reserved> => {
+        const money = await settled({ commitmentId, acceptBy, approvedNone })
+        return money.at === 'on_lock' && money.state !== 'released'
+          ? recorded(null)
+          : { ...r, money }
+      }
+      const unapproved = (asked: AskedChange, approvedNone = true) => {
         const { status } = asked.request
         const reason = status.state === 'failed' ? status.reason : 'approval.human_required'
-        return { ok: false, reason, asked } as const
+        return refused({ ok: false, reason, asked }, approvedNone)
       }
       // A key that only signs can't fund a reserve, so a person's passkey funds it or nobody does.
       const signsOnly = await context.signsOnly(acting).catch(() => {
@@ -1946,22 +2012,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       if (signsOnly || earlier?.fundedIn) {
         let decided = earlier
         if (!decided) {
-          const refused = await asks.ask(signed, acting)
-          if (refused) return refused
+          const notAsked = await asks.ask(signed, acting)
+          if (notAsked) return refused(notAsked)
           decided = await asks.decided(commitmentId, o)
         }
-        if (!decided) return { ok: false, reason: 'approval.human_required' }
-        if (!decided.fundedIn) {
-          // Somebody else's transaction funds this reserve, so the request's word isn't enough to say
-          // nothing was reserved: the lock is read, and an approval the page got can still land. Where
-          // Avow's record doesn't say it gave none, only the chain does.
-          if (await context.held(commitmentId)) return recorded(null)
-          const given = await intents.approvedAtAvow(commitmentId)
-          if (given !== false && !(await intents.neverLands(commitmentId, acceptBy))) {
-            throw new PurchaseUnsettled(commitmentId)
-          }
-          return unapproved(decided.asked)
-        }
+        if (!decided) return refused({ ok: false, reason: 'approval.human_required' }, false)
+        // Somebody else's transaction funds this reserve, so the request's word is never enough.
+        if (!decided.fundedIn) return unapproved(decided.asked, false)
         // Avow says it read the reserve on the lock. The money is only said to be held once this
         // agent reads it there too, and a node that lags can take a few seconds to show it.
         for (let tries = 1; !(await context.held(commitmentId)); tries++) {
@@ -1981,13 +2038,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         result.reason === 'approval.human_required' &&
         (result.layer === 'sdk' || asksAPerson((await acting).current.proof.message))
       if (handed && !humanApproval) {
-        const refused = await asks.ask(signed, acting)
-        if (refused) return refused
+        const notAsked = await asks.ask(signed, acting)
+        if (notAsked) return refused(notAsked)
         const answer = await asks.decided(commitmentId, o)
         if (!answer?.humanApproval) {
           return answer
             ? unapproved(answer.asked)
-            : { ok: false, reason: 'approval.human_required' }
+            : refused({ ok: false, reason: 'approval.human_required' })
         }
         used = answer.used === true
         // Checked again from the start, under the mandate as it stands once they approved.
@@ -2007,11 +2064,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           approved !== false ||
           used ||
           (await asks.used(commitmentId)) === true
-        if (!replay) return { ok: false, reason: result.reason }
+        if (!replay) return refused({ ok: false, reason: result.reason })
         if (!(await intents.neverLands(commitmentId, acceptBy))) {
           throw new PurchaseUnsettled(commitmentId)
         }
-        return { ok: false, reason: 'chain.reserve_missing' }
+        return refused({ ok: false, reason: 'chain.reserve_missing' })
       }
       // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
     } else {
@@ -2031,19 +2088,49 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const approvedBefore = async (commitmentId: Hex): Promise<boolean | null> =>
     (await asks.used(commitmentId)) ?? (await intents.approvedAtAvow(commitmentId))
 
-  /**
-   * Whether an approved reserve can still land by the time the seller has to accept. With nothing to
-   * say whether Avow approved one, only the chain past that time shows that none did.
-   */
-  const mayStillLand = async (commitmentId: Hex, acceptBy: bigint): Promise<boolean> =>
-    (await intents.tried(commitmentId)) !== false &&
-    (await approvedBefore(commitmentId)) !== false &&
-    !(await intents.neverLands(commitmentId, acceptBy))
+  /** What a commitment of this business holds, by its own lock. */
+  const whatIsHeld = moneyReader({
+    held: context.held,
+    tried: intents.tried,
+    approved: approvedBefore,
+    neverLands: intents.neverLands,
+  })
+
+  /** What the commitment an order books holds, by the terms the order builds. */
+  const heldFor: SandboxServices['heldFor'] = ({ commitmentId, offer, quantity, builtAt }) => {
+    const { acceptBy } = serviceOfferTerms(offer, quantity, builtAt, settlement).remedies
+    return whatIsHeld({ commitmentId, acceptBy })
+  }
+
+  const heldForRequest: SandboxServices['heldForRequest'] = async ({ terms, status }) => {
+    // Avow approves the reserve of a key that funds its own only as it marks the request used. A
+    // passkey's reserve can be approved while the request still says otherwise.
+    const used = status.state === 'active' || status.state === 'executing'
+    const approvedNone = !used && !(await context.signsOnly().catch(() => true))
+    const { commitmentId } = terms
+    const { acceptBy } = enforceableTerms(terms.terms)
+    return whatIsHeld({ commitmentId, acceptBy, approvedNone })
+  }
+
+  /** The same for one that ended, which has to be settled: one that isn't stays to carry on. */
+  async function settled(o: Parameters<typeof whatIsHeld>[0]): Promise<HeldMoney> {
+    const money = await whatIsHeld(o)
+    // On the lock after all, it's the caller's to take as the reserve it is.
+    return money.at === 'on_lock' ? money : settledMoney(money, o.commitmentId)
+  }
+
+  /** How an order ended with what its commitment holds, from the reserve's own try where it made one. */
+  async function withMoney(
+    ending: Extract<BuyEnding, { ok: false }>,
+    mine: ServiceOrderRequest,
+  ): Promise<Extract<ServiceBuyOutcome, { ok: false }>> {
+    if (ending.money) return { ...ending, money: ending.money }
+    return { ...ending, money: moneyAtEnd(await heldFor(mine), ending, mine.commitmentId) }
+  }
 
   /** Whether a commitment is on the lock or may still land there. */
   const mayBeReserved = async (commitmentId: Hex, acceptBy: bigint): Promise<boolean> =>
-    (await intents.tried(commitmentId)) !== false &&
-    ((await context.held(commitmentId)) !== null || (await mayStillLand(commitmentId, acceptBy)))
+    (await whatIsHeld({ commitmentId, acceptBy })).at !== 'nothing'
 
   /** Bookings a person decides while the seller holds its price. */
   const held = (waitMs?: number) =>
@@ -2068,6 +2155,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         )?.orderId ?? null,
       claimOf: (requestId) => heldWantClaim(store, requestId),
       sameItem: context.sameItem,
+      heldFor,
       buy,
       now: systemClock,
     })
@@ -2117,7 +2205,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     every: number,
     p: Parameters<SandboxServices['buy']>[0],
     cursor: ReadCursor,
-  ): Promise<ServiceBuyOutcome> {
+  ): Promise<BuyEnding> {
     const waited = await awaitAccepted(
       from,
       (orderId, at) => read(orderId, at, p.signal),
@@ -2734,7 +2822,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
             chosen: wantChosenWords(choice, w),
             fits: (terms) => bookingRequestMismatch(wantRequest(w), terms) === null,
             onHeld: async () => {
-              await withdrawThread(orderId)
+              await endThread(orderId)
               ended = true
               // The want isn't out as this thread any more, so the approved booking's order takes it.
               await claim?.refused(orderId)
@@ -2763,6 +2851,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       const terms = serviceOfferTerms(kept.offer, quantity, builtAt, settlement)
       return {
         asked,
+        money: await heldFor(kept),
         choice: {
           ...choice,
           kind: 'book',
@@ -2785,7 +2874,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         negotiate: buyingThreads.negotiate,
         counterOffer: moves.counterOffer,
         acceptProposal: moves.acceptProposal,
-        withdrawThread,
+        withdrawThread: endThread,
+        moneyOf: (thread) => threadMoney(whatIsHeld, thread, systemClock()),
         ...(p.holds ? { holdForPerson: holdCounter(choice, w, p.claim, p.signal) } : {}),
         now: systemClock,
         secret: () => bargainSecret(store),
@@ -2874,7 +2964,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           const { outcome: bought, asked: approved } = decided
           return { kind: 'booked', choice: booked, outcome: bought, approved }
         }
-        return { kind: 'unapproved', choice: booked, asked: decided.asked }
+        return { kind: 'unapproved', choice: booked, asked: decided.asked, money: decided.money }
       }
       return { kind: 'bargained', choice, outcome }
     }
@@ -2897,7 +2987,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     }
     if (choice.needsAdministrator) {
       const decided = await buyAtHeldPrice(booking)
-      if (decided.kind === 'unapproved') return { kind: 'unapproved', choice, asked: decided.asked }
+      if (decided.kind === 'unapproved') return { ...decided, choice }
       if (decided.kind === 'ordered') {
         const { outcome, asked: approved } = decided
         return { kind: 'booked', choice, outcome, approved }
@@ -3026,7 +3116,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     readThread,
     checkBuyer,
     held: async (commitmentId) => (await context.held(commitmentId)) !== null,
-    mayStillLand,
+    whatIsHeld,
     intents,
     reserve,
     reportReserved: (orderId, of) =>
@@ -3282,7 +3372,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     return declined
   }
 
-  async function withdrawThread(orderId: string): Promise<ThreadOrder | null> {
+  /** Ends a thread as its buyer, and leaves its purchase and any ask about it as they are. */
+  async function endThread(orderId: string): Promise<ThreadOrder | null> {
     const kept = (await buyingThreads.threads()).some((r) => r.orderId === orderId)
     if (!kept) {
       let read: ReadThread
@@ -3295,6 +3386,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       if (read.order.buyer.businessId !== business.businessId) return null
     }
     return declineThread(orderId, null)
+  }
+
+  const withdrawThread: SandboxServices['withdrawThread'] = async (orderId) => {
+    const withdrawn = await endThread(orderId)
+    if (!withdrawn) return null
+    const money = await threadMoney(whatIsHeld, withdrawn.thread, systemClock())
+    const { commitmentId } = withdrawn.thread.moves[0]?.move ?? {}
+    if (isOver(money) && commitmentId) {
+      await asks.over(commitmentId)
+      await intents.over(commitmentId)
+    }
+    return { ...withdrawn, money }
   }
 
   return {
@@ -3329,6 +3432,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     carryHeldPrice: (requestId, see) => held().carryOn(requestId, see),
     heldPriceBooking: (requestId) => heldBooking(store, requestId),
     withdrawOrder,
+    heldFor,
+    heldForRequest,
     findForWant,
     tenderForWant,
     reportWant,

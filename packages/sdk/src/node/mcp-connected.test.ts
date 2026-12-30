@@ -1,4 +1,4 @@
-import { keychainSignatureCheck, type SignatureCheck } from '@avow-finance/spec'
+import { keychainSignatureCheck, SANDBOX_PATHS, type SignatureCheck } from '@avow-finance/spec'
 import { recoverAddress } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mcpServed, placeWords } from '../mcp-entry.js'
@@ -6,13 +6,19 @@ import { wire } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, keychainAnswers, REQUEST } from '../test/asked-order.js'
 import { approveOnPage } from '../test/passkey-page.js'
 import { LOCK } from '../test/sandbox-business.js'
+import { CONNECTED_LIMIT_MS } from './host-calls.js'
 import { TOOL_SET_OF } from './tool-sets.js'
 
 /**
  * The tools of a connected app, whose agent's key only signs, over a server that holds many. The
  * seller, the asks and the checks are the SDK's own. Avow and the chain are stood in for.
  */
-const chain = vi.hoisted((): AskedChain => ({ witness: null, onLock: null, profile: null }))
+const { chain, chains } = vi.hoisted(() => {
+  const chain: AskedChain = { witness: null, onLock: null, profile: null }
+  /** The chain each customer's store and account read, where a test has more than one. */
+  const chains = new Map<unknown, AskedChain>()
+  return { chain, chains }
+})
 vi.mock('../moderato.js', async (original) => ({
   ...(await original<typeof import('../moderato.js')>()),
   moderatoClient: () => ({
@@ -21,7 +27,9 @@ vi.mock('../moderato.js', async (original) => ({
       call.functionName === 'getRemainingLimitWithPeriod'
         ? [1_000_000_000n, 0n]
         : (keychainAnswers(chain, call.functionName) ?? LOCK),
-    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+    getBlock: async () => ({
+      timestamp: chain.finalized ?? BigInt(Math.floor(Date.now() / 1000)),
+    }),
   }),
 }))
 vi.mock('../lock.js', async (original) => ({
@@ -40,24 +48,40 @@ vi.mock('@avow-finance/spec', async (original) => ({
 }))
 vi.mock('@avow-finance/verifier', async (original) => ({
   ...(await original<typeof import('@avow-finance/verifier')>()),
-  readAgentKey: async () => ({ active: true, expiry: null, witness: chain.witness }),
+  readAgentKey: async (_client: unknown, account: string) => ({
+    active: true,
+    expiry: null,
+    witness: (chains.get(account.toLowerCase()) ?? chain).witness,
+  }),
 }))
 vi.mock('../sandbox/mailbox-context.js', async (original) => {
   const real = await original<typeof import('../sandbox/mailbox-context.js')>()
   return {
     ...real,
-    mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => ({
-      ...(await real.mailboxContext(o)),
-      held: async () => chain.onLock,
-      supplierProfile: async () => chain.profile,
-    }),
+    mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => {
+      const its = chains.get(o?.store) ?? chain
+      return {
+        ...(await real.mailboxContext(o)),
+        held: async () => {
+          if (its.unread) throw new Error('the lock could not be read')
+          return its.onLock
+        },
+        supplierProfile: async () => its.profile,
+      }
+    },
   }
 })
 
 beforeEach(() => {
   chain.onLock = null
   chain.signsOnly = true
+  chain.unread = false
+  delete chain.finalized
+  chains.clear()
 })
+
+/** What no answer may say unless the lock was read and showed it. */
+const NONE_HELD = /nothing (was|is) (reserved|held|booked)/i
 
 const TOOLS = ['commitments', 'authority', 'want', 'order', 'request_status', 'withdraw_order']
 
@@ -72,7 +96,10 @@ const words = placeWords({
 type Folder = Awaited<ReturnType<typeof askingFolder>>
 
 /** A server's agent over the buyer's records, as one is made after each restart. */
-function serving(w: Folder) {
+function serving(
+  w: Pick<Folder, 'store' | 'fetch'>,
+  o: { callLimit?: number; orderWait?: number } = {},
+) {
   const served = mcpServed({
     store: w.store,
     words,
@@ -81,6 +108,7 @@ function serving(w: Folder) {
     fetch: w.fetch,
     pollEvery: 1,
     orderWait: 300,
+    ...o,
   })
   const send = async (method: string, params: object = {}) =>
     JSON.parse(
@@ -150,7 +178,7 @@ describe("a connected app's tools", () => {
       purchase: expect.stringMatching(/^[0-9a-f]{32}$/),
       approval: { request: REQUEST },
     })
-    expect(asked.text).toContain(`Call request_status with id ${REQUEST} and wait_seconds 45`)
+    expect(asked.text).toContain(`Call request_status with id ${REQUEST} and wait_seconds 35`)
     expect(await a.served.open()).toBe(1)
     const { purchase } = asked.structured
     const waits = await a.call('request_status', { id: REQUEST })
@@ -232,7 +260,7 @@ describe("a connected app's tools", () => {
     await a.call('want', want())
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     const waiting = a.call('request_status', { id: REQUEST, wait_seconds: 50 })
-    await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(45_000))
+    await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(35_000))
     a.decide('declined')
     expect((await waiting).structured).toMatchObject({ state: 'declined' })
     timeout.mockRestore()
@@ -315,6 +343,268 @@ describe("a connected app's tools", () => {
     expect(booked.structured).toMatchObject({ acceptance: 'accepted' })
     expect(lackingIn(a.said.join(' '))).toEqual([])
     await a.served.stop()
+  })
+
+  it('says a booking its person declined is held when the lock holds it', async () => {
+    const a = await app()
+    await a.call('want', want())
+    await a.served.stop()
+    // Their passkey funded it, and a no came after. Avow's word on the request is the no.
+    a.decide('declined')
+    chain.onLock = { state: 'reserved' }
+    const next = serving(a)
+    const answer = await next.call('request_status', { id: REQUEST })
+    expect(answer.text).not.toMatch(NONE_HELD)
+    expect(answer.structured).toMatchObject({ status: 'accepted' })
+    await next.served.stop()
+  })
+
+  it("says it doesn't know what is held when the lock can't be read", async () => {
+    const a = await app()
+    await a.call('want', want())
+    await a.served.stop()
+    a.decide('declined')
+    chain.unread = true
+    const next = serving(a)
+    const unread = await next.call('request_status', { id: REQUEST })
+    expect(unread.text).toMatch(/turned down 2 units.*lock couldn't be read/)
+    expect(unread.text).not.toMatch(NONE_HELD)
+    // Nothing is let go on a read that failed.
+    expect(await next.served.open()).toBe(1)
+    chain.unread = false
+    chain.finalized = BigInt(Math.floor(Date.now() / 1000)) + 86_400n
+    const read = await next.call('request_status', { id: REQUEST, wait_seconds: 10 })
+    expect(read.text).toMatch(/turned down 2 units of "Transcript".*so nothing was reserved/)
+    await next.served.stop()
+  })
+
+  it('says nothing of the money while a kept booking is still being picked up', async () => {
+    const a = await app()
+    await a.call('want', want())
+    await a.served.stop()
+    a.passkeySends('active')
+    // Avow is slow to say where the request stands on every read but the first.
+    let reads = 0
+    const fetch = (async (...args: Parameters<typeof a.fetch>) => {
+      if (String(args[0]).endsWith(SANDBOX_PATHS.approvalRequest(REQUEST)) && ++reads > 1) {
+        await new Promise((r) => setTimeout(r, 3_000))
+      }
+      return a.fetch(...args)
+    }) as typeof a.fetch
+    const next = serving({ store: a.store, fetch })
+    const answer = await next.call('request_status', { id: REQUEST })
+    expect(answer.structured).toMatchObject({ status: 'picking_up' })
+    expect(answer.text).not.toMatch(NONE_HELD)
+    await next.served.stop()
+  })
+
+  it('lets the ask go with the order it withdraws, and gives its link no more', async () => {
+    const a = await app()
+    const asked = await a.call('want', want())
+    const { link } = asked.structured.approval as { link: string }
+    const [order] = a.seen.orders
+    const withdrawn = await a.call('withdraw_order', { order: order?.orderId })
+    expect(withdrawn.text).toContain('Nothing was reserved.')
+    expect(await a.served.open()).toBe(0)
+    for (const server of [a, serving(a)]) {
+      const status = await server.call('request_status', { id: REQUEST, wait_seconds: 30 })
+      expect(status.structured).toMatchObject({ state: 'order_over' })
+      expect(status.text).toContain("Don't send its link")
+      expect(JSON.stringify(status)).not.toContain(link)
+      await server.served.stop()
+    }
+  })
+
+  it('keeps an order Avow would not take back, and one whose reserve is on the lock', async () => {
+    const a = await app()
+    await a.call('want', want())
+    const [order] = a.seen.orders
+    a.seller.keepsOrder = true
+    expect((await a.call('withdraw_order', { order: order?.orderId })).isError).toBe(true)
+    expect(await a.served.open()).toBe(1)
+    a.seller.keepsOrder = false
+    chain.onLock = { state: 'reserved' }
+    const held = await a.call('withdraw_order', { order: order?.orderId })
+    expect(held.text).toContain('Your lock holds a reserve')
+    expect(held.text).not.toMatch(NONE_HELD)
+    expect(await a.served.open()).toBe(1)
+    await a.served.stop()
+  })
+
+  it('answers every tool inside its limit when nothing it asks answers, link first', async () => {
+    expect(CONNECTED_LIMIT_MS).toBeLessThan(45_000)
+    const a = await app()
+    const asked = await a.call('want', want())
+    const { link } = asked.structured.approval as { link: string }
+    let hangs = false
+    const fetch = ((...args: Parameters<typeof a.fetch>) =>
+      hangs ? new Promise<Response>(() => {}) : a.fetch(...args)) as typeof a.fetch
+    await a.served.stop()
+    const slow = serving({ store: a.store, fetch }, { callLimit: 200 })
+    await slow.served.carryOn()
+    await slow.call('request_status', { id: REQUEST })
+    hangs = true
+    const offer = wire(a.version)
+    const calls: Record<string, object> = {
+      want: want({ what: 'Transcript', quantity: 1, asked_in_words: '1 transcript' }),
+      order: { offer, quantity: 3 },
+      request_status: { id: REQUEST, wait_seconds: 35 },
+      withdraw_order: { order: a.seen.orders[0]?.orderId },
+      commitments: {},
+      authority: {},
+    }
+    expect(Object.keys(calls).sort()).toEqual([...TOOLS].sort())
+    for (const [name, args] of Object.entries(calls)) {
+      const started = Date.now()
+      const answer = await slow.call(name, args)
+      expect(Date.now() - started, name).toBeLessThan(2_000)
+      expect(answer.text, name).not.toMatch(NONE_HELD)
+      if (name !== 'request_status') continue
+      expect(answer.structured).toMatchObject({ status: 'still_under_way' })
+      expect(answer.text.split('\n')[0]).toContain(link)
+      expect(lackingIn(answer.text)).toEqual([])
+    }
+  })
+
+  it('sets that limit on every call by default', async () => {
+    const a = await app()
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    for (const name of TOOLS) {
+      timers.mockClear()
+      await a.call(name, {})
+      expect(
+        timers.mock.calls.some(([, ms]) => ms === CONNECTED_LIMIT_MS),
+        name,
+      ).toBe(true)
+    }
+    timers.mockRestore()
+    await a.served.stop()
+  })
+
+  it('finds a want again that outlasted its call, and asks once', async () => {
+    const a = await app()
+    const fetch = (async (...args: Parameters<typeof a.fetch>) => {
+      if (String(args[0]).endsWith(SANDBOX_PATHS.firmQuoteAsks)) {
+        await new Promise((r) => setTimeout(r, 1_000))
+      }
+      return a.fetch(...args)
+    }) as typeof a.fetch
+    const slow = serving({ store: a.store, fetch }, { callLimit: 400 })
+    const sentence = want()
+    const first = await slow.call('want', sentence)
+    expect(first.structured).toMatchObject({ status: 'still_under_way' })
+    expect(first.text).not.toMatch(NONE_HELD)
+    await vi.waitFor(async () => {
+      const again = await slow.call('want', sentence)
+      expect(again.text).toContain(`#sign-${REQUEST}`)
+    }, 15_000)
+    expect(a.seen.asks).toHaveLength(1)
+    expect(a.seen.orders).toHaveLength(1)
+    await slow.served.stop()
+  })
+
+  it('sees an order through by itself after Avow would not take it back', async () => {
+    const a = await app()
+    await a.call('want', want())
+    await a.served.stop()
+    const next = serving(a)
+    await next.served.carryOn()
+    a.seller.keepsOrder = true
+    const [order] = a.seen.orders
+    expect((await next.call('withdraw_order', { order: order?.orderId })).isError).toBe(true)
+    a.passkeySends('active')
+    // Nobody calls a tool, and nothing asks the server to carry on.
+    await vi.waitFor(async () => expect(await next.served.open()).toBe(0), 10_000)
+    expect(a.seen.reports).toBe(1)
+    await next.served.stop()
+  })
+
+  it('stops waiting on a booking another process of the business withdrew', async () => {
+    const a = await app()
+    await a.call('want', want())
+    await a.served.stop()
+    const [order] = a.seen.orders
+    const waits = a.buying.carryHeldPrice(REQUEST, { pollEvery: 5 }).then(
+      () => 'booked',
+      (error: Error) => error.message,
+    )
+    await new Promise((r) => setTimeout(r, 100))
+    await a.buying.withdrawOrder(String(order?.orderId))
+    const late = new Promise((r) => setTimeout(r, 10_000, 'still waiting'))
+    expect(await Promise.race([waits, late])).toMatch(/ended before/)
+  })
+
+  it('keeps two customers of one process apart from the sentence to the booking', async () => {
+    const customer = async (n: number) => {
+      const its: AskedChain = { witness: null, onLock: null, profile: null, signsOnly: true }
+      const ids = { buyer: `sandbox-customer-${n}`, request: `${n}d`.repeat(16) }
+      const w = await askingFolder(its, undefined, 'always', false, ids)
+      w.seller.answersOrders = true
+      chains.set(w.store, its)
+      chains.set(w.item.business.account.toLowerCase(), its)
+      return { ...w, ...serving(w), its, buyer: ids.buyer, asked: ids.request }
+    }
+    const [one, two] = [await customer(1), await customer(2)]
+    const sentence = want()
+    const [askedOne, askedTwo] = await Promise.all([
+      one.call('want', sentence),
+      two.call('want', sentence),
+    ])
+    expect(askedOne.structured).toMatchObject({ approval: { request: one.asked } })
+    expect(askedTwo.structured).toMatchObject({ approval: { request: two.asked } })
+    expect(askedOne.structured.purchase).not.toBe(askedTwo.structured.purchase)
+
+    // Two restarts while one approves, and neither moves the other's booking.
+    await two.served.stop()
+    const page = await approveOnPage(one, one.its)
+    const twoAgain = serving(two)
+    await Promise.all([one.served.carryOn(), twoAgain.served.carryOn()])
+    page.lands()
+    await vi.waitFor(async () => expect(await one.served.open()).toBe(0), 10_000)
+    one.its.onLock = { state: 'accepted' }
+    const [booked, waits] = await Promise.all([
+      one.call('request_status', { id: one.asked, wait_seconds: 10 }),
+      twoAgain.call('request_status', { id: two.asked }),
+    ])
+    expect(booked.structured).toMatchObject({ alreadyBought: { state: 'booked' } })
+    expect(waits.structured).toMatchObject({ state: 'waiting' })
+    expect(two.its.onLock).toBeNull()
+    expect(two.seen.reports).toBe(0)
+    expect(await twoAgain.served.open()).toBe(1)
+
+    // Neither reads, nor withdraws, what the other holds by naming it.
+    const theirs = one.seen.orders[0]?.orderId
+    for (const [name, args] of [
+      ['request_status', { id: one.asked }],
+      ['commitments', {}],
+      ['authority', {}],
+      ['want', sentence],
+    ] as const) {
+      await twoAgain.call(name, args)
+    }
+    await one.call('commitments')
+    await one.call('want', sentence)
+    const idsOf = (c: typeof one) => [
+      c.item.business.account,
+      c.buyer,
+      c.asked,
+      String(c.seen.orders[0]?.orderId),
+      String(c.seen.orders[0]?.commitmentId),
+    ]
+    const saidToTwo = [...two.said, ...twoAgain.said].join(' ').toLowerCase()
+    const saidToOne = one.said.join(' ').toLowerCase()
+    expect(theirs).toBeDefined()
+    // Two named the request itself, so only an answer that isn't about that name counts.
+    for (const id of idsOf(one).filter((i) => i !== one.asked)) {
+      expect(saidToTwo).not.toContain(id.toLowerCase())
+    }
+    for (const id of idsOf(two)) expect(saidToOne).not.toContain(id.toLowerCase())
+    for (const c of [one, two]) {
+      expect(c.seen.orders).toHaveLength(1)
+      expect(c.seen.asks).toHaveLength(1)
+      expect(c.seen.reserves).toEqual([])
+    }
+    await Promise.all([one.served.stop(), twoAgain.served.stop()])
   })
 
   it('takes no limit on an order it could not hold it to', async () => {

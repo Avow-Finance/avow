@@ -9,6 +9,7 @@ import {
   moveDigest,
   moveProblem,
   type NegotiationMove,
+  type NegotiationThread,
   offerVersionId,
   openingProposal,
   parseThreadOrderRequest,
@@ -32,6 +33,7 @@ import { AvowApiError, newReadCursor, type ReadCursor, refusedOutright } from '.
 import type { ServicePreflight } from './agent.js'
 import type { AskSeeing, Reserved, Unreserved } from './booking-asks.js'
 import { keepChoice } from './choices.js'
+import { type HeldMoney, HeldUnread, moneyAtEnd, type moneyReader } from './held-money.js'
 import { type BuyingIntent, type IntentDesk, unitsOf } from './intents.js'
 import { awaitAccepted } from './mailbox-context.js'
 import type { OrderClaim } from './order-claim.js'
@@ -104,11 +106,34 @@ export type ThreadBuyOutcome =
       turn: null
       reason: ReasonCode | 'order.expired' | 'acceptance.missed'
       order: ThreadOrder
+      /** What its commitment holds, read from the lock as it ended. */
+      money: HeldMoney
       /** The request the administrator declined or left to lapse, when the mandate handed them it. */
       asked?: AskedChange
       /** When the agent can ask the administrator again, where Avow refused an ask as too soon. */
       askAgainAt?: bigint
     }
+
+/** How a thread ended before what its commitment holds was read. */
+type ThreadEnding =
+  | Extract<ThreadBuyOutcome, { ok: true }>
+  | (Omit<Extract<ThreadBuyOutcome, { turn: null }>, 'money'> & { money?: HeldMoney })
+
+/** What the commitment a thread books holds, by the terms both sides agreed to where they did. */
+export function threadMoney(
+  whatIsHeld: ReturnType<typeof moneyReader>,
+  thread: NegotiationThread,
+  now: bigint,
+): Promise<HeldMoney> {
+  const first = thread.moves[0]?.move
+  if (!first) throw new Error('A thread opens with a proposal')
+  const { commitmentId } = first
+  const agreed = threadAgreement(thread, now)
+  // With no agreement there are no terms to approve a reserve on, so one nothing speaks of isn't.
+  return agreed
+    ? whatIsHeld({ commitmentId, acceptBy: agreed.quote.terms.remedies.acceptBy })
+    : whatIsHeld({ commitmentId, acceptBy: now + THREAD_SECONDS, approvedNone: true })
+}
 
 /** What the buyer's side uses, which `sandboxServices` hands in and a test replaces. */
 export interface ThreadBuyingDeps {
@@ -132,8 +157,8 @@ export interface ThreadBuyingDeps {
   }): Promise<ServicePreflight>
   /** Whether the agent's lock already holds a reserve for the commitment. */
   held(commitmentId: Hex): Promise<boolean>
-  /** Whether a reserve Avow approved for a commitment can still land before `acceptBy`. */
-  mayStillLand(commitmentId: Hex, acceptBy: bigint): Promise<boolean>
+  /** What a commitment holds of the business's money, by its own lock. */
+  whatIsHeld: ReturnType<typeof moneyReader>
   /** What holds a thread to one purchase with every other way of buying the same thing. */
   intents: Pick<IntentDesk, 'begin' | 'resume' | 'accepted' | 'over'>
   /**
@@ -530,7 +555,10 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     seeing: AskSeeing,
   ): Promise<
     | { order: ThreadOrder; fundedIn: Hex | null }
-    | (Omit<Unreserved, 'reason'> & { reason: ReasonCode | 'acceptance.missed' })
+    | (Omit<Unreserved, 'reason' | 'money'> & {
+        reason: ReasonCode | 'acceptance.missed'
+        money?: HeldMoney
+      })
   > {
     const { proposal, quote } = agreed
     const commitmentId = mine.proposal.move.commitmentId
@@ -582,7 +610,15 @@ export function threadBuying(deps: ThreadBuyingDeps) {
     const mine = (await threads()).find((r) => r.orderId === orderId)
     if (!mine) throw new Error(`This agent opened no thread order ${orderId} it's still seeing.`)
     const { commitmentId } = mine.proposal.move
-    const ended = async (outcome: ThreadBuyOutcome) => {
+    const withMoney = async (
+      ending: Extract<ThreadEnding, { ok: false }>,
+    ): Promise<ThreadBuyOutcome> => {
+      if (ending.money) return { ...ending, money: ending.money }
+      const money = await threadMoney(deps.whatIsHeld, ending.order.thread, deps.now())
+      return { ...ending, money: moneyAtEnd(money, ending, commitmentId) }
+    }
+    const ended = async (ending: ThreadEnding): Promise<ThreadBuyOutcome> => {
+      const outcome = ending.ok ? ending : await withMoney(ending)
       await forget(orderId)
       await (outcome.ok ? deps.intents.accepted(commitmentId) : deps.intents.over(commitmentId))
       return outcome
@@ -608,7 +644,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
           cursor,
         )
         if (!waited.ok) {
-          return ended({ ok: false, turn: null, reason: waited.reason, order: waited.order })
+          const { reason, order } = waited
+          return ended({ ok: false, turn: null, reason, order })
         }
         p.onStep?.({ step: 'accepted', acceptedIn: waited.acceptedIn })
         return ended({ ok: true, order: waited.order })
@@ -626,15 +663,12 @@ export function threadBuying(deps: ThreadBuyingDeps) {
         // A run that stopped after its reserve landed and before it told Avow leaves the reserve on
         // the lock, where the supplier can still accept it, so it's reported once the agreement
         // has lapsed too. One Avow approved can still be on its way there.
-        const { commitmentId } = mine.proposal.move
-        const landed =
-          agreed !== null &&
-          ((await deps.held(commitmentId)) ||
-            (await deps.mayStillLand(commitmentId, agreed.quote.terms.remedies.acceptBy)))
-        if (!landed) {
+        const money = await threadMoney(deps.whatIsHeld, order.thread, now)
+        if (money.at === 'unread') throw new HeldUnread()
+        if (money.at === 'nothing') {
           const reason: ReasonCode | 'order.expired' =
             state.why === 'declined' ? (state.reason satisfies DeclineReason) : 'order.expired'
-          return ended({ ok: false, turn: null, reason, order })
+          return ended({ ok: false, turn: null, reason, order, money })
         }
       }
       if (!agreed) return ended({ ok: false, turn: null, reason: 'order.out_of_step', order })
@@ -649,15 +683,8 @@ export function threadBuying(deps: ThreadBuyingDeps) {
         ...(p.signal ? { signal: p.signal } : {}),
       })
       if ('reason' in funded) {
-        const { reason, asked, askAgainAt } = funded
-        return ended({
-          ok: false,
-          turn: null,
-          reason,
-          order,
-          ...(asked ? { asked } : {}),
-          ...(askAgainAt === undefined ? {} : { askAgainAt }),
-        })
+        const { ok: _, ...why } = funded
+        return ended({ ok: false, turn: null, order, ...why })
       }
       p.onStep?.({ step: 'reserved', fundedIn: funded.fundedIn })
       order = funded.order

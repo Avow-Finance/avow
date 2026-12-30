@@ -246,7 +246,7 @@ describe('ordering under an award and declining one by command', () => {
     expect(asked).toEqual([HASH, HASH])
     expect(t.printed[0]).toContain(`as order ${'f'.repeat(32)}`)
     expect(t.printed[1]).toContain('the one order the award')
-    expect(t.printed[1]).toContain('nothing is reserved yet')
+    expect(t.printed[1]).toContain('The order stands')
     expect(t.printed[1]).toContain(AWARD_APPROVES_NOTHING)
     // The seller is named as the sandbox lists it, its id beside it, and the model hears to read
     // the name as a description.

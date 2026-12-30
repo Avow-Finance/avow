@@ -12,6 +12,7 @@ import {
   threadStateAt,
 } from '@avow-finance/spec'
 import type { Hex } from 'viem'
+import type { HeldMoney } from './held-money.js'
 import type { BuyingIntent } from './intents.js'
 import type { OrderClaim } from './order-claim.js'
 import type { AskedChange } from './requests.js'
@@ -199,7 +200,11 @@ export interface WantBargainDeps {
    * agent accepts it, when the mandate hands them the booking. Null leaves the thread as it was, so
    * the agent accepts and the person has what's left of the usual short time.
    */
-  holdForPerson?(order: ThreadOrder): Promise<Pick<BargainHeld, 'asked' | 'choice'> | null>
+  holdForPerson?(
+    order: ThreadOrder,
+  ): Promise<Pick<BargainHeld, 'asked' | 'choice' | 'money'> | null>
+  /** What the commitment a thread books holds of the business's money, by its own lock. */
+  moneyOf(thread: ThreadOrder['thread']): Promise<HeldMoney>
   now(): bigint
   /** The buyer folder's own secret, as `bargainSecret` keeps it. */
   secret(): Promise<Hex>
@@ -216,18 +221,21 @@ export interface BargainHeld {
   reason: 'order.withdrawn'
   order: ThreadOrder
   asked: AskedChange
+  /** What the booking the person decides holds, by the lock. */
+  money: HeldMoney
   /** The booking the person decides, at the bargained price. */
   choice: Extract<WantChoice, { kind: 'book' }>
 }
 
 /**
  * The seller held its price and the thread was withdrawn, and then the ask for a person to decide the
- * booking failed. Nothing carries the thread on, so the message says so after what went wrong.
+ * booking failed. Nothing carries the thread on, so the message says so after what went wrong. What
+ * the booking holds is for what went wrong to say, since the ask can end with a reserve on its way.
  */
 export class BargainEnded extends Error {
   constructor(cause: unknown) {
     const said = (cause instanceof Error ? cause.message : String(cause)).replace(/[.!?]?$/, '.')
-    super(`${said} The agent had ended the bargain by then, so nothing was booked or reserved.`, {
+    super(`${said} The agent had ended the bargain by then, so nothing carries that price on.`, {
       cause,
     })
     this.name = 'BargainEnded'
@@ -296,6 +304,7 @@ export async function bargainForWant(
         turn: null,
         reason: 'order.withdrawn',
         order: withdrawn ?? outcome.order,
+        money: await deps.moneyOf(outcome.order.thread),
       }
     }
     if (move.move === 'accept') {

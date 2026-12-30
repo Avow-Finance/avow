@@ -708,7 +708,7 @@ describe('ordering under an award and declining one', () => {
     expect(answer.text).toContain('the one order the award')
     expect(answer.text).toContain('fallback 1')
     expect(answer.text).toContain(quotedText(SNEAKY))
-    expect(answer.text).toContain('nothing is reserved yet')
+    expect(answer.text).toContain('The order stands')
     expect(answer.text).toContain(SAID)
     expect(answer.text).toContain(AWARD_APPROVES_NOTHING)
     expect(answer.text).not.toMatch(NEUTRAL)

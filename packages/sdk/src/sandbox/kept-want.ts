@@ -1,5 +1,6 @@
 import type { ServiceOrder } from '@avow-finance/spec'
 import { AvowApiError } from '../http.js'
+import { moneyAtEnd } from './held-money.js'
 import { AlreadyBought, saidOf } from './intents.js'
 import { type OrderClaim, type TakenAs, WantTaken } from './order-claim.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
@@ -196,7 +197,7 @@ export type KeptBookingOutcome =
   | { kind: 'taken'; order: WantTaken['order'] }
 
 /** What booking a kept want calls, and what reports it, which a caller may leave out. */
-type KeptWantServices = Pick<SandboxServices, 'buy' | 'unfinished' | 'read'> &
+type KeptWantServices = Pick<SandboxServices, 'buy' | 'unfinished' | 'read' | 'heldFor'> &
   Partial<Pick<SandboxServices, 'reportWant'>>
 
 type Bookable = PendingWant & { booked: BookedWant }
@@ -314,12 +315,12 @@ const letOrderGo = (store: SandboxStore, pending: PendingWant): Promise<void> =>
 
 /** Where the order a booking went out as stands: open in the folder, ended, or never sent. */
 async function standsAt(
-  services: Pick<SandboxServices, 'unfinished' | 'read'>,
+  services: Pick<SandboxServices, 'unfinished' | 'read' | 'heldFor'>,
   orderId: string,
 ): Promise<'open' | 'never sent' | { ended: ServiceBuyOutcome }> {
   if ((await services.unfinished()).some((r) => r.orderId === orderId)) return 'open'
   try {
-    return { ended: outcomeOf(await services.read(orderId)) }
+    return { ended: await outcomeOf(services, await services.read(orderId)) }
   } catch (error) {
     if (error instanceof AvowApiError && error.status === 404) return 'never sent'
     throw error
@@ -327,12 +328,22 @@ async function standsAt(
 }
 
 /** How an order the folder no longer sees through ended, as `buy` would have said. */
-function outcomeOf(order: ServiceOrder): ServiceBuyOutcome {
+async function outcomeOf(
+  services: Pick<SandboxServices, 'heldFor'>,
+  order: ServiceOrder,
+): Promise<ServiceBuyOutcome> {
   if (order.status === 'accepted') return { ok: true, order }
-  if (order.status === 'declined') return { ok: false, reason: order.decline.reason, order }
-  if (order.status === 'withdrawn') return { ok: false, reason: 'order.withdrawn', order }
-  if (order.status === 'reserved') return { ok: false, reason: 'acceptance.missed', order }
-  return { ok: false, reason: 'order.expired', order }
+  const reason =
+    order.status === 'declined'
+      ? order.decline.reason
+      : order.status === 'withdrawn'
+        ? 'order.withdrawn'
+        : order.status === 'reserved'
+          ? 'acceptance.missed'
+          : 'order.expired'
+  const { commitmentId } = order
+  const money = moneyAtEnd(await services.heldFor(order), { reason, order }, commitmentId)
+  return { ok: false, reason, order, money }
 }
 
 /**

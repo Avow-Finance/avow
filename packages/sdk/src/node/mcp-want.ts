@@ -392,7 +392,7 @@ export function wantBooking(o: {
     const id = orderId as string | null
     if (id === null) {
       return {
-        text: `${bargainStartWords(choice, read)} The thread didn't open in time, and nothing was reserved. Call want again to look afresh.`,
+        text: `${bargainStartWords(choice, read)} The thread didn't open in time. Call want again to look afresh.`,
         structured: bargainFacts(choice, null, read, now()),
         isError: false,
       }

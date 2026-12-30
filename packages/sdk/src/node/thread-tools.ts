@@ -23,6 +23,7 @@ import { type CounterChange, ThreadMoveRefusal } from '../sandbox/thread-moves.j
 import { ThreadSellRefusal, type ThreadSellStep } from '../sandbox/thread-selling.js'
 import { acceptAtNotice } from './accept-at.js'
 import { RECEIPT_SHOWS } from './booked-report.js'
+import { endedWords } from './held-words.js'
 import { INTENT_PROPERTIES, readIntentArgs } from './intent-input.js'
 import { refusedAnswer } from './next-step.js'
 import { OFFER_ID_PROPERTY } from './offer-by-id.js'
@@ -34,7 +35,7 @@ import {
   type Telling,
   unapprovedSentence,
 } from './person-words.js'
-import { APPROVAL_RAN_OUT, threadReceipt } from './services.js'
+import { approvalRanOut, threadReceipt } from './services.js'
 import { MOVE_AS_AGREED, threadFacts, threadStanding } from './thread-facts.js'
 import { threadSellSentence } from './thread-selling-words.js'
 import type { ToolAnswer } from './tool-answer.js'
@@ -305,17 +306,18 @@ export function threadOutcomeSentence(
     const head = outcome.order.thread.moves.findLast((m) => m.move.kind === 'counter')?.move
     return `The seller countered with ${head ? termsWords(head) : 'other terms'}. The next move is yours: ${names.counter}, ${names.accept}, or ${names.withdraw} to walk away. ${MOVE_AS_AGREED}`
   }
-  if (outcome.asked) return unapprovedSentence(outcome.asked, told)
+  const { money } = outcome
+  if (outcome.asked) return unapprovedSentence(outcome.asked, money, told)
   if (outcome.reason === 'acceptance.missed') {
     return "The seller didn't accept on your lock in time, so the reserve goes back to your business."
   }
-  if (outcome.reason === 'approval.human_invalid') return APPROVAL_RAN_OUT
+  if (outcome.reason === 'approval.human_invalid') return approvalRanOut(money)
   if (outcome.reason === 'order.expired') {
-    return 'The thread ran out of time with no answer, and nothing was reserved.'
+    return endedWords('The thread ran out of time with no answer', money)
   }
   return outcome.order.status === 'reserved'
     ? `The thread stopped after it was funded, with reason code ${outcome.reason}.${outcome.reason === 'agent.revoked' ? ` ${STOPPED_AGENT}` : ''}`
-    : `The thread ended with reason code ${outcome.reason}, and nothing was reserved.${askAgainWords(outcome, told)}`
+    : `${endedWords(`The thread ended with reason code ${outcome.reason}`, money)}${askAgainWords(outcome, told)}`
 }
 
 /** The buyer's thread orders this server is seeing through, and how each ended. */
@@ -387,9 +389,9 @@ export function threadMoveTools(
     orderId: string,
     run: Run,
     said: string[],
+    wait = options.wait ?? 45_000,
   ): Promise<ToolAnswer> {
     const started = Date.now()
-    const wait = options.wait ?? 45_000
     // The person has to hear of a new ask at once, and a later call waits on their answer.
     const told = run.asked?.request.id
     const news = () => run.asked !== null && run.asked.request.id !== told
@@ -487,7 +489,11 @@ export function threadMoveTools(
     /** The runs still going, which end soon once the server stops. */
     runs: () => [...runs.values()].map((run) => run.done),
 
-    async negotiate(args: Record<string, unknown>): Promise<ToolAnswer> {
+    async negotiate(
+      args: Record<string, unknown>,
+      /** How long it may wait on the thread, in milliseconds. */
+      wait?: number,
+    ): Promise<ToolAnswer> {
       const mine = await services()
       let orderId = typeof args.order === 'string' ? args.order.trim() : ''
       const said: string[] = []
@@ -532,7 +538,7 @@ export function threadMoveTools(
       // How a run ended is answered once, before a new one is started on the thread.
       const ended = runs.get(orderId)
       const run = ended && (ended.ended || ended.failed) ? ended : see(mine, orderId)
-      return answerFor(mine, orderId, run, said)
+      return answerFor(mine, orderId, run, said, wait)
     },
     async counter(args: Record<string, unknown>): Promise<ToolAnswer> {
       const { orderId, change } = readCounterArgs(args)

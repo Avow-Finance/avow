@@ -12,10 +12,17 @@ import { TOOL_SET_OF } from './tool-sets.js'
 export type HasTool = (name: string) => boolean
 
 /**
- * The longest a connected app's `request_status` takes in all, in seconds. Some apps give a call a
- * minute, and what holds the call open may stop a little before that, so an answer has to come first.
+ * The longest any call of a connected app takes, in milliseconds, whatever it still waits on. Some
+ * apps give a call a minute, and what holds the call open may stop a little before that, so an
+ * answer has to come first.
  */
-export const CONNECTED_WAIT = 45
+export const CONNECTED_LIMIT_MS = 44_000
+
+/** The longest a connected app's `request_status` waits for the person, in seconds. */
+export const CONNECTED_WAIT = 35
+
+/** The longest a connected app's call waits on a seller, or on an order or a bargain, in milliseconds. */
+export const CONNECTED_STEP_MS = 20_000
 
 /** The calls that carry work on, each with the one that does the same where a server lacks it. */
 const CARRY_ON: readonly { lacks: string; uses: string; from: RegExp; to: string }[] = [

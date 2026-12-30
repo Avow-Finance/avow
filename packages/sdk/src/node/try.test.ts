@@ -25,6 +25,7 @@ import type { AskedChange } from '../sandbox/requests.js'
 import { SellerMandateRefusal } from '../sandbox/seller-mandate.js'
 import { sellerTermsFor, sellingOf } from '../sandbox/seller-terms.js'
 import type { ServiceBuyOutcome, ServiceBuyStep } from '../sandbox/services.js'
+import { NOTHING_HELD } from '../test/nothing-held.js'
 import { SELLER, testPing, testSellersList } from '../test/test-sellers.js'
 import { withNextStep } from './next-step.js'
 import { readTryArgs } from './try.js'
@@ -728,7 +729,12 @@ describe('try first-deal', () => {
 
   it('says why it stopped when the seller declines, when it lapses and when none is listed', async () => {
     const lapsed = deal({
-      outcome: { ok: false, reason: 'order.expired', order: orderOf('expired') },
+      outcome: {
+        ok: false,
+        reason: 'order.expired',
+        order: orderOf('expired'),
+        money: NOTHING_HELD,
+      },
     })
     expect(await lapsed.end).toMatchObject({
       ok: false,
@@ -738,6 +744,7 @@ describe('try first-deal', () => {
       outcome: {
         ok: false,
         reason: 'supplier.not_authorized',
+        money: NOTHING_HELD,
         order: {
           ...orderOf('declined'),
           decline: { reason: 'supplier.not_authorized', retryAt: null, available: null },

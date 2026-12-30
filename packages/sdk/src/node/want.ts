@@ -56,8 +56,8 @@ import {
   orderSentence,
   outcomeRefusal,
   outcomeSentence,
-  SOLD_OUT_WHILE_DECIDING,
   soldOut,
+  soldOutWhileDeciding,
 } from './services.js'
 import type { ToolAnswer } from './tool-answer.js'
 
@@ -878,12 +878,14 @@ export function wantOutcomeLines(
   now: bigint,
   told?: Telling,
 ): string[] {
-  if (outcome.kind === 'unapproved') return [unapprovedSentence(outcome.asked, told)]
+  if (outcome.kind === 'unapproved') return [unapprovedSentence(outcome.asked, outcome.money, told)]
   if (outcome.kind !== 'booked') {
     return [...sellerLines(outcome), ...unsentLines(outcome, want)]
   }
   const { choice } = outcome
-  if (outcome.approved && soldOut(outcome.outcome)) return [SOLD_OUT_WHILE_DECIDING]
+  if (outcome.approved && soldOut(outcome.outcome)) {
+    return [soldOutWhileDeciding(outcome.outcome.money)]
+  }
   return outcome.outcome.ok || wantReceipt(outcome.outcome.order)
     ? bookedLines(choice, outcome.outcome.order, now, want.offsetMinutes)
     : unfundedLines(choice, outcome.outcome, told)

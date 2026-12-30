@@ -11,6 +11,7 @@ import {
   SERVICE,
   termsPrice,
 } from '@avow-finance/spec'
+import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import type { AskedChange } from '../sandbox/requests.js'
 import { nearMomentWords, type OffsetAt, offsetsOf } from '../sandbox/time-words.js'
 import {
@@ -19,6 +20,7 @@ import {
   namerFrom,
   type TestBusinesses,
 } from './business-words.js'
+import { endedWords } from './held-words.js'
 import { commandZone } from './local-time.js'
 
 /**
@@ -94,8 +96,15 @@ export function askedBookingWords(b: AskedBooking, name: BusinessNamer): string 
   return `${what} at ${formatUsd(b.price)} from ${name(b.supplier)}`
 }
 
-/** Why a booking put to a person ended with nothing reserved, naming the booking Avow was asked about. */
-export function unapprovedSentence({ request }: AskedChange, told: Telling = inTerminal()): string {
+/**
+ * Why a booking put to a person ended without their approval, naming the booking Avow was asked
+ * about, with what its commitment holds, since a passkey can fund one the request calls declined.
+ */
+export function unapprovedSentence(
+  { request }: AskedChange,
+  money: HeldMoney,
+  told: Telling = inTerminal(),
+): string {
   const asked = askedBooking(request)
   const it = asked ? askedBookingWords(asked, told.name) : 'this booking'
   const why: Partial<Record<ApprovalRequest['status']['state'], string>> = {
@@ -104,7 +113,12 @@ export function unapprovedSentence({ request }: AskedChange, told: Telling = inT
     stale: `Your agent's mandate changed after it asked about ${it}`,
     failed: `The reserve for ${it} never reached the lock`,
   }
-  return `${why[request.status.state] ?? `The approval doesn't cover ${it} any more`}, so nothing was reserved. Ask your person before you try again.`
+  const ended = endedWords(
+    why[request.status.state] ?? `The approval doesn't cover ${it} any more`,
+    money,
+    ', so ',
+  )
+  return isOver(money) ? `${ended} Ask your person before you try again.` : ended
 }
 
 /**

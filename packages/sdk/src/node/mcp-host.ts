@@ -73,6 +73,8 @@ export interface McpAgentOptions {
   orderWait?: number
   /** How long `want` waits on a bargain before it answers, in milliseconds. */
   wantBargainWait?: number
+  /** The longest any call takes on a server for a connected app, in milliseconds. */
+  callLimit?: number
   /** Unix seconds, for the pending bookings' clock. */
   now?: () => bigint
   /**
