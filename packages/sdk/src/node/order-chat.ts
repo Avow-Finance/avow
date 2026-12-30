@@ -1,4 +1,4 @@
-import { quotedText, TEST_BUSINESS_LABEL } from '@avow-finance/spec'
+import { quotedText } from '@avow-finance/spec'
 import { stopLink } from '../sandbox/connect.js'
 import { testBusinessName } from '../sandbox/test-business-name.js'
 import type { WantReceipt } from '../sandbox/want.js'
@@ -6,9 +6,9 @@ import { bookedChat } from './booked-chat.js'
 import { acceptanceAt } from './booked-report.js'
 import {
   BUSINESS_NAME_WORDS,
+  businessLabel,
   type Namer,
   sandboxBusiness,
-  UNVERIFIED_LABEL,
 } from './business-words.js'
 import type { Telling } from './person-words.js'
 
@@ -33,11 +33,7 @@ export function cardSeller(
   const name = listed === undefined ? registered : testBusinessName(listed)
   return {
     said: name ? quotedText(name) : supplier,
-    label: told.unread
-      ? `${UNVERIFIED_LABEL}, and it may be a ${TEST_BUSINESS_LABEL}`
-      : listed === undefined
-        ? UNVERIFIED_LABEL
-        : TEST_BUSINESS_LABEL,
+    label: businessLabel(told, supplier),
   }
 }
 

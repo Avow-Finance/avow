@@ -3,6 +3,7 @@ import {
   OFFER_QUERY_MAX,
   quotedText,
   type ServiceOfferVersion,
+  type ServiceOrder,
   type ThreadOrder,
 } from '@avow-finance/spec'
 import { wantChosenWords } from '../sandbox/choice-words.js'
@@ -23,6 +24,7 @@ import { BargainEnded, heldForPerson } from '../sandbox/want-bargain.js'
 import { WANT_PICKS } from '../sandbox/want-pick.js'
 import { commitmentOfThread, type WantTrace } from '../sandbox/want-report.js'
 import { type BookedWant, optionWithdrawer, type PendingWant } from '../sandbox/want-setup.js'
+import { unheardWords } from './booked-report.js'
 import { STATUS_WAIT_MAX, WAIT_INPUT } from './carry-on.js'
 import { INTENT_PROPERTIES, type NamedIntent } from './intent-input.js'
 import type { heldBookings } from './mcp-held.js'
@@ -147,6 +149,8 @@ export function wantBooking(o: {
       claim?: OrderClaim
     } & BuyingIntent,
   ) => Promise<{ orderId: string; carried: boolean; builtAt: bigint | null }>
+  /** Where an order stands, with a reserve the lock took even while Avow doesn't show it. */
+  standing: (mine: SandboxServices, orderId: string) => Promise<ServiceOrder>
   /** Carries an order on as the `order` tool does. */
   order: (args: { order: string }) => Promise<ToolAnswer>
   /** Asks a person to decide a booking while its seller holds the price, or null when none is held. */
@@ -259,7 +263,7 @@ export function wantBooking(o: {
     }
     // Carried on as `order` carries on any order, which keeps seeing it through while it runs.
     const carried = await order({ order: sent.orderId })
-    const now = await mine.read(sent.orderId)
+    const now = await o.standing(mine, sent.orderId)
     trace?.followed({ commitmentId: now.commitmentId })
     const open = now.status === 'requested' || now.status === 'quoted'
     // One moment for the text and the structured answer, so both read the deadline the same way.
@@ -271,7 +275,15 @@ export function wantBooking(o: {
     }
     return {
       text:
-        bookedWantChat(choice, now, read, at) ??
+        bookedWantChat(
+          choice,
+          now,
+          read,
+          at,
+          now.status === 'accepted'
+            ? []
+            : [`Call order with order ${sent.orderId} to hear whether the seller accepted.`],
+        ) ??
         [
           `Ordered ${read.quantity === 1 ? '1 unit' : `${read.quantity} units`} of ${quotedText(offer.item.name)} from ${sellerWords(choice.candidate)}.`,
           orderSentence(now),
@@ -444,7 +456,9 @@ export function wantBooking(o: {
       const more =
         order.status === 'accepted'
           ? []
-          : [`Call negotiate with order ${id} to hear whether the seller accepted.`]
+          : settled && 'error' in settled
+            ? [unheardWords('negotiate', id, settled.error)]
+            : [`Call negotiate with order ${id} to hear whether the seller accepted.`]
       return {
         text:
           bargainedChat(choice, { order }, read, at, more) ??

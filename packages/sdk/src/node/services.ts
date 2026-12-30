@@ -6,7 +6,6 @@ import {
   DECLINE_RULES,
   type DeclineNext,
   type DeclineReason,
-  discloseSection,
   formatUsd,
   isJobOfferVersion,
   type JobOfferVersion,
@@ -40,6 +39,7 @@ import { sandboxAgent } from '../sandbox/agent.js'
 import type { HeldBuy } from '../sandbox/held-price.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { STOPPED_AGENT } from '../sandbox/key-standing.js'
+import { fundedReceipt } from '../sandbox/landed-reserve.js'
 import type { OfferSearchInput } from '../sandbox/offer-search.js'
 import { SELLER_MANDATE_HELD_BY, SIGNED_AND_UNSERVED } from '../sandbox/seller-mandate.js'
 import {
@@ -51,7 +51,7 @@ import {
   type ServiceOfferDraft,
   sandboxServices,
 } from '../sandbox/services.js'
-import { receiptUrl, verifyUrl } from '../sandbox/session.js'
+import { verifyUrl } from '../sandbox/session.js'
 import { howToBargain, openTermsSentence, readOpenTerms } from './bargain.js'
 import { bargainWayOut } from './guided-bargain.js'
 import { takeIntentFlags } from './intent-input.js'
@@ -329,9 +329,11 @@ export function bookingSentence(v: ServiceOfferVersion, quantity: number): strin
  */
 export const orderReceipt = (order: ServiceOrder): string | null =>
   order.status === 'reserved' || order.status === 'accepted'
-    ? receiptUrl({
-        reference: orderReference(order),
-        subject: discloseSection(order.quote.terms, order.quote.salt, 'subject'),
+    ? fundedReceipt({
+        ...order,
+        termsHash: order.quote.agreement.termsHash,
+        terms: order.quote.terms,
+        salt: order.quote.salt,
         fundedIn: order.reserve.fundedIn,
       })
     : null
@@ -356,16 +358,12 @@ export function threadReceipt(order: ThreadOrder): string | null {
     accept && thread.moves.find((m) => m.quote?.agreement.termsHash === accept.termsHash)?.quote
   if (!accept || !proposal || !quote) return null
   const terms = proposalTerms(thread.base, proposal, thread.settlement)
-  return receiptUrl({
-    reference: {
-      kind: 'commitment',
-      chainId: order.buyer.chainId,
-      lock: order.buyer.lock,
-      commitmentId: accept.commitmentId,
-      side: 'buyer',
-      termsHash: accept.termsHash,
-    },
-    subject: discloseSection(terms, quote.salt, 'subject'),
+  return fundedReceipt({
+    buyer: order.buyer,
+    commitmentId: accept.commitmentId,
+    termsHash: accept.termsHash,
+    terms,
+    salt: quote.salt,
     fundedIn: order.reserve.fundedIn,
   })
 }

@@ -357,10 +357,15 @@ describe('a want a person decides while its seller holds the price', () => {
   })
 
   /** A listed price inside the agent's limits, which no person decides. */
-  async function listedWant(accepts: () => boolean, orderWait: number) {
+  async function listedWant(
+    accepts: () => boolean,
+    orderWait: number,
+    report: Partial<{ finds: boolean; lags: boolean }> = {},
+  ) {
     const w = await askingFolder(chain, undefined, 'never')
     w.seller.answersOrders = true
     w.seller.accepts = accepts
+    Object.assign(w.avow, report)
     const dir = mkdtempSync(join(tmpdir(), 'avow-mcp-listed-'))
     const agent = await w.store.read('agent')
     if (agent === null) throw new Error('no agent')
@@ -379,6 +384,22 @@ describe('a want a person decides while its seller holds the price', () => {
     expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'accepted' })
     expect(seen.reserves).toHaveLength(1)
   })
+
+  it.each([
+    ['refuses the report of', { finds: false }],
+    ["hasn't found", { lags: true }],
+  ])(
+    'gives the amount and the receipt at a listed price when Avow %s a landed reserve',
+    async (_, report) => {
+      const { told, seen } = await listedWant(() => false, 2_000, report)
+      expect(told.isError, told.text).toBe(false)
+      expect(told.text).toMatch(/\*\*Not booked yet\.\*\* \$50 is held with sandbox business/)
+      expect(told.text).toMatch(/\[Receipt\]\(https:\S+#receipt=/)
+      expect(told.text).toMatch(/Call order with order [0-9a-f]{32} to hear/)
+      expect(told.structured).toMatchObject({ acceptance: 'awaited', reserved: 50 })
+      expect(seen.reserves).toHaveLength(1)
+    },
+  )
 
   it('says a silent seller at a listed price is awaited, with the receipt', async () => {
     const { told, seen } = await listedWant(() => false, 2_000)

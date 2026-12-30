@@ -87,12 +87,13 @@ import { listed } from '../sandbox/words.js'
 import { setAcceptAt } from './accept-at.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { askedRequests, keepAsked } from './asked-requests.js'
-import { bookedHeadFacts, bookedHeadLines, commitmentHead } from './booked-report.js'
+import { bookedHeadFacts, bookedHeadLines, commitmentHead, unheardWords } from './booked-report.js'
 import { namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
 import { retryFacts } from './booking-words.js'
 import {
   BUSINESS_NAME_WORDS,
+  businessLabel,
   maybeTestBusiness,
   type Namer,
   namedBusinessWords,
@@ -389,6 +390,7 @@ function mandateSuppliers(
         said: own === undefined ? namer.name(id) : namedBusinessWords(id, own),
         name: testName ?? own ?? null,
         testBusiness: testName !== undefined,
+        label: businessLabel(namer, id),
         url: reached.find((s) => s.id === id)?.url ?? null,
       }
     })
@@ -546,6 +548,7 @@ export function mcpAgentOn(host: McpHost) {
     anotherAgent: words.anotherAgent,
     services: () => services(),
     sendOnce,
+    standing,
     order,
     buyHeld: (mine, booking) => heldTools.buy(mine, booking),
     followHeld: (requestId, how) => heldTools.carryOn(requestId, how),
@@ -1996,6 +1999,25 @@ export function mcpAgentOn(host: McpHost) {
       : { ...answer, structured: { ...answer.structured, purchase } }
   }
 
+  /**
+   * The orders this server funded and hasn't seen end, as they stood once the lock took the reserve.
+   * Avow can hear of a reserve late or refuse the report of it, and the money is held all the same.
+   */
+  const landed = new Map<string, ServiceOrder>()
+
+  /** Where an order stands, by Avow's copy unless that one doesn't show a reserve the lock took. */
+  async function standing(mine: SandboxServices, orderId: string): Promise<ServiceOrder> {
+    const read = await mine.read(orderId).catch((error: unknown) => {
+      if (!landed.has(orderId)) throw error
+      return null
+    })
+    const shows = read?.status === 'reserved' || read?.status === 'accepted'
+    const own = shows ? undefined : landed.get(orderId)
+    if (own) return own
+    if (!read) throw new Error(`Order ${orderId} couldn't be read. Call order with it again.`)
+    return read
+  }
+
   function seeThrough(mine: SandboxServices, orderId: string) {
     const run: BuyRun = {
       ended: null,
@@ -2004,6 +2026,7 @@ export function mcpAgentOn(host: McpHost) {
     }
     const onStep = (step: ServiceBuyStep) => {
       run.asked = step.step === 'asked' ? step.asked : null
+      if (step.step === 'reserved') landed.set(orderId, step.order)
     }
     buying.set(orderId, run)
     const every = options.pollEvery ? { pollEvery: options.pollEvery } : {}
@@ -2028,6 +2051,7 @@ export function mcpAgentOn(host: McpHost) {
     services,
     buying,
     seeing: (run) => keepSeeing(run(stopping.signal)),
+    landed: (order) => void landed.set(order.orderId, order),
     askLead,
     telling,
     ...(options.pollEvery ? { pollEvery: options.pollEvery } : {}),
@@ -2106,7 +2130,10 @@ export function mcpAgentOn(host: McpHost) {
         isError: false,
       }
     }
-    const known = (await mine.unfinished()).some((r) => r.orderId === orderId)
+    const known = (await mine.unfinished()).find((r) => r.orderId === orderId)
+    // Read while the order is waited on, so naming the seller adds nothing to the wait.
+    const naming = known && telling().then((told) => registeredName(known.offer.supplier, told))
+    naming?.catch(() => {})
     const run = buying.get(orderId) ?? (known ? seeThrough(mine, orderId) : null)
     if (run) {
       const started = Date.now()
@@ -2118,15 +2145,19 @@ export function mcpAgentOn(host: McpHost) {
         await new Promise((done) => setTimeout(done, Math.min(500, wait)).unref())
       }
     }
-    if (run?.failed) {
+    const failed = run?.failed ?? null
+    if (failed) {
       // An order the folder still keeps is picked up by the next call.
       buying.delete(orderId)
-      throw run.failed.error
+      if (!landed.has(orderId)) throw failed.error
     }
     const outcome = run?.ended ?? null
-    if (outcome) buying.delete(orderId)
+    if (outcome) {
+      buying.delete(orderId)
+      landed.delete(orderId)
+    }
     // An order this folder no longer keeps was seen through earlier, and the mailbox still has it.
-    const now = outcome ? outcome.order : await mine.read(orderId)
+    const now = outcome ? outcome.order : await standing(mine, orderId)
     const link = orderLink(now)
     const open = now.status !== 'accepted' && now.status !== 'expired'
     const asked = outcome ? null : (run?.asked ?? null)
@@ -2139,9 +2170,11 @@ export function mcpAgentOn(host: McpHost) {
     const unapproved = outcome && !outcome.ok && 'asked' in outcome && outcome.asked
     const seesOn = !open
       ? ''
-      : run
-        ? `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
-        : "This agent isn't seeing that order through, so this is only where it stands."
+      : failed
+        ? unheardWords('order', orderId, failed.error)
+        : run
+          ? `This server keeps seeing it through while it runs. Call order again with order ${orderId} to read where it got to.`
+          : "This agent isn't seeing that order through, so this is only where it stands."
     const checkAt = link ? `Anyone can check the commitment at ${link}` : ''
     const terms = wantReceipt(now)
     const receipt = orderReceipt(now)
@@ -2153,7 +2186,7 @@ export function mcpAgentOn(host: McpHost) {
     // Once the reserve is on the lock the person reads the report every booking gives.
     if (terms && receipt && agent && bought) {
       const { supplier } = now.offer
-      const registered = await registeredName(supplier, told)
+      const registered = await (naming ?? registeredName(supplier, told))
       const { text, facts } = orderChat({
         order: now,
         terms,
@@ -2177,7 +2210,7 @@ export function mcpAgentOn(host: McpHost) {
           ended: outcome ? (outcome.ok ? 'accepted' : outcome.reason) : null,
           againFor: null,
           orderAgainBefore: null,
-          seeingThrough: run !== null && outcome === null,
+          seeingThrough: run !== null && outcome === null && !failed,
           link,
         },
         isError: false,

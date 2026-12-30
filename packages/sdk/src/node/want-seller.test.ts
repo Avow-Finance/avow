@@ -44,7 +44,8 @@ vi.mock('../sandbox/mailbox-context.js', async (original) => {
     ...real,
     mailboxContext: async (o: Parameters<typeof real.mailboxContext>[0]) => ({
       ...(await real.mailboxContext(o)),
-      held: async () => null,
+      // The lock holds the reserve from the moment it's funded, whatever Avow has heard.
+      held: async () => (commits.mock.calls.length > 0 ? { state: 'reserved' } : null),
       commit: commits,
       supplierProfile: async (businessId: string) => ({ businessId }),
     }),
@@ -100,6 +101,10 @@ async function market(o: {
   acceptsAfter?: number
   /** Refuses every read of the thread once its reserve is reported. */
   unreadAfterReserve?: boolean
+  /** How Avow answers the report that the reserve landed, when it doesn't take it. */
+  report?: 'order.unknown' | 'chain.reserve_missing'
+  /** How long the want waits on the bargain with nothing reserved, in milliseconds. */
+  bargainWait?: number
   /** How long the want waits for the acceptance, in milliseconds. */
   acceptanceWait?: number
 }) {
@@ -155,6 +160,9 @@ async function market(o: {
     if (path === SANDBOX_PATHS.serviceOrders || path === SANDBOX_PATHS.threadOrders) {
       sent.push(String(body.offer?.supplier ?? body.base?.supplier))
     }
+    if (o.report && path.endsWith('/reserved')) {
+      return json({ error: { reason: o.report, message: 'Not taken' } }, 409)
+    }
     if (o.unreadAfterReserve && mailbox.order()?.status === 'reserved') {
       return json({ error: { reason: 'request.invalid', message: 'Unread' } }, 400)
     }
@@ -202,6 +210,7 @@ async function market(o: {
     fetch,
     pollEvery: 5,
     orderWait: 400,
+    ...(o.bargainWait === undefined ? {} : { wantBargainWait: o.bargainWait }),
     ...(o.acceptanceWait === undefined ? {} : { wantAcceptanceWait: o.acceptanceWait }),
   })
   const want = async (args: Record<string, unknown> = {}) => {
@@ -227,7 +236,8 @@ async function market(o: {
       await answering
     }
   }
-  return { want, held: () => held, searches: () => searches, sent, mailbox }
+  const negotiate = (order: unknown) => agent.call('negotiate', { order })
+  return { want, negotiate, held: () => held, searches: () => searches, sent, mailbox }
 }
 
 beforeEach(() => {
@@ -325,6 +335,34 @@ describe('one sentence that names its seller', () => {
     expect(told.structured.receipt).toMatch(/#receipt=/)
     expect(commits).toHaveBeenCalledTimes(1)
   })
+
+  it.each([
+    ['refuses the report of', 'order.unknown' as const, {}],
+    ["hasn't found", 'chain.reserve_missing' as const, { bargainWait: 2_500, acceptanceWait: 500 }],
+  ])(
+    'gives the amount, the seller and the receipt when Avow %s a landed reserve',
+    async (_, report, waits) => {
+      const m = await market({ ...one, report, ...waits })
+      const told = await m.want()
+      expect(m.mailbox.order()?.status).toBe('agreed')
+      const chain = (told: Awaited<ReturnType<typeof m.want>>) => {
+        expect(told.isError, told.text).toBe(false)
+        expect(told.text).toMatch(
+          /\*\*Not booked yet\.\*\* \$[\d.]+ is held with sandbox business "?(?:Practice GPU Co|sandbox-practice)/,
+        )
+        expect(told.text).toMatch(/\[Receipt\]\(https:\S+#receipt=/)
+        expect(told.text).toMatch(/Call negotiate with order [0-9a-f]{32} /)
+        expect(told.text).not.toMatch(/Booked with|funds agreed terms/)
+      }
+      chain(told)
+      expect(told.structured).toMatchObject({ status: 'booked', acceptance: 'awaited' })
+      expect(told.structured.reserved).toBeGreaterThan(0)
+      expect(told.structured.receipt).toMatch(/#receipt=/)
+      // Reading on says the same, and reserves nothing more.
+      chain(await m.negotiate(told.structured.order))
+      expect(commits).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('shows a buyer that bargains to the end the price the seller takes, and not its lowest', async () => {
     const m = await market({ listed: [h100(PRACTICE, 2.2)], suppliers: [PRACTICE] })

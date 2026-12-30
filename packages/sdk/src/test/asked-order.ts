@@ -166,6 +166,8 @@ export async function askingFolder(
     reportsLate: false,
     /** Whether Avow finds a reserve on the lock to take a report of. */
     finds: true,
+    /** Whether Avow's node hasn't seen a reserve that landed yet, so its report is asked again. */
+    lags: false,
     /** What Avow answers about the same item, or undefined where it serves no such route. */
     sameItem: undefined as SameItemAsk | null | undefined,
     /** How a reserve ends: on the lock, approved and not on it yet, or refused with a reason. */
@@ -340,6 +342,9 @@ export async function askingFolder(
     if (path.endsWith('/reserved')) {
       seen.reports++
       if (!avow.finds) return json({ error: { reason: 'order.unknown', message: 'None' } }, 404)
+      if (avow.lags) {
+        return json({ error: { reason: 'chain.reserve_missing', message: 'Not yet' } }, 409)
+      }
       if (avow.reportsLate) {
         return json(
           { error: { reason: 'authorization.accept_by_passed', message: 'Too late' } },

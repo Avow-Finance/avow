@@ -24,6 +24,17 @@ export const BUSINESS_NAME_WORDS =
 /** What stands beside a business that isn't one of Avow's test businesses, whatever its name. */
 export const UNVERIFIED_LABEL = 'sandbox business, not verified'
 
+/** What a business is, by the sandbox's list of test businesses, or that it may be one. */
+export const businessLabel = (
+  { testName, unread }: Pick<Namer, 'testName' | 'unread'>,
+  id: string,
+): string =>
+  testName(id) !== undefined
+    ? TEST_BUSINESS_LABEL
+    : unread
+      ? `${UNVERIFIED_LABEL}, and it may be a ${TEST_BUSINESS_LABEL}`
+      : UNVERIFIED_LABEL
+
 /** A business by the name it registered, in quotes since the words are its own, with its id. */
 export const namedBusinessWords = (id: string, name: string): string =>
   `${quotedText(name)} (${UNVERIFIED_LABEL}, ${id})`

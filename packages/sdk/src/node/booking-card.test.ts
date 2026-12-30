@@ -124,6 +124,10 @@ describe('the booking card once an order is funded', () => {
     const missed = card({ ...order, status: 'reserved', acceptance: 'missed' }).root.textContent
     expect(missed).toContain('nothing is booked and the reserve goes back to your business')
     expect(missed).not.toMatch(/Booked|waiting/)
+    const late = card({ status: 'committed', acceptance: 'missed', seller: 'a seller' }).root
+    expect(late.textContent).toContain('Not booked')
+    expect(late.textContent).toContain('the reserve goes back to your business')
+    expect(late.textContent).not.toMatch(/waiting|Reserve funded|Booked/)
     const gpu = { status: 'committed', acceptance: 'awaited', seller: 'a seller', receipt: RECEIPT }
     const reserved = card(gpu).root.textContent
     expect(reserved).toContain('Reserved, waiting for the seller to accept')

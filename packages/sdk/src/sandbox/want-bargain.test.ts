@@ -205,7 +205,7 @@ function market(acceptAt?: bigint, offer = h100, mandate = sellerMandate) {
     held: async () => false,
     reserve: async ({ quote }) => {
       funded.push(termsPrice(quote.terms))
-      return { ok: true, fundedIn: null }
+      return { ok: true, fundedIn: null, holds: true }
     },
     reportReserved: async () => {
       const reserved = {

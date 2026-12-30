@@ -62,6 +62,8 @@ function rows(list) {
   return dl;
 }
 
+const MISSED = "The seller didn't accept in time, so nothing is booked and the reserve goes back to your business";
+
 // Dollars as a person reads them, such as $748.80.
 const usd = (n) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(n);
 
@@ -86,7 +88,7 @@ function renderOrder(c) {
   const missed = c.acceptance === 'missed';
   const what = c.quantity + ' of ' + JSON.stringify(c.item);
   const words = missed
-    ? "The seller didn't accept in time, so nothing is booked and the reserve goes back to your business"
+    ? MISSED
     : ORDER_WORDS[c.status] || 'Where it stands: ' + c.status;
   root.append(el('p', 'title', booked && seller ? 'Booked with ' + seller.said : booked ? 'Booked' : 'Order for ' + what));
   if (!booked) root.append(el('p', 'text', words));
@@ -220,11 +222,13 @@ function render(c) {
   } else if (c.status === 'committed') {
     card = null;
     const booked = c.acceptance === 'accepted';
-    root.append(el('p', 'title', booked ? 'Booked' : 'Reserved, waiting for the seller to accept'));
+    const missed = c.acceptance === 'missed';
+    root.append(el('p', 'title', booked ? 'Booked' : missed ? 'Not booked' : 'Reserved, waiting for the seller to accept'));
+    if (missed) root.append(el('p', 'text', MISSED));
     if (c.seller) root.append(el('p', 'text', 'With ' + c.seller));
     if (c.startAt) root.append(el('p', 'text', 'Starts ' + c.startAt.local + ', which is ' + c.startAt.utc + '.'));
     if (c.receipt || c.link) root.append(linkTo(c.receipt ? 'See the receipt' : 'Check this booking', c.receipt || c.link));
-    root.append(stateLineOf('done', 'Reserve funded in your business lock'));
+    if (!missed) root.append(stateLineOf('done', 'Reserve funded in your business lock'));
   } else if (c.status === 'expired') {
     card = null;
     root.append(el('p', 'title', 'Nothing booked'), el('p', 'text', 'This card lapsed or was used. Ask your agent for a new one.'));

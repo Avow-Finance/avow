@@ -145,9 +145,16 @@ describe('a GPU booking that names no supplier when the mandate allows several',
         id: supplier.id,
         name: DEMO_SUPPLIER_NAME,
         testBusiness: true,
+        label: 'test business',
         url: supplier.url,
       },
-      { id: other.id, name: null, testBusiness: false, url: other.url },
+      {
+        id: other.id,
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: other.url,
+      },
     ])
     const startAt = new Date(Date.now() + 86_400_000).toISOString().replace('Z', '+00:00')
     const outside = await agent.call('book', {
@@ -189,14 +196,27 @@ describe('authority for a buyer whose mandate names sandbox businesses by id', (
     expect(answer.text).toContain(BUSINESS_NAME_WORDS)
     expect(answer.text).not.toMatch(/\bverified\b/)
     expect(answer.structured.suppliers).toEqual([
-      { id: SELLER, name: 'Test Seller One (test business)', testBusiness: true, url: null },
+      {
+        id: SELLER,
+        name: 'Test Seller One (test business)',
+        testBusiness: true,
+        label: 'test business',
+        url: null,
+      },
       {
         id: tinderbrook.businessId,
         name: 'Tinderbrook Compute (test business)',
         testBusiness: true,
+        label: 'test business',
         url: null,
       },
-      { id: 'sandbox-elsewhere', name: null, testBusiness: false, url: null },
+      {
+        id: 'sandbox-elsewhere',
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: null,
+      },
     ])
   })
 
@@ -235,15 +255,34 @@ describe('authority for a buyer whose mandate names sandbox businesses by id', (
     )
     expect(answer.text.split(BUSINESS_NAME_WORDS)).toHaveLength(2)
     expect(answer.structured.suppliers).toEqual([
-      { id: SELLER, name: 'Test Seller One (test business)', testBusiness: true, url: null },
+      {
+        id: SELLER,
+        name: 'Test Seller One (test business)',
+        testBusiness: true,
+        label: 'test business',
+        url: null,
+      },
       {
         id: 'sandbox-hillside',
         name: 'Hillside GPU (test business)',
         testBusiness: false,
+        label: 'sandbox business, not verified',
         url: null,
       },
-      { id: 'sandbox-nameless', name: null, testBusiness: false, url: null },
-      { id: 'sandbox-swapped', name: null, testBusiness: false, url: null },
+      {
+        id: 'sandbox-nameless',
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: null,
+      },
+      {
+        id: 'sandbox-swapped',
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified',
+        url: null,
+      },
     ])
     // A test seller goes by the sandbox's own list, so nothing asks for its name.
     expect(asked).not.toContain(SANDBOX_PATHS.supplier(SELLER))
@@ -266,7 +305,13 @@ describe('authority for a buyer whose mandate names sandbox businesses by id', (
     )
     expect(answer.text).toContain(TEST_SELLERS_UNREAD)
     expect(answer.structured.suppliers).toEqual([
-      { id: SELLER, name: null, testBusiness: false, url: null },
+      {
+        id: SELLER,
+        name: null,
+        testBusiness: false,
+        label: 'sandbox business, not verified, and it may be a test business',
+        url: null,
+      },
     ])
   })
 })
