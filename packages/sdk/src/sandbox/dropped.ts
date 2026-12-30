@@ -112,7 +112,7 @@ function moneySentence({ money, receipt: url }: HeldBefore): string {
   }
   const receipt = url ? ` Its receipt is ${url}` : ''
   if (money.at === 'may_land') {
-    return `A reserve was already on its way and may still reach your lock, so ask again in three minutes. ${CANCEL}${receipt}`
+    return `A reserve for it may be on its way and could still reach your lock, so ask again in three minutes. ${CANCEL}${receipt}`
   }
   return money.state === 'released'
     ? `Your lock held a reserve for it and has given it back.${receipt}`

@@ -566,6 +566,60 @@ describe("a connected app's tools", () => {
     await next.served.stop()
   })
 
+  it('gives no way to approve a booking its person dropped, though Avow kept it', async () => {
+    const a = await app()
+    const asked = await a.call('want', want())
+    const { link } = asked.structured.approval as { link: string }
+    const orderId = a.seen.orders[0]?.orderId
+    a.seller.keepsOrder = true
+    const refused = await a.call('withdraw_order', { order: orderId })
+    expect(refused.text).toContain('A reserve for it may be on its way')
+    expect(refused.text).toContain('tell them to leave it')
+    // This server, one made since and one whose calls run late, each by every tool it has.
+    const next = serving(a)
+    await next.served.carryOn()
+    const late = serving(a, { callLimit: 0 })
+    for (const s of [a, next, late]) {
+      s.said.length = 0
+      await s.call('request_status', { id: REQUEST, wait_seconds: 1 })
+      await s.call('request_status')
+      await s.call('order', { order: orderId })
+      await s.call('order', { offer: wire(a.version), quantity: 2 })
+      await s.call('want', want())
+      await s.call('commitments')
+      await s.call('authority')
+      await s.call('withdraw_order', { order: orderId })
+      for (const said of s.said) {
+        expect(said).not.toContain('#sign-')
+        expect(said).not.toContain(link)
+      }
+    }
+    const status = await next.call('request_status', { id: REQUEST })
+    expect(status.structured).toMatchObject({ state: 'order_dropped', held: 'may_land' })
+    expect(status.text).toContain('Your person dropped the order')
+    expect(status.text).toContain('tell them to leave it')
+    expect(status.text).toContain('may still land')
+    // They approve on the page all the same, so what became of their money is still said.
+    a.passkeySends('active')
+    const booked = await next.call('request_status', { id: REQUEST, wait_seconds: 10 })
+    expect(JSON.stringify(booked)).not.toContain('#sign-')
+    expect(booked.text).toMatch(/^\*\*Booked/)
+    expect(a.seen.asks).toHaveLength(1)
+    for (const s of [a, next, late]) await s.served.stop()
+  })
+
+  it('says a dropped booking was turned down with no link beside it', async () => {
+    const a = await app()
+    await a.call('want', want())
+    a.seller.keepsOrder = true
+    await a.call('withdraw_order', { order: a.seen.orders[0]?.orderId })
+    a.decide('declined')
+    const said = await a.call('request_status', { id: REQUEST })
+    expect(said.structured).toMatchObject({ state: 'declined' })
+    expect(JSON.stringify(said)).not.toContain('#sign-')
+    await a.served.stop()
+  })
+
   it('says nothing can land once the booking its passkey would fund has lapsed', async () => {
     const a = await app()
     await a.call('want', want())

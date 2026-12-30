@@ -54,7 +54,7 @@ import { sandboxAuctions } from '../sandbox/auctions.js'
 import { sandboxCommitmentEvents } from '../sandbox/commitment-events.js'
 import { approvalRequestLink, SANDBOX_CONSOLE_URL } from '../sandbox/connect.js'
 import { loadSandboxDeployment, processFetch } from '../sandbox/deployment.js'
-import { WithdrawalUnconfirmed } from '../sandbox/dropped.js'
+import { DroppedUnread, drops, WithdrawalUnconfirmed } from '../sandbox/dropped.js'
 import { heldBooking, heldRequests, personOffset } from '../sandbox/held-bookings.js'
 import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
@@ -169,6 +169,7 @@ import {
   unconfirmedSentence,
   withdrawableAt,
 } from './person-words.js'
+import { quotedSpans } from './quoted-spans.js'
 import {
   bookingSentence,
   declineSentence,
@@ -555,6 +556,7 @@ export function mcpAgentOn(host: McpHost) {
     ? within(options.wantBargainWait ?? CONNECTED_STEP_MS)
     : options.wantBargainWait
   const clock = options.now ?? (() => BigInt(Math.floor(Date.now() / 1000)))
+  const dropped = drops(store, clock)
   const log = options.log ?? ((line: string) => console.error(line))
   // An agent nobody named goes by its client's name, so the chat and the page say the same one.
   const unnamed = () => unnamedAgentIn(options.client?.() ?? null)
@@ -1679,6 +1681,54 @@ export function mcpAgentOn(host: McpHost) {
     return waits ? 'kept' : 'unknown'
   }
 
+  /** Whether its person dropped the booking a request asks about, by this folder's own record. */
+  async function bookingDropped(requestId: string): Promise<boolean> {
+    const held = await heldBooking(store, requestId)
+    if (held) return dropped.has(held.commitmentId)
+    const item = await loadAgentItem(store)
+    if (!item) return false
+    const { chainId, lock } = item.business
+    const waits = await waitingBooking(store, { chainId, verifyingContract: lock }, requestId)
+    return waits !== null && dropped.has(waits.agreement.message.commitmentId)
+  }
+
+  /** What an answer says of a booking its person dropped, in place of the link to approve it. */
+  async function droppedAnswer(requestId: string): Promise<ToolAnswer> {
+    const calls = { store, ...(options.fetch ? { fetch: options.fetch } : {}) }
+    const { request } = await agentRequest(requestId, calls)
+    if (request.kind !== 'booking') throw new Error(`Request ${requestId} asks about no booking.`)
+    const money = await (await services()).heldForRequest(request)
+    return {
+      text: `Your person dropped the order this request asked about, so this agent funds nothing new for it. Don't send its link to your person, and if they were sent it, tell them to leave it, since approving there can still book it. ${heldSentence(money)} If they want it after all, ask them first.`,
+      structured: { id: request.id, kind: request.kind, state: 'order_dropped', held: money.at },
+      isError: false,
+    }
+  }
+
+  /**
+   * An answer with no way to approve a booking its person dropped. Every answer passes here as it
+   * leaves, so whichever tool or run wrote the link, a dropped booking's never goes out.
+   */
+  async function withoutDropped(answer: ToolAnswer): Promise<ToolAnswer> {
+    const signing = /#sign-([0-9a-f]{32})\b/g
+    const said = quotedSpans(answer.text)
+      .map((part) => (part.quoted ? '' : part.text))
+      .join(' ')
+    const { approval, link } = answer.structured as {
+      approval?: { link?: unknown }
+      link?: unknown
+    }
+    const asks = `${said} ${String(approval?.link ?? '')}`
+    for (const [, id] of asks.matchAll(signing)) {
+      if (id && (await bookingDropped(id))) return droppedAnswer(id)
+    }
+    // A request decided since is said as it stands, without the link to it.
+    const [, decided] = String(link ?? '').match(/#sign-([0-9a-f]{32})$/) ?? []
+    if (!decided || !(await bookingDropped(decided))) return answer
+    const { link: _, ...structured } = answer.structured
+    return { ...answer, structured }
+  }
+
   /** What's held for a booking whose request came to nothing, or null for any other request. */
   async function endedMoney({ request }: AskedChange): Promise<HeldMoney | null> {
     const ended = ['declined', 'expired', 'stale', 'failed'].includes(request.status.state)
@@ -1701,6 +1751,8 @@ export function mcpAgentOn(host: McpHost) {
   async function letGoHere({ request }: AskedChange): Promise<ToolAnswer | null> {
     if (request.kind !== 'booking' || request.status.state !== 'waiting') return null
     const asked = await keptAsk(request.id)
+    // A drop Avow hasn't confirmed keeps the booking, since a reserve for it may still land.
+    if (asked === 'kept' && (await bookingDropped(request.id))) return droppedAnswer(request.id)
     // One this folder never asked about is another agent's to carry on.
     if (asked === 'kept') return null
     if (asked === 'unknown' && !(await askedRequests(store)).includes(request.id)) return null
@@ -2194,6 +2246,13 @@ export function mcpAgentOn(host: McpHost) {
     sellerWait: connected ? CONNECTED_STEP_MS : SELLER_ANSWERS_MS,
   })
 
+  /** The bookings kept at a held price that their person hasn't dropped. */
+  async function stillWanted() {
+    const kept = await heldRequests(store)
+    const gone = await Promise.all(kept.map((b) => dropped.has(b.commitmentId)))
+    return kept.filter((_, n) => !gone[n])
+  }
+
   /** The console this server's links open, and for a connected app the code its pages show. */
   async function consoleLinks(): Promise<ConsoleLinks> {
     if (!connected) return { consoleUrl, code: null }
@@ -2213,7 +2272,7 @@ export function mcpAgentOn(host: McpHost) {
   async function stillUnderWay(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     // What the store keeps says this at once, whatever is slow to answer.
     const kept = BUYING_TOOLS.has(name)
-      ? await Promise.race([heldRequests(store).catch(() => []), noneAfter(LATE_READ_MS)])
+      ? await Promise.race([stillWanted().catch(() => []), noneAfter(LATE_READ_MS)])
       : []
     const waiting = kept.filter(
       (b) =>
@@ -2936,6 +2995,12 @@ export function mcpAgentOn(host: McpHost) {
     /** One tool call's whole answer, however long it takes. */
     async wholeAnswer(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       const said = await namingPurchase(name, await this.answerHere(name, args))
+        .then(withoutDropped)
+        .catch((error: unknown) => {
+          // With a record it can't read, no link goes out that may be for a dropped booking.
+          if (!(error instanceof DroppedUnread)) throw error
+          return { text: error.message, structured: {}, isError: true }
+        })
       const answer = withConsole(inHostCalls(said, has), await consoleLinks())
       const next = answer.structured.nextStep
       return sendable(name, {
