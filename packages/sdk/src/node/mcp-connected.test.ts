@@ -466,6 +466,16 @@ describe("a connected app's tools", () => {
     }
   })
 
+  it('answers inside its limit when the store it keeps its links in hangs', async () => {
+    const a = await app()
+    const store = { ...a.store, read: () => new Promise<never>(() => {}) }
+    const hung = serving({ store, fetch: a.fetch }, { callLimit: 200 })
+    const late = new Promise((r) => setTimeout(r, 5_000, 'no answer'))
+    const answer = await Promise.race([hung.call('want', want()), late])
+    expect(answer).toMatchObject({ structured: { status: 'still_under_way', waiting: [] } })
+    await a.served.stop()
+  })
+
   it('sets that limit on every call by default', async () => {
     const a = await app()
     const timers = vi.spyOn(globalThis, 'setTimeout')

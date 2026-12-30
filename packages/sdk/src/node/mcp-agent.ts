@@ -2127,7 +2127,9 @@ export function mcpAgentOn(host: McpHost) {
    */
   async function stillUnderWay(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     // What the store keeps says this at once, whatever is slow to answer.
-    const kept = BUYING_TOOLS.has(name) ? await heldRequests(store).catch(() => []) : []
+    const kept = BUYING_TOOLS.has(name)
+      ? await Promise.race([heldRequests(store).catch(() => []), noneAfter(LATE_READ_MS)])
+      : []
     const waiting = kept.filter(
       (b) =>
         !b.ended &&
@@ -2946,6 +2948,12 @@ export function mcpAgentOn(host: McpHost) {
     },
   }
 }
+
+/** How long a late answer waits on the store for the links it opens with, in milliseconds. */
+const LATE_READ_MS = 500
+
+const noneAfter = (ms: number) =>
+  new Promise<never[]>((done) => void setTimeout(done, ms, []).unref())
 
 /** The tools whose answer can name a purchase. */
 const BUYING_TOOLS: ReadonlySet<string> = new Set([
