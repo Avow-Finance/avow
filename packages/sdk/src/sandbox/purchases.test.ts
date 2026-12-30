@@ -268,6 +268,25 @@ describe('a purchase whose supplier has not answered', () => {
     expect(commits).not.toHaveBeenCalled()
   })
 
+  it('drops the next order too when it was being sent as its person dropped the last', async () => {
+    const m = await mailbox()
+    let dropping: Promise<unknown> | null = null
+    // The first withdrawal is the buyer's own, of the lapsed order it's about to send again.
+    m.hooks.onWithdraw = (id) => {
+      dropping ??= m.buying.withdrawOrder(id).catch((error: unknown) => error)
+    }
+    const lapse = m.hooks.onRead
+    m.hooks.onRead = async (id) => {
+      if (m.sent.length === 1) return lapse(id)
+      await m.quote(id)
+    }
+    const outcome = await m.buying.buy({ offer, quantity: 2, pollEvery: 1 })
+    expect(outcome).toMatchObject({ ok: false, reason: 'order.withdrawn' })
+    expect(m.sent).toHaveLength(2)
+    expect(commits).not.toHaveBeenCalled()
+    expect(await dropping).toMatchObject({ orderId: m.sent[1]?.orderId, status: 'withdrawn' })
+  })
+
   it('drops the order that stands when its person names the one it replaced', async () => {
     const m = await mailbox()
     const lapse = m.hooks.onRead

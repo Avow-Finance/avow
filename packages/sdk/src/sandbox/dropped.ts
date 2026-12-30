@@ -1,6 +1,7 @@
-import { type Hex, isHex } from 'viem'
+import { isOrderId } from '@avow-finance/spec'
+import type { Hex } from 'viem'
 import { AvowApiError } from '../http.js'
-import { inTurn, isRecord, readJson, type SandboxStore, whileSending, write } from './store.js'
+import { inTurn, isRecord, type SandboxStore, whileSending, write } from './store.js'
 
 /**
  * The orders and threads a person asked this agent to drop. The folder keeps each one before Avow
@@ -18,31 +19,71 @@ interface Dropped {
 /** How long a drop is kept, in seconds, long past when any order or thread could be funded. */
 const KEPT_FOR = 30n * 86_400n
 
-function readDropped(v: unknown): Dropped | null {
-  if (!isRecord(v) || typeof v.orderId !== 'string' || typeof v.at !== 'string') return null
-  if (!isHex(v.commitmentId) || !/^\d+$/.test(v.at)) return null
-  return { orderId: v.orderId, commitmentId: v.commitmentId, at: BigInt(v.at) }
+/**
+ * The folder's record of dropped orders is there and can't be read in full. Which orders were
+ * dropped isn't known then, so nothing is funded until somebody puts the record right.
+ */
+export class DroppedUnread extends Error {
+  constructor() {
+    super(
+      "This agent's record of the orders your person dropped can't be read, so it can't tell whether this is one of them, and it funds nothing new until that's put right. The record is dropped.json in the agent's .avow folder. Tell your person, since deleting it forgets every order they dropped.",
+    )
+    this.name = 'DroppedUnread'
+  }
+}
+
+const HASH = /^0x[0-9a-f]{64}$/i
+
+function readDropped(v: unknown): Dropped {
+  if (!isRecord(v)) throw new DroppedUnread()
+  const { orderId, commitmentId, at } = v
+  if (typeof orderId !== 'string' || !isOrderId(orderId)) throw new DroppedUnread()
+  if (typeof commitmentId !== 'string' || !HASH.test(commitmentId)) throw new DroppedUnread()
+  if (typeof at !== 'string' || !/^\d+$/.test(at)) throw new DroppedUnread()
+  return { orderId, commitmentId: commitmentId as Hex, at: BigInt(at) }
 }
 
 export function drops(store: SandboxStore, now: () => bigint) {
+  /** Every drop kept. Only a record that was never written means none, and any other is whole. */
   async function all(): Promise<Dropped[]> {
     const text = await store.read('dropped')
-    const json = text ? readJson(text, 'dropped') : {}
-    return (Array.isArray(json.dropped) ? json.dropped : []).flatMap((v) => readDropped(v) ?? [])
+    if (text === null) return []
+    let json: unknown
+    try {
+      json = JSON.parse(text)
+    } catch {
+      throw new DroppedUnread()
+    }
+    if (!isRecord(json) || !Array.isArray(json.dropped)) throw new DroppedUnread()
+    return json.dropped.map(readDropped)
   }
   return {
-    /** Keeps a drop. It holds the sending line, so two processes never write over each other. */
-    async keep(orderId: string, commitmentId: Hex): Promise<void> {
-      const add = () =>
-        inTurn(store, async () => {
+    /**
+     * Keeps a drop of whatever `find` says stands, and answers with it. One with no commitment is
+     * another agent's, and nothing is kept. It finds and keeps in the one turn on the sending line,
+     * so no order can take the other's place in between, and two processes never write over each
+     * other. A record that can't be read is left as it is, since nothing is funded beside one.
+     */
+    async keep<T extends { orderId: string; commitmentId: Hex | null }>(
+      find: () => Promise<T>,
+    ): Promise<T> {
+      const add = async () => {
+        const found = await find()
+        const { orderId, commitmentId } = found
+        if (!commitmentId) return found
+        await inTurn(store, async () => {
           const others = (await all()).filter(
             (d) => d.orderId !== orderId && d.at > now() - KEPT_FOR,
           )
           const dropped = [...others, { orderId, commitmentId, at: now() }]
           await write(store, 'dropped', { dropped: dropped.map((d) => ({ ...d, at: `${d.at}` })) })
+        }).catch((error: unknown) => {
+          if (!(error instanceof DroppedUnread)) throw error
         })
+        return found
+      }
       // A line another process never lets go of can't keep a drop from being kept.
-      await whileSending(store, add).catch(add)
+      return whileSending(store, add).catch(add)
     },
     /** Whether the order or thread that books this commitment was dropped. */
     has: async (commitmentId: Hex): Promise<boolean> =>

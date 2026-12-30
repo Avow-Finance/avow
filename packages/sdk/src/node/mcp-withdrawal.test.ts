@@ -257,6 +257,36 @@ describe('a drop Avow does not confirm', () => {
     expect(w.seen.reserves).toEqual([])
   })
 
+  it.each([
+    ['is empty', () => ''],
+    ['is cut short', (text: string) => text.slice(0, -4)],
+    ['holds no list', () => '{}'],
+    ['names its list otherwise', (text: string) => text.replace('"dropped"', '"drops"')],
+    ['holds an entry with no order', (text: string) => text.replace('"orderId"', '"id"')],
+    ['holds a time as a number', (text: string) => text.replace(/"at":\s*"(\d+)"/, '"at":$1')],
+    ['holds a commitment cut short', (text: string) => text.replace(/(0x[0-9a-f]{40})\w+/, '$1')],
+  ])('funds nothing and says why when its record %s', async (_how, damage) => {
+    const w = await dropping(refuses)
+    const orderId = await ordered(w)
+    await w.server.call('withdraw_order', { order: orderId })
+    const text = (await w.files.read('dropped')) ?? ''
+    expect(damage(text)).not.toBe(text)
+    await w.files.write('dropped', damage(text))
+    // Nothing now says which orders were dropped, so none is funded, a new one among them.
+    await w.server.call('order', { offer: toWire(w.version), quantity: 2 })
+    await w.sellerQuotes()
+    const second = String(w.seen.orders.at(-1)?.orderId)
+    const said = await w.start().call('order', { order: second })
+    expect(said.isError).toBe(true)
+    expect(said.text).toContain("record of the orders your person dropped can't be read")
+    await settle()
+    expect(w.seen.reserves).toEqual([])
+    // Dropping one still asks Avow, and leaves the record for a person to look at.
+    const again = await w.server.call('withdraw_order', { order: second })
+    expect(again.text).toContain("Avow hasn't confirmed")
+    expect(await w.files.read('dropped')).toBe(damage(text))
+  })
+
   it('waits for a reserve it was asking for as the person dropped it', async () => {
     let asking = false
     const w = await dropping(refuses, false, async (path) => {

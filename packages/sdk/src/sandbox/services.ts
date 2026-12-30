@@ -258,6 +258,19 @@ const HOLD_LEAVES = 45n
 /** How long a bargain waits for the seller to hold its price, since its counter-offer is running out. */
 const BARGAIN_HOLD_WAIT_MS = 15_000
 
+/** What this folder keeps of an order or a thread its person drops, and how it lets it go. */
+interface KeptToDrop {
+  commitmentId: Hex
+  acceptBy: bigint
+  letGo: () => Promise<void>
+}
+
+/** The order or thread that stands for an id, and what this folder keeps of it, if anything. */
+interface Standing {
+  orderId: string
+  kept: KeptToDrop | null
+}
+
 /** How long a drop waits for a try at the reserve that began before it, in milliseconds. */
 const TRY_ENDS_MS = 20_000
 
@@ -1672,28 +1685,30 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
    * Takes back an order or a thread its person dropped. The drop is kept before Avow is asked, and
    * a try at its reserve that began before is waited for, so nothing new is funded for it whatever
    * comes of `withdraw`. One Avow doesn't confirm is let go here where nothing is held for it, so
-   * the same thing can be bought afresh.
+   * the same thing can be bought afresh. `find` says what stands for the id, and runs in the turn
+   * that keeps the drop.
    */
   async function dropping<T>(
-    orderId: string,
-    kept: { commitmentId: Hex; acceptBy: bigint } | null,
-    letGo: () => Promise<void>,
-    withdraw: () => Promise<T>,
+    find: () => Promise<Standing>,
+    withdraw: (orderId: string) => Promise<T>,
   ): Promise<T> {
-    // One that was booked is no longer kept as an order, and its purchase still names it.
-    const commitmentId =
-      kept?.commitmentId ??
-      (await dropped.commitmentOf(orderId)) ??
-      (await intents.commitmentOf(orderId))
+    const { orderId, kept, commitmentId } = await dropped.keep(async () => {
+      const stands = await find()
+      // One that was booked is no longer kept as an order, and its purchase still names it.
+      const commitmentId =
+        stands.kept?.commitmentId ??
+        (await intents.commitmentOf(stands.orderId)) ??
+        (await dropped.commitmentOf(stands.orderId).catch(() => null))
+      return { ...stands, commitmentId }
+    })
     // Another agent's order is its own to fund, and this folder can't stop that.
-    if (!commitmentId) return withdraw()
-    await dropped.keep(orderId, commitmentId)
+    if (!commitmentId) return withdraw(orderId)
     try {
-      return await withdraw()
+      return await withdraw(orderId)
     } catch (error) {
       const money = await droppedMoney(commitmentId, kept?.acceptBy ?? systemClock() + DROP_WAITS)
       if (kept && money.at === 'nothing') {
-        await letGo()
+        await kept.letGo()
         await intents.over(commitmentId)
         await asks.over(commitmentId)
       }
@@ -1727,18 +1742,18 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
 
   async function withdrawOrder(asked: string): Promise<ServiceOrder> {
-    const { orderId, purchase, mine } = await standsFor(asked)
-    const kept = mine && {
-      commitmentId: mine.commitmentId,
-      acceptBy: serviceOfferTerms(mine.offer, mine.quantity, mine.builtAt, settlement).remedies
-        .acceptBy,
-    }
-    const letGo = () =>
-      whileSending(store, async () => {
-        await finishNow(orderId)
-        if (purchase) await bought.drop(purchase.first, systemClock())
-      })
-    return dropping(orderId, kept ?? null, letGo, () => takeBack(orderId))
+    return dropping(async () => {
+      const { orderId, purchase, mine } = await standsFor(asked)
+      if (!mine) return { orderId, kept: null }
+      const { commitmentId, offer, quantity, builtAt } = mine
+      const { acceptBy } = serviceOfferTerms(offer, quantity, builtAt, settlement).remedies
+      const letGo = () =>
+        whileSending(store, async () => {
+          await finishNow(orderId)
+          if (purchase) await bought.drop(purchase.first, systemClock())
+        })
+      return { orderId, kept: { commitmentId, acceptBy, letGo } }
+    }, takeBack)
   }
 
   async function takeBack(orderId: string): Promise<ServiceOrder> {
@@ -3330,19 +3345,17 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   }
 
   const withdrawThread: SandboxServices['withdrawThread'] = async (orderId) => {
-    const mine = (await buyingThreads.threads()).find((r) => r.orderId === orderId)
-    const kept = mine && {
-      commitmentId: mine.proposal.move.commitmentId,
-      acceptBy: systemClock() + DROP_WAITS,
-    }
+    const threadOf = async () =>
+      (await buyingThreads.threads()).find((r) => r.orderId === orderId) ?? null
     // A service order's drop is `withdrawOrder`'s to keep, before anything is read from Avow.
-    if (!kept && (await standsFor(orderId)).mine) return null
-    return dropping(
-      orderId,
-      kept ?? null,
-      () => buyingThreads.forget(orderId),
-      () => endThread(orderId),
-    )
+    if (!(await threadOf()) && (await standsFor(orderId)).mine) return null
+    return dropping(async () => {
+      const mine = await threadOf()
+      if (!mine) return { orderId, kept: null }
+      const { commitmentId } = mine.proposal.move
+      const letGo = () => buyingThreads.forget(orderId)
+      return { orderId, kept: { commitmentId, acceptBy: systemClock() + DROP_WAITS, letGo } }
+    }, endThread)
   }
 
   return {
