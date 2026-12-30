@@ -24,7 +24,9 @@ export interface AgentKeyTerms {
  * Turns a mandate into the key authorization Tempo enforces. The key spends within the
  * mandate's payment limits, expires with it, approves each token only to the lock, calls only the
  * lock's listed functions, and carries the mandate's hash. A mandate that doesn't permit reserves
- * gets no calls to the lock at all.
+ * gives the key no calls and an empty list of limits, which `authorizeKeyCall` enforces as nothing to
+ * spend. With a limit left on, whoever holds a key that can make no call could still burn the
+ * account's money as fees on calls that fail.
  */
 export function agentKeyTerms(
   mandate: Mandate,
@@ -35,11 +37,13 @@ export function agentKeyTerms(
   const reserves = mandate.actions.includes('reserve')
   return {
     expiry: Number(mandate.expiry),
-    limits: mandate.paymentLimits.map((l) => ({
-      token: l.token,
-      limit: l.amount,
-      ...(l.period > 0n ? { period: Number(l.period) } : {}),
-    })),
+    limits: reserves
+      ? mandate.paymentLimits.map((l) => ({
+          token: l.token,
+          limit: l.amount,
+          ...(l.period > 0n ? { period: Number(l.period) } : {}),
+        }))
+      : [],
     scopes: reserves
       ? [
           ...mandate.paymentLimits.map((l) => ({
