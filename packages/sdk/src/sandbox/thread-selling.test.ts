@@ -1,6 +1,7 @@
 import {
   digestOf,
   dollars,
+  mandateHash,
   type NegotiationThread,
   parseApiAuthorization,
   parseSignedMove,
@@ -13,6 +14,7 @@ import {
   type SignedMove,
   sellerMandateTypedData,
   sellerMandateVersion,
+  sellerOnlyMandate,
   signedMoveProblem,
   type ThreadOrder,
   termsPrice,
@@ -21,9 +23,11 @@ import {
 } from '@avow-finance/spec'
 import { type Address, type Hex, keccak256, recoverAddress, stringToHex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { accountSigner, signMandate } from '../sign.js'
 import { folderWithAgent, json, noPurchaseRoute, wire } from '../test/agent-folder.js'
 import { deployment, domain, LOCK } from '../test/sandbox-business.js'
 import { privateAcceptAt } from './seller-bargain.js'
+import { loadAgentItem, saveAgentItem } from './store.js'
 import type { ThreadSellStep } from './thread-selling.js'
 
 const commits = vi.fn()
@@ -150,6 +154,8 @@ async function twoAgents(
     mandate?: Partial<SellerMandate> | null
     /** How Avow answers the seller's agent key on the thread's path. */
     agentKeyRefusal?: { status: number; reason: string }
+    /** The seller was connected to sell and to buy nothing. */
+    onlySells?: boolean
   } = {},
 ) {
   const buyer = await folderWithAgent(BUYER, {
@@ -161,6 +167,20 @@ async function twoAgents(
     suppliers: [SELLER],
     categories: [SERVICE_CATEGORY],
   })
+  if (o.onlySells) {
+    const item = await loadAgentItem(seller.store)
+    if (!item) throw new Error('No agent')
+    const { mandateId, businessId, agentId, account, agentKey, expiry } = item.mandate.message
+    const only = sellerOnlyMandate({
+      ...{ mandateId, businessId, agentId, account, agentKey, expiry },
+      token: item.business.token,
+    })
+    await saveAgentItem(seller.store, {
+      ...item,
+      mandate: await signMandate(only, domain, accountSigner(account, seller.root)),
+      mandateHash: mandateHash(only, domain),
+    })
+  }
   const kept = JSON.parse((await seller.store.read('supplier')) ?? '{}') as {
     profile: { signingKey: Address }
   }
@@ -192,6 +212,7 @@ async function twoAgents(
   let order: ThreadOrder | null = null
   const paths: string[] = []
   const threadReaders: string[] = []
+  const orderReaders: string[] = []
   const restate = (thread: NegotiationThread): ThreadOrder => {
     if (!order) throw new Error('No thread')
     return { ...order, thread, status: threadStateAt(thread, now()).status } as ThreadOrder
@@ -219,6 +240,11 @@ async function twoAgents(
         : json({ error: { reason: 'seller_mandate.missing', message: 'No mandate' } }, 404)
     }
     paths.push(path)
+    if (/\/service-orders\/[0-9a-f]{32}$/.test(path)) {
+      const signer = parseApiAuthorization(new Headers(init?.headers).get('authorization'))?.signer
+      if (signer) orderReaders.push(signer)
+      return json({ error: { reason: 'order.unknown', message: 'No order' } }, 404)
+    }
     const body = init?.body ? JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) : {}
     if (path === SANDBOX_PATHS.threadOrders) {
       const request = parseThreadOrderRequest(body)
@@ -285,6 +311,7 @@ async function twoAgents(
     sellerStore: seller.store,
     paths,
     threadReaders,
+    orderReaders,
     sellerAgentKey,
     sellerSigningKey: kept.profile.signingKey.toLowerCase(),
     /** Avow serves a different mandate for the key from now on, as a fresh one in force. */
@@ -505,6 +532,25 @@ describe('a negotiation between two SDK agents', () => {
       reason: 'message.signature_invalid',
     })
     expect(two.threadReaders).toEqual([two.sellerAgentKey])
+  })
+
+  it('reads with its signing key alone when it only sells, and answers the thread', async () => {
+    const two = await twoAgents({
+      onlySells: true,
+      agentKeyRefusal: { status: 403, reason: 'seller_only.not_allowed' },
+    })
+    const { version } = await two.selling.publish(draft)
+    const opened = await two.buying.openThread({
+      offer: version as ServiceOfferVersion,
+      quantity: 1,
+    })
+    const read = await two.selling.readThread(opened.orderId)
+    expect(read.order.orderId).toBe(opened.orderId)
+    expect(two.threadReaders).toEqual([two.sellerSigningKey])
+    expect(await sellerStep(two)).not.toBeNull()
+    // Reading a plain order takes the same key, and this stand-in holds none.
+    await expect(two.selling.read('ab'.repeat(16))).rejects.toMatchObject({ status: 404 })
+    expect(two.orderReaders).toEqual([two.sellerSigningKey])
   })
 
   it("declines a buyer its mandate won't sell to, with the reason the buyer may hear", async () => {
