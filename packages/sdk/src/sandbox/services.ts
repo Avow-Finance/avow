@@ -38,6 +38,7 @@ import {
   proposedVersion,
   publishedOffer,
   quotedText,
+  type RailState,
   type ReasonCode,
   SANDBOX_PATHS,
   type SaleContent,
@@ -254,6 +255,29 @@ const random = (bytes: number): Hex => toHex(crypto.getRandomValues(new Uint8Arr
 export const SERVICE_ORDER_SECONDS = SERVICE_ACCEPT_WITHIN - SERVICE_ORDER_ACCEPT_MARGIN
 /** How long a supplier's quote stays valid, in seconds. */
 const QUOTE_VALIDITY = 120n
+
+/**
+ * The longest a seller's agreement to an order stands where it holds the price with a firm quote,
+ * so a person has the time that quote gives to approve or fund exactly what both sides signed. It's
+ * a minute under the ten a buyer's agent takes, for two clocks that differ.
+ */
+const HELD_QUOTE_VALIDITY = 540n
+
+/**
+ * When the seller's agreement to an order quoted at `now` ends: in two minutes, or as late as its
+ * firm quote for exactly this order still holds the price, which it signed already. Past those two
+ * minutes it never outlasts the order or `HELD_QUOTE_VALIDITY`.
+ */
+export function agreementEnd(now: bigint, orderEnds: bigint, priceHeldUntil: bigint | null) {
+  const short = now + QUOTE_VALIDITY
+  if (priceHeldUntil === null) return short
+  const ends = [priceHeldUntil, orderEnds, now + HELD_QUOTE_VALIDITY]
+  const held = ends.reduce((a, b) => (a < b ? a : b))
+  return held > short ? held : short
+}
+
+/** How many times a reserve a person's passkey funded is looked for on the lock once Avow read it. */
+const LANDED_READS = 5
 /** The seconds a seller's counter-offer has to have left before the agent asks for its price to be held. */
 const HOLD_LEAVES = 45n
 /** How long a bargain waits for the seller to hold its price, since its counter-offer is running out. */
@@ -1987,7 +2011,8 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
    * this agent made. A reserve already on the lock, from a run that stopped after funding, is taken
    * as it is and never funded twice. A service order's quote and an agreed thread both fund here.
    * A booking the mandate hands to a person is put to the administrator, and funded once they
-   * approve it.
+   * approve it. Where the agent's key only signs, their passkey funds it, and this asks Avow for no
+   * reserve and sends nothing to the chain.
    */
   async function reserve(
     o: {
@@ -1999,6 +2024,14 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   ): Promise<Reserved> {
     const { commitmentId, supplier, quote } = o
     let fundedIn: Hex | null = null
+    const recorded = async (
+      transaction: Hex | null,
+      state: RailState | undefined,
+    ): Promise<Reserved> => {
+      if (transaction) await intents.funded(commitmentId, transaction)
+      await record(commitmentId, supplier, quote, transaction)
+      return { ok: true, fundedIn: transaction, holds: holdsReserve(state) }
+    }
     const { acceptBy } = quote.terms.remedies
     // Whether an earlier run may have a reserve on its way already, read before this one tries. With
     // nothing to say whether Avow approved one, it may have.
@@ -2018,11 +2051,20 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     profile.catch(() => {})
     let onLock = (await context.held(commitmentId))?.state
     if (onLock === undefined) {
-      const unapproved = (asked: AskedChange) =>
-        ({ ok: false, reason: 'approval.human_required', asked }) as const
+      const unapproved = (asked: AskedChange) => {
+        const { status } = asked.request
+        const reason = status.state === 'failed' ? status.reason : 'approval.human_required'
+        return { ok: false, reason, asked } as const
+      }
+      // A key that only signs can't fund a reserve, so a person's passkey funds it or nobody does.
+      const signsOnly = await context.signsOnly(acting).catch(() => {
+        throw new ReserveUndecided(approved === true)
+      })
       // An ask an earlier run made is carried on, so nobody is asked twice about one booking.
       const earlier = o.humanApproval ? null : await asks.decided(commitmentId, o)
-      if (earlier && !earlier.humanApproval) return unapproved(earlier.asked)
+      if (!signsOnly && earlier && !earlier.humanApproval && !earlier.fundedIn) {
+        return unapproved(earlier.asked)
+      }
       const humanApproval = o.humanApproval ?? earlier?.humanApproval
       let used = earlier?.used === true
       const signed = {
@@ -2042,6 +2084,38 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
           throw new PurchaseUnsettled(commitmentId)
         }
         return { ok: false, reason: 'order.withdrawn' }
+      }
+      if (signsOnly || earlier?.fundedIn) {
+        let decided = earlier
+        if (!decided) {
+          // Nobody is asked about one its person dropped.
+          if (await dropped.has(commitmentId)) return wasDropped()
+          const refused = await asks.ask(signed, acting)
+          if (refused) return refused
+          decided = await asks.decided(commitmentId, o)
+        }
+        if (!decided) return { ok: false, reason: 'approval.human_required' }
+        if (!decided.fundedIn) {
+          // Somebody else's transaction funds this reserve, so the request's word isn't enough to say
+          // nothing was reserved: the lock is read, and an approval the page got can still land. Where
+          // Avow's record doesn't say it gave none, only the chain does.
+          const landed = await context.held(commitmentId)
+          if (landed) return recorded(null, landed.state)
+          const given = await intents.approvedAtAvow(commitmentId)
+          if (given !== false && !(await intents.neverLands(commitmentId, acceptBy))) {
+            throw new PurchaseUnsettled(commitmentId)
+          }
+          return unapproved(decided.asked)
+        }
+        // Avow says it read the reserve on the lock. The money is only said to be held once this
+        // agent reads it there too, and a node that lags can take a few seconds to show it.
+        let landed = await context.held(commitmentId)
+        for (let tries = 1; !landed; tries++) {
+          if (tries >= LANDED_READS) throw new PurchaseUnsettled(commitmentId)
+          await pause(o.pollEvery ?? 3000, o.signal)
+          landed = await context.held(commitmentId)
+        }
+        return recorded(decided.fundedIn, landed.state)
       }
       let result = await commit({ ...signed, ...(humanApproval ? { humanApproval } : {}) }, acting)
       if (!result) return wasDropped()
@@ -2090,10 +2164,12 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         return { ok: false, reason: 'chain.reserve_missing' }
       }
       // Refused with the reserve on the lock means another run of this agent funded it meanwhile.
+    } else {
+      // On the lock already, by an earlier run or by the person's passkey, whose transaction the
+      // receipt shows. A read that fails leaves it out.
+      fundedIn = await asks.paidIn(commitmentId).catch(() => null)
     }
-    if (fundedIn) await intents.funded(commitmentId, fundedIn)
-    await record(commitmentId, supplier, quote, fundedIn)
-    return { ok: true, fundedIn, holds: holdsReserve(onLock) }
+    return recorded(fundedIn, onLock)
   }
 
   const asks = bookingAsks({ context, store, domain, now: systemClock })
@@ -2135,6 +2211,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       acting: context.acting,
       supplierProfile: context.supplierProfile,
       intents,
+      signsOnly: () => context.signsOnly(),
       orderFor: async (commitmentId) =>
         (await unfinished()).find(
           (r) => r.commitmentId.toLowerCase() === commitmentId.toLowerCase(),
@@ -2328,14 +2405,13 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       // The offer in an order is the buyer's copy, so only a version published here is quoted.
       const offers = await publishedServices()
       // An order of the exact booking a firm quote this agent signed fixes books that quote's price.
-      const version =
-        publishedOffer(sale, offers) ??
-        (await firmQuotedVersion(store, sale, {
-          published: offers,
-          signingKey: signing.address,
-          now: systemClock(),
-          standing: true,
-        }))
+      const priceHeld = await firmQuotedVersion(store, sale, {
+        published: offers,
+        signingKey: signing.address,
+        now: systemClock(),
+        standing: true,
+      })
+      const version = publishedOffer(sale, offers) ?? priceHeld?.version ?? null
       if (!version) {
         // A version this folder replaced names the current one, and any other offer is withdrawn.
         const current = offers.find((o) => o.item.name === sale.offer.item.name) ?? null
@@ -2432,7 +2508,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         supplier: supplier.profile,
         signingKey: signingRequestKey(signing),
         settlement,
-        expiry: now + QUOTE_VALIDITY,
+        expiry: agreementEnd(now, sale.expiry, priceHeld?.expiry ?? null),
         // The quote names the mandate it was held to above, so the agreement says which one.
         sellerMandate: namedMandateOf(standing),
       })
@@ -2485,12 +2561,15 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     const acceptable = await acceptableServices()
     return (
       publishedOffer(sale, acceptable) ??
-      firmQuotedVersion(store, sale, {
-        published: acceptable,
-        signingKey: context.needSupplier().signing.address,
-        now: systemClock(),
-        standing: false,
-      })
+      (
+        await firmQuotedVersion(store, sale, {
+          published: acceptable,
+          signingKey: context.needSupplier().signing.address,
+          now: systemClock(),
+          standing: false,
+        })
+      )?.version ??
+      null
     )
   }
 
@@ -2783,6 +2862,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       choice: Extract<WantChoice, { kind: 'bargain' }>,
       w: Want,
       claim?: OrderClaim,
+      signal?: AbortSignal,
     ): NonNullable<WantBargainDeps['holdForPerson']> =>
     async ({ orderId, thread }) => {
       const builtAt = systemClock()
@@ -2822,6 +2902,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
               : {}),
           },
           purchase === null ? saidOf(w) : { purchase },
+          signal,
         )
         .catch((error: unknown) => {
           throw ended && !(error instanceof AlreadyBought) ? new BargainEnded(error) : error
@@ -2855,7 +2936,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
         counterOffer: moves.counterOffer,
         acceptProposal: moves.acceptProposal,
         withdrawThread: endThread,
-        ...(p.holds ? { holdForPerson: holdCounter(choice, w, p.claim) } : {}),
+        ...(p.holds ? { holdForPerson: holdCounter(choice, w, p.claim, p.signal) } : {}),
         now: systemClock,
         secret: () => bargainSecret(store),
       },

@@ -67,7 +67,7 @@ export async function firmQuotedVersion(
     now: bigint
     standing: boolean
   },
-): Promise<ServiceOfferVersion | null> {
+): Promise<{ version: ServiceOfferVersion; expiry: bigint } | null> {
   let ordered: string
   try {
     ordered = offerVersionId(order.offer)
@@ -87,7 +87,7 @@ export async function firmQuotedVersion(
       order.salt !== undefined &&
       same(q.salt, order.salt)
     ) {
-      return version
+      return { version, expiry: q.expiry }
     }
   }
   return null

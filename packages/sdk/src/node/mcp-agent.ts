@@ -249,6 +249,10 @@ const periodOfAmounts = (p: RefusalAmounts['pricePeriodLimit'] | undefined) =>
 /** The figures of a count that couldn't be read. */
 const NOTHING_COUNTED = { committedInPeriod: null, dailyLeft: null, oneTimeLeft: null } as const
 
+/** What a key that only signs can and can't do, which its person's connected app holds. */
+const SIGNS_ONLY_WORDS =
+  'Its key only signs and moves no money. Your passkey pays for each booking you approve, one at a time.'
+
 /** Whose count a figure comes from, as a sentence says it. */
 const COUNTED_BY = {
   avow: "by Avow's count, which leaves a booking out only once it can never become a commitment, so one your business took back before the seller's deadline to accept still counts",
@@ -732,6 +736,8 @@ export function mcpAgentOn(host: McpHost) {
     // A count Avow couldn't give leaves what the agent can commit unknown, never all of it.
     const now =
       read && reservable({ left, dailyLeft, oneTimeLeft, period: limit && { ...limit, committed } })
+    // Read whole or not at all, so a key that moves nothing is never told as one that spends.
+    const signsOnly = await agent.signsOnly()
     const limits = await agent.limits()
     const named = await namerFrom(() =>
       sandboxTestBusinesses({
@@ -747,10 +753,13 @@ export function mcpAgentOn(host: McpHost) {
       text: [
         now === null
           ? "How much more your agent can commit right now isn't known, since Avow's count of what it committed and had approved can't be read. Try again in a minute."
-          : `Your agent can commit up to ${usd(now)} more right now.`,
+          : signsOnly
+            ? `Your agent can ask you to book up to ${usd(now)} more right now.`
+            : `Your agent can commit up to ${usd(now)} more right now.`,
         `It holds at most ${usd(agent.authority)} in bookings at once, which Avow refuses past and the lock checks against Avow's approval, and ${usd(left)} of that is free.`,
         // A key with a one-time limit has no daily one, so nothing is said of a day.
-        ...(agent.dailyLimit === null
+        ...(signsOnly ? [SIGNS_ONLY_WORDS] : []),
+        ...(agent.dailyLimit === null || signsOnly
           ? []
           : [
               `Its key moves at most ${usd(agent.dailyLimit)} a day, a limit your business set on chain${read ? `, and ${usd(dailyLeft)} of today's is left` : ''}.`,
@@ -771,7 +780,10 @@ export function mcpAgentOn(host: McpHost) {
       structured: {
         canCommitNow: now,
         heldAtOnce: { limit: agent.authority, left },
-        movedPerDay: { limit: agent.dailyLimit, left: dailyLeft },
+        movedPerDay: signsOnly
+          ? { limit: 0, left: 0 }
+          : { limit: agent.dailyLimit, left: dailyLeft },
+        ...(signsOnly ? { signsOnly } : {}),
         movedOnceLeft: oneTimeLeft,
         countedBy: counted.by,
         pricePerCommitment: priceLimit(agent.priceCapPerCommitment),
@@ -1197,8 +1209,9 @@ export function mcpAgentOn(host: McpHost) {
       case 'stale':
         return `Your agent's mandate changed since it asked, so this approval can never be used.${ordered ? '' : ' Call book again for a new card.'}`
       case 'executing':
+        return "Your administrator's passkey sent this booking's reserve, and it isn't on the lock yet. Nothing is booked until it is and the seller accepts."
       case 'failed':
-        throw new RangeError('a request for one booking has no change to land')
+        return "The reserve your administrator's passkey sent never reached the lock, so nothing was booked."
       case 'cancelled':
         throw new RangeError('only a setup is ever cancelled')
     }

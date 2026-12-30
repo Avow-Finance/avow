@@ -11,10 +11,18 @@ import { recoverAddress } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { refusalCodeOf } from '../node/next-step.js'
 import { outcomeRefusal, outcomeSentence, seeOrderThrough } from '../node/services.js'
-import { type AskedChain, askingFolder, QUOTE_ASK, REQUEST, SELLER } from '../test/asked-order.js'
+import {
+  type AskedChain,
+  askingFolder,
+  keychainAnswers,
+  PASSKEY_TRANSACTION,
+  QUOTE_ASK,
+  REQUEST,
+  SELLER,
+} from '../test/asked-order.js'
 import { LOCK } from '../test/sandbox-business.js'
 import { readQuoted } from './service-quoted.js'
-import { type ServiceBuyStep, sandboxServices } from './services.js'
+import { agreementEnd, type ServiceBuyStep, sandboxServices } from './services.js'
 import { BargainEnded } from './want-bargain.js'
 
 /**
@@ -27,8 +35,12 @@ vi.mock('../moderato.js', async (original) => ({
   moderatoClient: () => ({
     chain: { id: 42431 },
     readContract: async (call: { functionName: string }) =>
-      call.functionName === 'getRemainingLimitWithPeriod' ? [1_000_000_000n, 0n] : LOCK,
-    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+      call.functionName === 'getRemainingLimitWithPeriod'
+        ? [1_000_000_000n, 0n]
+        : (keychainAnswers(chain, call.functionName) ?? LOCK),
+    getBlock: async () => ({
+      timestamp: chain.finalized || BigInt(Math.floor(Date.now() / 1000)),
+    }),
   }),
 }))
 vi.mock('../lock.js', async (original) => ({
@@ -63,11 +75,15 @@ vi.mock('./mailbox-context.js', async (original) => {
 
 beforeEach(() => {
   chain.onLock = null
+  chain.signsOnly = false
+  chain.finalized = 0n
 })
 
 /** The buyer's folder with a seller that quotes each order as it comes. */
-async function holding(caps?: Parameters<typeof askingFolder>[1]) {
-  const w = await askingFolder(chain, caps)
+async function holding(
+  ...o: [Parameters<typeof askingFolder>[1]?, Parameters<typeof askingFolder>[2]?]
+) {
+  const w = await askingFolder(chain, ...o)
   w.seller.answersOrders = true
   const steps: string[] = []
   /** Buys two units, with the person deciding as `decide` says once they're asked. */
@@ -348,7 +364,7 @@ describe('a booking a person decides at a price its seller holds', () => {
 
 describe('a bargain a person decides', () => {
   /** A listing at $50 a unit, a budget of $90 for two, and a seller that comes down to $44 at most. */
-  async function bargaining(rule: 'above' | 'never' = 'above') {
+  async function bargaining(rule: 'above' | 'never' | 'always' = 'above') {
     const w = await askingFolder(chain, undefined, rule, true)
     w.seller.answersOrders = true
     w.sellerBargains({ acceptAt: dollars(44) })
@@ -400,6 +416,33 @@ describe('a bargain a person decides', () => {
     expect(w.seen.reserves).toHaveLength(1)
     // The booking is the same purchase the thread was opened for.
     expect(w.purchases).toEqual([(await w.buying.heldPriceBooking(REQUEST))?.purchaseId])
+  })
+
+  it('orders at the held price before it asks, where the key only signs', async () => {
+    chain.signsOnly = true
+    const w = await bargaining('always')
+    const run = w.want()
+    await vi.waitFor(() => expect(w.steps).toContain('asked'), 20_000)
+    expect(w.seen.orders).toHaveLength(1)
+    w.passkeySends('active')
+    const done = await run
+    if (done.kind !== 'booked') throw new Error(`it was ${done.kind}`)
+    expect(done.outcome.ok).toBe(true)
+    expect(w.seen.reserves).toEqual([])
+    expect(w.seen.asks).toHaveLength(1)
+    expect(w.seen.orders).toHaveLength(1)
+  })
+
+  it('says why the bargain ended when the seller turns down the order at its held price', async () => {
+    chain.signsOnly = true
+    const w = await bargaining('always')
+    w.seller.soldOut = true
+    const failed = await w.want().catch((e: unknown) => e)
+    expect(failed).toBeInstanceOf(BargainEnded)
+    expect(String(failed)).toContain('The order at the price the seller held ended')
+    expect(refusalCodeOf(failed)).toBe('capacity.exhausted')
+    expect(w.seen.asks).toEqual([])
+    expect(w.seen.orders).toHaveLength(1)
   })
 
   it('asks for no hold when the agent may book by itself', async () => {
@@ -551,5 +594,97 @@ describe('a plain order a person decides', () => {
     expect(await short.order('approved', 500n)).toBeNull()
     expect(short.seen.holds).toEqual([])
     expect(short.steps.slice(0, 3)).toEqual(['ordered', 'quoted', 'asked'])
+  })
+})
+
+describe('a booking at a held price from a key that only signs', () => {
+  const signsOnly = () => {
+    chain.signsOnly = true
+    return holding(undefined, 'always')
+  }
+
+  it('orders first, and asks with an agreement that stands as long as the price', async () => {
+    const w = await signsOnly()
+    const run = w.buy()
+    await vi.waitFor(() => expect(w.steps).toEqual(['asked']))
+    expect(w.seen.orders).toHaveLength(1)
+    const ask = parseApprovalAsk(w.seen.asks[0])
+    if (!ask.ok || ask.value.kind !== 'booking' || !('agreement' in ask.value)) {
+      throw new Error('no ask with an agreement')
+    }
+    expect(ask.value.terms.commitmentId).toBe(w.seen.orders[0]?.commitmentId)
+    const left = ask.value.terms.agreementExpiry - now()
+    expect(left).toBeGreaterThan(FIRM_QUOTE_HOLD_LASTS - 80n)
+    expect(left).toBeLessThan(FIRM_QUOTE_HOLD_LASTS)
+    w.passkeySends('active')
+    const done = await run
+    expect(done).toMatchObject({ kind: 'ordered', outcome: { ok: true } })
+    expect(w.seen.reserves).toEqual([])
+    expect(w.seen.orders).toHaveLength(1)
+    expect(w.seen.asks).toHaveLength(1)
+    expect(w.seen.reportedIn).toBe(PASSKEY_TRANSACTION)
+  })
+
+  it('stops while the seller has yet to answer the order, and the order carries on', async () => {
+    const w = await signsOnly()
+    w.seller.answersOrders = false
+    const stop = new AbortController()
+    const stopped = w.buy(undefined, { signal: stop.signal })
+    await vi.waitFor(() => expect(w.seen.orders).toHaveLength(1))
+    stop.abort(new Error('Stopped'))
+    await expect(stopped).rejects.toThrow('Stopped')
+    expect(w.seen.asks).toEqual([])
+    const [order] = await w.buying.unfinished()
+    await w.sellerQuotes()
+    const done = await w.buying.buy({
+      resume: order?.orderId ?? '',
+      pollEvery: 1,
+      onStep: (s) => s.step === 'asked' && w.passkeySends('active'),
+    })
+    expect(done.ok).toBe(true)
+    expect(w.seen.orders).toHaveLength(1)
+  })
+
+  it('is carried on after a restart by its request alone', async () => {
+    const w = await signsOnly()
+    const stop = new AbortController()
+    const stopped = w.buy(undefined, { signal: stop.signal })
+    await vi.waitFor(() => expect(w.steps).toEqual(['asked']))
+    stop.abort(new Error('Stopped'))
+    await expect(stopped).rejects.toThrow('Stopped')
+    w.passkeySends('active')
+    const again = await sandboxServices({ store: w.store, fetch: w.fetch })
+    const done = await again.carryHeldPrice(REQUEST, { pollEvery: 1 })
+    expect(done).toMatchObject({ kind: 'ordered', outcome: { ok: true } })
+    expect(w.seen.orders).toHaveLength(1)
+    expect(w.seen.asks).toHaveLength(1)
+  })
+
+  it('reserves nothing when they decline', async () => {
+    const w = await signsOnly()
+    chain.finalized = now() + 3_600n
+    expect(await w.buy('declined')).toMatchObject({
+      kind: 'unapproved',
+      asked: { request: { status: { state: 'declined' } } },
+    })
+    expect(w.seen.reserves).toEqual([])
+    expect(await w.buying.unfinished()).toEqual([])
+  })
+
+  it('asks nobody when the seller turns the order down, so the caller orders the usual way', async () => {
+    const w = await signsOnly()
+    w.seller.soldOut = true
+    expect(await w.buy()).toEqual({ kind: 'no_hold' })
+    expect(w.seen.asks).toEqual([])
+  })
+})
+
+describe("how long a seller's agreement stands", () => {
+  it('is two minutes, or as long as the price it holds, within the order and what a buyer takes', () => {
+    expect(agreementEnd(1_000n, 1_600n, null)).toBe(1_120n)
+    expect(agreementEnd(1_000n, 1_600n, 1_500n)).toBe(1_500n)
+    expect(agreementEnd(1_000n, 1_400n, 1_500n)).toBe(1_400n)
+    expect(agreementEnd(1_000n, 9_000n, 9_000n)).toBe(1_540n)
+    expect(agreementEnd(1_000n, 1_600n, 1_010n)).toBe(1_120n)
   })
 })

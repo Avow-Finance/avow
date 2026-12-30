@@ -1,8 +1,10 @@
 import {
+  type ApprovalRequest,
   type AvowDomain,
   bookingRequestCovers,
   type HumanApproval,
   type MandateChain,
+  passkeyFundedIn,
   type ReasonCode,
   type Signed,
 } from '@avow-finance/spec'
@@ -39,6 +41,8 @@ export interface Decided {
   humanApproval?: Signed<HumanApproval>
   /** Avow already approved the reserve on this approval, so it can be on its way to the lock. */
   used?: true
+  /** The transaction the person's passkey funded the reserve in, which Avow read on the lock. */
+  fundedIn?: Hex
 }
 
 /** Whether a reserve was made for a quote. */
@@ -55,10 +59,17 @@ export interface AskSeeing {
   signal?: AbortSignal
 }
 
+/**
+ * Whether a booking's request can still go either way: a person hasn't decided it, or their passkey
+ * sent the reserve and it hasn't landed yet.
+ */
+export const isUndecided = ({ status }: ApprovalRequest): boolean =>
+  status.state === 'waiting' || status.state === 'executing'
+
 export function bookingAsks(o: {
   context: Pick<
     MailboxContext,
-    'agentKey' | 'deployment' | 'send' | 'prepareQuote' | 'acting' | 'sameItem'
+    'agentKey' | 'deployment' | 'send' | 'prepareQuote' | 'acting' | 'sameItem' | 'signsOnly'
   >
   store: SandboxStore
   domain: AvowDomain
@@ -109,7 +120,8 @@ export function bookingAsks(o: {
    * haven't, or null when nobody was asked. It carries their approval only when that covers funding
    * the booking under the mandate the agent holds now. One Avow already took for the reserve comes
    * back as `used`, since a run that stopped there may have money on its way to the lock. Any other
-   * answer lets the ask go.
+   * answer lets the ask go. A booking the person's passkey funds waits until its reserve landed, and
+   * comes back with that transaction in place of an approval.
    */
   async function decided(commitmentId: Hex, see: AskSeeing): Promise<Decided | null> {
     const id = await requestOf(commitmentId)
@@ -117,13 +129,15 @@ export function bookingAsks(o: {
     const read = async () => context.sameItem.explained(await readOwnRequest(asking, id))
     let asked = await read()
     if (asked.request.status.state === 'waiting') see.onAsked?.(asked)
-    while (asked.request.status.state === 'waiting') {
+    while (isUndecided(asked.request)) {
       await pause(see.pollEvery ?? 3000, see.signal)
       asked = await read()
     }
     // A yes or a no changes what the same item asks, so the next check reads it afresh.
     context.sameItem.decided()
     const { request } = asked
+    const fundedIn = passkeyFundedIn(request)
+    if (fundedIn !== null) return { asked, fundedIn }
     if (request.status.state === 'approved') {
       const { hash } = (await context.acting()).current
       if (bookingRequestCovers(request, hash, o.now())) {
@@ -139,11 +153,21 @@ export function bookingAsks(o: {
 
   /**
    * Whether Avow already approved a commitment's reserve on a person's approval of it, or null when
-   * nobody was asked about it.
+   * nobody was asked about it. Where a person's passkey funds the reserve, the page can hold Avow's
+   * approval while the request still waits, so only a request that was used says anything.
    */
   async function used(commitmentId: Hex): Promise<boolean | null> {
     const id = await requestOf(commitmentId)
-    return id === null ? null : (await readOwnRequest(asking, id)).request.status.state === 'active'
+    if (id === null) return null
+    const { state } = (await readOwnRequest(asking, id)).request.status
+    if (state === 'active' || state === 'executing') return true
+    return (await context.signsOnly().catch(() => true)) ? null : false
+  }
+
+  /** The transaction the person's passkey funded a commitment in, or null for none this folder asked about. */
+  async function paidIn(commitmentId: Hex): Promise<Hex | null> {
+    const id = await requestOf(commitmentId)
+    return id === null ? null : passkeyFundedIn((await readOwnRequest(asking, id)).request)
   }
 
   /** Lets the ask about a commitment go, once its order or its thread has ended. */
@@ -153,5 +177,5 @@ export function bookingAsks(o: {
     await heldOrderEnded(store, commitmentId)
   }
 
-  return { ask, decided, used, over }
+  return { ask, decided, used, paidIn, over }
 }

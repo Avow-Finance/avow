@@ -102,6 +102,7 @@ export function unapprovedSentence({ request }: AskedChange, told: Telling = inT
     declined: `Your person turned down ${it}`,
     expired: `Nobody approved ${it} in time`,
     stale: `Your agent's mandate changed after it asked about ${it}`,
+    failed: `The reserve for ${it} never reached the lock`,
   }
   return `${why[request.status.state] ?? `The approval doesn't cover ${it} any more`}, so nothing was reserved. Ask your person before you try again.`
 }

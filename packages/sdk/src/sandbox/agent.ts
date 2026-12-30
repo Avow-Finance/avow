@@ -36,6 +36,7 @@ import {
   type MandateChangeTerms,
   type MandateProof,
   oneTimeLimitOf,
+  PASSKEY_FUNDING_KEY,
   type PricePeriodLimit,
   type PurchaseAsk,
   purchaseIdOf,
@@ -64,6 +65,7 @@ import {
   toTokenUnits,
 } from '@avow-finance/spec'
 import {
+  type LockedBacking,
   readAgentKey,
   readBacking,
   verifyCommitmentReference,
@@ -101,7 +103,7 @@ import { stopLink } from './connect.js'
 import { loadSandboxDeployment, madeOn, processFetch, trustedFactory } from './deployment.js'
 import type { SandboxClient } from './fees.js'
 import { type BuyingIntent, intentDesk, orderLiveAt, PurchaseUnsettled } from './intents.js'
-import { saysRevoked } from './key-standing.js'
+import { saysRevoked, signsOnlyReader } from './key-standing.js'
 import {
   type LateCancellationSeen,
   lateCancellationSeen,
@@ -578,6 +580,11 @@ export interface SandboxAgent {
   /** The mandate the business's root key authorized for the agent. */
   readonly mandate: MandateProof
   readonly mandateHash: Hex
+  /**
+   * Whether the agent's key only signs, so it moves no money and its person's passkey funds each
+   * booking they approve. It throws when the chain couldn't say.
+   */
+  signsOnly(): Promise<boolean>
   /** The authority the agent has left, in dollars, as the lock counts it. */
   left(): Promise<number>
   /**
@@ -1120,9 +1127,16 @@ function booker(m: {
     }
   }
 
-  const dailyLeftUnder = (h: Held) =>
-    dailyLimitOf_(h) === null
-      ? Promise.resolve(null)
+  /**
+   * Whether the key only signs. A person's passkey then funds what it agrees, so the keychain's
+   * limits, which let the key move nothing, say nothing of what can be booked.
+   */
+  const readSignsOnly = signsOnlyReader(client, account, m.agentKey.accessKeyAddress)
+  const signsOnly = (h: Held) => readSignsOnly(h.mandate.message)
+
+  const dailyLeftUnder = async (h: Held) =>
+    dailyLimitOf_(h) === null || (await signsOnly(h))
+      ? null
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
 
   /**
@@ -1144,9 +1158,9 @@ function booker(m: {
    * limit, or null when the mandate sets the key no one-time limit. It never refills, so once a
    * booking spends it nothing more moves with this key.
    */
-  const oneTimeLeftUnder = (h: Held) =>
-    oneTimeLimitOf(h.mandate.message, deployment.token) === null
-      ? Promise.resolve(null)
+  const oneTimeLeftUnder = async (h: Held) =>
+    oneTimeLimitOf(h.mandate.message, deployment.token) === null || (await signsOnly(h))
+      ? null
       : keyLeftToday(client, account, m.agentKey.accessKeyAddress, deployment.token)
   /** What's left of the key's one-time limit once each reserve on its way is counted, or null. */
   async function oneTimeLeftNow(): Promise<bigint | null> {
@@ -1478,6 +1492,7 @@ function booker(m: {
     get mandateHash() {
       return held.hash
     },
+    signsOnly: async () => signsOnly(await current()),
     left: async () => toDollars(await leftNow()),
     limits: async () => mandateLimitsOf((await current()).mandate.message),
     async askToRaise(raise) {
@@ -1527,8 +1542,15 @@ function booker(m: {
     },
 
     async commitments() {
+      const { hash, earlier } = await current()
+      // A booking its person's passkey funded names no agent's key on the lock. It names the mandate
+      // it was agreed under, and each mandate is one agent's alone, so it has to be one this agent
+      // holds or held. The folder's own record can be of an agent that was here before it.
+      const own = new Set([hash, ...earlier].map((x) => x.toLowerCase()))
+      const isOwn = (b: LockedBacking) =>
+        isAddressEqual(b.fundingKey, m.agentKey.accessKeyAddress) ||
+        (isAddressEqual(b.fundingKey, PASSKEY_FUNDING_KEY) && own.has(b.mandateHash.toLowerCase()))
       const stored = onLock(await loadCommitments(m.store), here).commitments
-      const { hash } = await current()
       const read = await Promise.all(
         stored.map(async (c) => {
           const backing = await readBacking(client, lock, c.reference.commitmentId, 'buyer').catch(
@@ -1537,7 +1559,7 @@ function booker(m: {
           return {
             c,
             backing,
-            mine: backing ? isAddressEqual(backing.fundingKey, m.agentKey.accessKeyAddress) : null,
+            mine: backing ? isOwn(backing) : null,
             cancellation: backing ? cancellationStanding(backing, systemClock()) : null,
           }
         }),
@@ -1559,7 +1581,11 @@ function booker(m: {
           madeAt: c.madeAt,
           state: backing === undefined ? 'unread' : (backing?.state ?? 'none'),
           mine,
-          fundedBy: backing ? backing.fundingKey : null,
+          // The passkey's own reserve names no agent, so there's none to point at.
+          fundedBy:
+            backing && !isAddressEqual(backing.fundingKey, PASSKEY_FUNDING_KEY)
+              ? backing.fundingKey
+              : null,
           reported: backing === undefined ? null : (backing?.hasReport ?? false),
           held: backing === undefined ? null : toDollars(backing?.held ?? 0n),
           acceptBy: backing ? backing.acceptBy : null,
