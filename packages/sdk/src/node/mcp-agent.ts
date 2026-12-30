@@ -2940,10 +2940,15 @@ export function mcpAgentOn(host: McpHost) {
       for (const id of asks) await heldTools.follow(id)
       for (const id of threads) await threadTools.keepSeeing(id)
     },
-    /** How many orders, bargains and asks the store keeps unfinished. */
+    /**
+     * How many orders, bargains and asks are unfinished: the ones the store keeps, and the bookings a
+     * call left under way that it holds nothing of yet. Those are read first, so one written meanwhile
+     * may count twice for a moment and never drops out between the two.
+     */
     async open(): Promise<number> {
+      const unkept = heldTools.unkept()
       const { orders, threads, asks } = await openWork(store)
-      return orders.length + threads.length + asks.length
+      return unkept + orders.length + threads.length + asks.length
     },
     /**
      * The tool sets listed now: `buying`, the ones the server started with, the ones the folder
@@ -2980,8 +2985,19 @@ export function mcpAgentOn(host: McpHost) {
      * since the client may run the model's shell anywhere. Every answer the server sends comes from
      * here, so none leaves with facts JSON can't carry.
      */
-    async call(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
+    async call(
+      name: string,
+      args: Record<string, unknown>,
+      /** Given a promise that ends when the call's own work does, answered or not, and never fails. */
+      working?: (ended: Promise<void>) => void,
+    ): Promise<ToolAnswer> {
       const whole = this.wholeAnswer(name, args)
+      working?.(
+        whole.then(
+          () => {},
+          () => {},
+        ),
+      )
       if (!connected) return whole
       // The work goes on past the limit, and the same call made again finds it.
       whole.catch(() => {})

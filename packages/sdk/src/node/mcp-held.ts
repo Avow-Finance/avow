@@ -29,6 +29,8 @@ interface HeldRun extends BuyRun {
   result: HeldBuy | null
   /** Whether it picks up a booking kept from before, whose seller held the price already. */
   picksUp: boolean
+  /** Whether the store holds it, so a restart finds it. */
+  kept: boolean
 }
 
 /** What a tool hears of a booking at a held price: its order, or an answer while there's none. */
@@ -59,6 +61,11 @@ export function heldBookings(o: {
 }) {
   const runs = new Map<string, HeldRun>()
   const starting = new Map<string, Promise<HeldRun | null>>()
+  /**
+   * The runs whose call answered while the store held nothing of them, such as with the seller still
+   * being asked. Until its call answers, a run is that call's own work and isn't here.
+   */
+  const unkept = new Set<HeldRun>()
 
   function start(buy: (see: Seeing) => Promise<HeldBuy>, picksUp = false): HeldRun {
     const stop = new AbortController()
@@ -72,11 +79,16 @@ export function heldBookings(o: {
       orderId: null,
       result: null,
       picksUp,
+      kept: picksUp,
     }
     o.seeing((stopping) => {
       run.done = buy({
         signal: AbortSignal.any([stopping, stop.signal]),
         ...(o.pollEvery ? { pollEvery: o.pollEvery } : {}),
+        onKept: () => {
+          run.kept = true
+          unkept.delete(run)
+        },
         onStep: (step) => {
           if (step.step === 'asked') {
             run.asked = step.asked
@@ -96,6 +108,7 @@ export function heldBookings(o: {
           run.failed = { error }
         },
       )
+      void run.done.then(() => unkept.delete(run))
       return run.done
     })
     return run
@@ -178,6 +191,7 @@ export function heldBookings(o: {
   async function firstAnswer(run: HeldRun): Promise<HeldAnswer | null> {
     // A seller has half a minute to answer, and no answer here can leave the call without one.
     await until(() => !!(run.asked || run.orderId || run.failed || run.result), o.sellerWait)
+    if (!(run.kept || run.failed || run.result)) unkept.add(run)
     return answerOf(run)
   }
 
@@ -199,6 +213,8 @@ export function heldBookings(o: {
     ): Promise<HeldAnswer | null> {
       return firstAnswer(start((see) => mine.orderAtHeldPrice({ ...booking, ...see })))
     },
+    /** How many bookings a call left under way that the store holds nothing of yet. */
+    unkept: () => unkept.size,
     /** Sees a kept request's booking through, unless a run here does. One that failed starts again. */
     async follow(requestId: string): Promise<void> {
       await runOf(requestId)

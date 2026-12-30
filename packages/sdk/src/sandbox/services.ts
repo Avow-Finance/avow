@@ -2987,7 +2987,7 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
               : {}),
           },
           purchase === null ? saidOf(w) : { purchase },
-          signal,
+          signal ? { signal } : {},
         )
         .catch((error: unknown) => {
           throw ended && !(error instanceof AlreadyBought) ? new BargainEnded(error) : error

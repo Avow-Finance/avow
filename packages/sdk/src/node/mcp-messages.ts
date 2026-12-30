@@ -6,6 +6,9 @@ import { MCP_SERVER } from './mcp-version.js'
 
 const PROTOCOL = '2025-06-18'
 
+/** Takes a promise that ends when a tool call's work does, answered or not, and never fails. */
+type Working = (ended: Promise<void>) => void
+
 const written = (message: object) => JSON.stringify({ jsonrpc: '2.0', ...message })
 
 /**
@@ -32,8 +35,15 @@ export function mcpMessages(o: {
   let listedNames: string | null = null
   const namesOf = (tools: readonly { name: string }[]) => tools.map((t) => t.name).join(',')
 
-  /** Gives `send` the answer to one message or one batch as it was received, or nothing for none. */
-  async function handle(text: string, send: (text: string) => void): Promise<void> {
+  /**
+   * Gives `send` the answer to one message or one batch as it was received, or nothing for none.
+   * `working` is given a promise for each tool call, which ends when that call's work does.
+   */
+  async function handle(
+    text: string,
+    send: (text: string) => void,
+    working?: Working,
+  ): Promise<void> {
     if (text.trim() === '') return
     let parsed: unknown
     try {
@@ -42,20 +52,24 @@ export function mcpMessages(o: {
       send(written({ id: null, error: PARSE_ERROR }))
       return
     }
-    if (!Array.isArray(parsed)) return answerMessage(parsed, send)
+    if (!Array.isArray(parsed)) return answerMessage(parsed, send, working)
     // The 2025-03-26 protocol lets a client send several messages as one array, and answers the
     // requests among them the same way. An array of notifications gets no answer, and an empty
     // one is no batch.
     if (parsed.length === 0) return answerMessage(null, send)
     const answers: string[] = []
-    await Promise.all(parsed.map((m) => answerMessage(m, (text) => answers.push(text))))
+    await Promise.all(parsed.map((m) => answerMessage(m, (text) => answers.push(text), working)))
     if (answers.length > 0) send(`[${answers.join(',')}]`)
   }
   /**
    * Gives `emit` the one answer a message gets, or none for a notification. A message that isn't
    * one and a request that fails both get an error, since a client waits on one that hears nothing.
    */
-  async function answerMessage(value: unknown, emit: (text: string) => void): Promise<void> {
+  async function answerMessage(
+    value: unknown,
+    emit: (text: string) => void,
+    working?: Working,
+  ): Promise<void> {
     const message = readMessage(value)
     if (message.kind === 'notification') return
     if (message.kind === 'invalid') {
@@ -69,7 +83,7 @@ export function mcpMessages(o: {
       answered = true
     }
     try {
-      await respond(method, params, reply)
+      await respond(method, params, reply, working)
     } catch (error) {
       const why = error instanceof Error ? error.message : 'an unknown error'
       log(`Answering ${method} failed: ${why}`)
@@ -88,6 +102,7 @@ export function mcpMessages(o: {
     method: string,
     params: Record<string, unknown>,
     reply: (answer: object) => void,
+    working?: Working,
   ): Promise<void> {
     switch (method) {
       case 'initialize': {
@@ -149,7 +164,7 @@ export function mcpMessages(o: {
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : ''
         const args = (params.arguments ?? {}) as Record<string, unknown>
-        const answer = await agent.call(name, args)
+        const answer = await agent.call(name, args, working)
         reply({
           result: {
             content: [{ type: 'text', text: answer.text }],

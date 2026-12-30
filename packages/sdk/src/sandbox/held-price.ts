@@ -109,6 +109,8 @@ export interface HeldPriceDeps {
 /** How a caller follows a booking at a held price, the ask first and then its order. */
 export interface Seeing {
   onStep?: (step: ServiceBuyStep) => void
+  /** Told once the store holds the booking, as its order or its ask, so a restart finds it. */
+  onKept?: () => void
   pollEvery?: number
   signal?: AbortSignal
 }
@@ -215,7 +217,7 @@ export function heldPrices(deps: HeldPriceDeps) {
   async function ask(
     o: HeldAsk,
     intent: BuyingIntent,
-    signal?: AbortSignal,
+    see: Pick<Seeing, 'signal' | 'onKept'> = {},
   ): Promise<AskedChange | null> {
     await o.claim?.check()
     const signsOnly = await deps.signsOnly()
@@ -227,7 +229,7 @@ export function heldPrices(deps: HeldPriceDeps) {
       await letGo(askId)
       throw error
     })
-    if (signsOnly) return askOnOrder(held, o, intent, signal)
+    if (signsOnly) return askOnOrder(held, o, intent, see)
     // One send at a time from a folder, so the same ask made at once finds this one and stops.
     return whileSending(store, async () => {
       // The want can go while the seller answers, and then nobody is asked.
@@ -250,6 +252,7 @@ export function heldPrices(deps: HeldPriceDeps) {
       )
       const requestId = waits.request.id
       await keepHeld({ held, o, requestId, purchaseId })
+      see.onKept?.()
       await deps.intents.waitsOn(commitmentId, requestId)
       await o.claim?.asked(requestId)
       return deps.sameItem.explained(waits)
@@ -270,7 +273,7 @@ export function heldPrices(deps: HeldPriceDeps) {
     held: NonNullable<Awaited<ReturnType<typeof hold>>>,
     o: HeldAsk,
     intent: BuyingIntent,
-    signal: AbortSignal | undefined,
+    { signal, onKept }: Pick<Seeing, 'signal' | 'onKept'>,
   ): Promise<AskedChange | null> {
     const { commitmentId, salt } = held.booking
     const stop = new AbortController()
@@ -285,6 +288,7 @@ export function heldPrices(deps: HeldPriceDeps) {
         ...(o.chosen === undefined ? {} : { chosen: o.chosen }),
         ...(o.claim ? { claim: o.claim } : {}),
         onStep: (step) => {
+          if (step.step === 'ordered') onKept?.()
           if (step.step !== 'asked') return
           asked = step.asked
           stop.abort()
@@ -332,7 +336,7 @@ export function heldPrices(deps: HeldPriceDeps) {
 
   /** Asks as `ask` does and books it once they approve, or answers `no_hold`. */
   async function book(o: HeldAsk, intent: BuyingIntent, see: Seeing = {}): Promise<HeldBuy> {
-    const asked = await ask(o, intent, see.signal)
+    const asked = await ask(o, intent, see)
     return asked ? carryOn(asked.request.id, see) : { kind: 'no_hold' }
   }
 
