@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { approvalLink, type ConnectOptions } from '../sandbox/connect.js'
 import type { KeyStanding } from '../sandbox/key-standing.js'
 import { type AgentItem, memoryStore, write } from '../sandbox/store.js'
-import { enrolledBusiness } from '../test/sandbox-business.js'
+import { enrolledBusiness, TOKEN } from '../test/sandbox-business.js'
 import { mcpConnection } from './mcp-connection.js'
 
 const BUSINESS = 'sandbox-9df2eec2a472a1819d20fba1f8a6f70a232f6447'
@@ -37,8 +37,11 @@ function fakeConnect(failure?: Error) {
     if (!o.businessId) o.onEvent?.({ type: 'bound', businessId: BUSINESS })
     o.onEvent?.({ type: 'approved', agentId: 'agt_research' })
     return {
+      business: { token: TOKEN },
       mandate: {
         message: {
+          actions: ['reserve', 'cancel'],
+          paymentLimits: [],
           businessId: o.businessId ?? BUSINESS,
           agentId: 'agt_research',
           expiry: 1_900_000_000n,

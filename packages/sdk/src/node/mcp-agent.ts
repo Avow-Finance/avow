@@ -59,6 +59,7 @@ import { heldBooking, heldRequests, personOffset } from '../sandbox/held-booking
 import { type HeldMoney, isOver } from '../sandbox/held-money.js'
 import { AlreadyBought, type BuyingIntent } from '../sandbox/intents.js'
 import { REVOKED_KEY_LEAD } from '../sandbox/key-standing.js'
+import { AgentOnlySells, onlySells } from '../sandbox/only-sells.js'
 import { openWork } from '../sandbox/open-work.js'
 import type { OrderClaim } from '../sandbox/order-claim.js'
 import {
@@ -81,7 +82,7 @@ import {
   sandboxServices,
 } from '../sandbox/services.js'
 import { checkShared, isPayee, sharedJson, sharedSentences } from '../sandbox/shared.js'
-import { loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
+import { type AgentItem, loadAgentItem, type SandboxSupplier } from '../sandbox/store.js'
 import { sandboxSupplierNames } from '../sandbox/supplier-profile.js'
 import { toDollars } from '../sandbox/terms.js'
 import { sandboxTestBusinesses, sandboxTestSellers } from '../sandbox/test-sellers.js'
@@ -93,6 +94,7 @@ import { listed } from '../sandbox/words.js'
 import { setAcceptAt } from './accept-at.js'
 import { unnamedAgentIn } from './agent-name.js'
 import { askedRequests, keepAsked } from './asked-requests.js'
+import type { McpToolName } from './availability.js'
 import { bookedHeadFacts, bookedHeadLines, commitmentHead, unheardWords } from './booked-report.js'
 import { namesConstraints, orderNamesConstraints } from './booking-input.js'
 import { bookingTools } from './booking-tools.js'
@@ -189,6 +191,7 @@ import {
   threadReceipt,
   unfinishedFor,
 } from './services.js'
+import { sellingProposal } from './setup-input.js'
 import { SLICE_TOOLS, type SliceTool } from './slice-tool-defs.js'
 import { threadFacts, threadMoves, threadStanding } from './thread-facts.js'
 import { sellerThreadLines, sellThreadTool, threadMoveTools } from './thread-tools.js'
@@ -431,6 +434,26 @@ function supplierRequired(suppliers: { id: string; name: string | null }[]): Too
 
 const when = (seconds: number) => new Date(seconds * 1000).toISOString()
 
+/** What an agent that only sells does next, once it's connected. */
+const SELLS_ON =
+  "It can't buy anything. Publish what it sells with publish_offer, then call sell to answer orders."
+
+/** The tools that only ever buy, change what may be bought or hand out authority to buy. */
+const BUYING_ONLY: ReadonlySet<string> = new Set<McpToolName>([
+  'want',
+  'check',
+  'order',
+  'book',
+  'confirm_booking',
+  'negotiate',
+  'search_offers',
+  'request_change',
+  'top_up',
+  'delegate',
+  'post_tender',
+  'order_award',
+])
+
 /**
  * What the model hears about the agent's connection. `asked` is the business a connect call named,
  * so a folder already connected elsewhere says so.
@@ -501,7 +524,9 @@ function connectionAnswer(
       return answer(
         asked !== undefined && asked !== c.businessId
           ? `This folder's agent is already connected to ${c.businessId} as ${c.agentId}. Connect another agent for ${asked}, ${words.anotherAgent}.`
-          : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. ${carryOn(demoGpu)}`,
+          : c.onlySells
+            ? `Connected to ${c.businessId} as ${c.agentId}, to sell for it until ${when(c.expiry)} unless the business stops it first. ${SELLS_ON}`
+            : `Connected to ${c.businessId} as ${c.agentId}, under a mandate that runs until ${when(c.expiry)} unless the business revokes it first. ${carryOn(demoGpu)}`,
       )
     case 'revoked':
       return refusedAnswer(answer(REVOKED_KEY_LEAD, true), 'agent.revoked')
@@ -633,14 +658,23 @@ export function mcpAgentOn(host: McpHost) {
     const before = (await connection.state()).at
     noteStanding(before)
     const fresh = before === 'none'
+    // An agent that only sells proposes what it sells and nothing to buy, so it connects to sell.
+    const selling = args.seller == null ? undefined : sellingProposal(args.seller)
+    if (selling && args.try === true) {
+      throw new RangeError(
+        "Give seller or set try, not both. try proposes Avow's trial, which buys",
+      )
+    }
+    const sell = args.sell === true || selling !== undefined
     const c = await connection.start({
       businessId: business,
       label,
-      sell: args.sell === true,
+      sell,
       trial: args.try === true,
+      ...(selling ? { selling } : {}),
     })
     // An agent that connects to sell gets the selling tools listed, as if it had asked for them.
-    if (args.sell === true) await keepToolSets(store, ['selling'])
+    if (sell) await keepToolSets(store, ['selling'])
     const opened =
       fresh &&
       c.at === 'waiting' &&
@@ -728,7 +762,33 @@ export function mcpAgentOn(host: McpHost) {
 
   const screen = options.screen ?? (() => null)
 
+  /**
+   * What an agent that only sells may do. Its folder's record says it, so nothing is read from the
+   * chain and no buying limit is told, since it has none to use.
+   */
+  function sellingAuthority({ mandate: { message: m }, mandateHash }: AgentItem): ToolAnswer {
+    return {
+      text: [
+        `This agent only sells for ${m.businessId}, until ${when(Number(m.expiry))} unless the business stops it first.`,
+        "It can't buy, and its key can't pay for anything.",
+        `What it may sell is its seller's mandate, which its own SDK holds it to. ${SELLER_MANDATE_HELD_BY}`,
+        'To buy, your person connects a second agent under a name of its own.',
+      ].join(' '),
+      structured: {
+        onlySells: true,
+        businessId: m.businessId,
+        agentId: m.agentId,
+        expiry: Number(m.expiry),
+        mandateHash,
+        screen: screen(),
+      },
+      isError: false,
+    }
+  }
+
   async function authority(): Promise<ToolAnswer> {
+    const item = await loadAgentItem(store)
+    if (item && onlySells(item)) return sellingAuthority(item)
     return authorityAnswer(await open('authority'))
   }
 
@@ -2846,6 +2906,8 @@ export function mcpAgentOn(host: McpHost) {
    */
   async function withAuthority(told: ToolAnswer): Promise<ToolAnswer> {
     if (told.isError || told.structured.at !== 'connected') return told
+    // The answer already says an agent that only sells can't buy, and it has no limits to add.
+    if (told.structured.onlySells === true) return told
     try {
       const now = await authorityAnswer(await open(null))
       return {
@@ -3039,6 +3101,10 @@ export function mcpAgentOn(host: McpHost) {
     async answerHere(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
       try {
         if (!has(name)) return unknownTool(name)
+        if (BUYING_ONLY.has(name)) {
+          const item = await loadAgentItem(store)
+          if (item && onlySells(item)) throw new AgentOnlySells()
+        }
         if (name === 'connect') return await connect(args)
         if (name === ('enable_tools' satisfies ToolSetTool)) return await enableTools(args)
         if (isSetupTool(name)) {

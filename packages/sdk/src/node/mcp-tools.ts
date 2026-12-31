@@ -201,6 +201,11 @@ export const MCP_TOOLS = [
           description:
             "Also ask to quote and accept jobs and service orders for the business, with a signing key of its own. Where Avow holds seller's mandates, as testnet does, it sells nothing until the administrator signs one for that key and is held to it from then on. Where Avow holds none, its signing key is its only limit. Leave it out to only buy.",
         },
+        seller: {
+          type: 'object',
+          description:
+            "Only for an agent that sells and never buys: what your person told you it may sell. terms are a seller's mandate's terms without signingKey, which this agent makes, with amounts as decimal strings of micros and times as decimal strings of seconds, and reason is one line of your own for the whole of it. The page then shows selling alone and gives this agent nothing to spend. Some Avow deployments don't take this yet, and their page shows buying limits too. Every term is your person's, so ask your person for the ones they left out.",
+        },
         try: {
           type: 'boolean',
           description: `Set it when your person only wants to try Avow and gave you no limits. The request then carries Avow's trial proposal, which the SDK builds and words itself, asking for ${TRIAL_SENTENCE}. It's labelled as Avow's trial proposal, never as your words, and your person sets the limits that land when they approve. Leave it out to propose nothing.`,

@@ -469,6 +469,11 @@ describe('what can still be cancelled free, held and left', () => {
     expect(answer([], { allowance: { at: 'unread' } }).answers.heldAndLeft).toContain(
       "I don't know how much more it can reserve.",
     )
+    const sells = answer([], { allowance: { at: 'only_sells' } })
+    expect(sells.answers.heldAndLeft).toContain(
+      "It only sells, so it can't buy or reserve anything.",
+    )
+    expect(sells.structured).toMatchObject({ allowance: { at: 'only_sells' } })
     expect(answer([], { allowance: { at: 'stopped' } }).answers.heldAndLeft).toContain(
       'It was stopped, so it can reserve nothing more.',
     )

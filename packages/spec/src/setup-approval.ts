@@ -104,7 +104,11 @@ export interface SetupApproval {
   basis: Hex
   /** `setupApprovedHash` of the limits the person approved. */
   approved: Hex
-  /** The hash of the buyer's mandate under the lock, or the zero hash when none was approved. */
+  /**
+   * The hash under the lock of the mandate the agent's key goes on with: the buyer's one approved, or
+   * `sellerOnlyMandate`'s when only selling was. It's never the zero hash, since every agent enrolls
+   * under a mandate.
+   */
   buyerMandate: Hex
   /** The hash of the seller's mandate under the lock, or the zero hash when none was approved. */
   sellerMandate: Hex
@@ -395,8 +399,8 @@ export function setupApprovalProblem(
   if (a.legalName !== approved.business.legalName || a.country !== approved.business.country) {
     return no("It names another business's name or country than the one approved")
   }
-  if ((a.buyerMandate === zeroHash) !== (approved.buyer === null)) {
-    return no("It names a buyer's mandate exactly when one is approved")
+  if (a.buyerMandate === zeroHash) {
+    return no("It names the mandate the agent's key goes on with")
   }
   if ((a.sellerMandate === zeroHash) !== (approved.seller === null)) {
     return no("It names a seller's mandate exactly when one is approved")

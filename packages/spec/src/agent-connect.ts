@@ -50,6 +50,8 @@ export interface AgentRequest {
   label: string
   signingKey?: Address
   proposal?: AgentProposal
+  /** The signing key's proof, from an agent that asks to sell alone. */
+  signingKeyProof?: Hex
 }
 
 /**
@@ -162,7 +164,20 @@ const agentRequestShape = {
   label: agentLabelJson,
   signingKey: address.optional(),
   proposal: agentProposalJson.optional(),
+  /**
+   * The signing key's signature over `setupSigningKeyDigest`, which proves the agent holds that key.
+   * An agent that proposes to sell and to buy nothing sends it, and only to a deployment that says
+   * `sellerOnly` in its setup choices, since one from before the field refuses a request with it.
+   */
+  signingKeyProof: hexBytes.optional(),
 }
+
+/**
+ * Whether a request asks to sell alone: it proposes a seller's mandate and no buyer's. Its agent then
+ * enrolls under `sellerOnlyMandate`, and one approval signs its seller's mandate too.
+ */
+export const asksToSellAlone = (r: { proposal?: AgentProposal | null | undefined }): boolean =>
+  r.proposal != null && r.proposal.buyer === null && r.proposal.seller !== null
 
 /** Whether a proposed seller's mandate binds exactly the signing key the request names. */
 const proposalBindsSigningKey = (r: {
@@ -172,21 +187,32 @@ const proposalBindsSigningKey = (r: {
   !r.proposal?.seller ||
   (r.signingKey !== undefined && isAddressEqual(r.proposal.seller.signingKey, r.signingKey))
 
+/** Whether a proof of the signing key comes only with the key it proves. */
+const proofHasKey = (r: { signingKey?: Address | undefined; signingKeyProof?: Hex | undefined }) =>
+  r.signingKeyProof === undefined || r.signingKey !== undefined
+
+const PROOF_RULE = 'a proof of the signing key comes with the signing key'
 const SIGNING_KEY_RULE = "a proposed seller's mandate binds the signing key the request names"
 
 export const agentRequestJson = z
   .strictObject(agentRequestShape)
   .refine(proposalBindsSigningKey, SIGNING_KEY_RULE)
+  .refine(proofHasKey, PROOF_RULE)
 
 /** A request as the agent sent it, leaving out each optional field it didn't send. */
 function requestOf<
-  T extends { signingKey?: Address | undefined; proposal?: AgentProposal | undefined },
+  T extends {
+    signingKey?: Address | undefined
+    proposal?: AgentProposal | undefined
+    signingKeyProof?: Hex | undefined
+  },
 >(data: T) {
-  const { signingKey, proposal, ...rest } = data
+  const { signingKey, proposal, signingKeyProof, ...rest } = data
   return {
     ...rest,
     ...(signingKey ? { signingKey } : {}),
     ...(proposal ? { proposal } : {}),
+    ...(signingKeyProof ? { signingKeyProof } : {}),
   }
 }
 
@@ -203,6 +229,7 @@ const { businessId: _asked, ...openAgentRequestShape } = agentRequestShape
 export const openAgentRequestJson = z
   .strictObject(openAgentRequestShape)
   .refine(proposalBindsSigningKey, SIGNING_KEY_RULE)
+  .refine(proofHasKey, PROOF_RULE)
 
 export function parseOpenAgentRequest(json: unknown): OpenAgentRequest | null {
   const parsed = openAgentRequestJson.safeParse(json)

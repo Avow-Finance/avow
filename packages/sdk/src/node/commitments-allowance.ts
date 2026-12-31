@@ -5,6 +5,8 @@ import type { Counted, SandboxAgent } from '../sandbox/agent.js'
 export type Allowance =
   /** The business revoked the agent's key, for good. */
   | { at: 'stopped' }
+  /** It was connected to sell and to buy nothing. */
+  | { at: 'only_sells' }
   | { at: 'ended'; until: bigint }
   /** The mandate, the lock, the keychain or Avow's count couldn't be read. */
   | { at: 'unread' }
@@ -36,10 +38,11 @@ type OpenAllowance = Extract<Allowance, { at: 'open' }>
 /** Reads what the agent can still reserve. A read that fails answers `unread`, never a figure. */
 export async function readAllowance(
   agent: SandboxAgent,
-  stopped: boolean,
+  /** Why it can reserve nothing, where the caller knows already, so nothing is read for it. */
+  known: 'stopped' | 'only_sells' | null,
   now: bigint,
 ): Promise<Allowance> {
-  if (stopped) return { at: 'stopped' }
+  if (known) return { at: known }
   try {
     if ((await agent.limitsProblem()) !== null) return { at: 'unread' }
     const { until } = await agent.limits()
@@ -112,6 +115,7 @@ function asksFacts({ approvalRule: rule, approvalAbovePrice: price }: AsksPerson
 export function allowanceFacts(a: Allowance) {
   switch (a.at) {
     case 'stopped':
+    case 'only_sells':
     case 'unread':
       return { at: a.at }
     case 'ended':

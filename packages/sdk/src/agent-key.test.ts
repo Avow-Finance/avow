@@ -1,7 +1,8 @@
 import { type AvowDomain, dollars, type Mandate, mandateHash } from '@avow-finance/spec'
-import { type Address, keccak256, stringToHex, toFunctionSelector } from 'viem'
+import { type Address, decodeFunctionData, keccak256, stringToHex, toFunctionSelector } from 'viem'
+import { Abis } from 'viem/tempo'
 import { describe, expect, it } from 'vitest'
-import { agentKeyTerms } from './agent-key.js'
+import { agentKeyTerms, authorizeKeyCall } from './agent-key.js'
 
 const LOCK: Address = '0x00000000000000000000000000000000000010c4'
 const TOKEN: Address = '0x20c0000000000000000000000000000000000001'
@@ -50,11 +51,23 @@ describe('agentKeyTerms', () => {
     ])
   })
 
-  it("allows no calls at all when the mandate doesn't permit reserves", () => {
+  it("allows no calls and nothing to spend when the mandate doesn't permit reserves", () => {
     const noReserve = { ...mandate, actions: ['cancel', 'start'] as const }
-    expect(
-      agentKeyTerms(noReserve, DOMAIN, { lock: LOCK, lockSelectors: [RESERVE] }).scopes,
-    ).toEqual([])
+    const terms = agentKeyTerms(noReserve, DOMAIN, { lock: LOCK, lockSelectors: [RESERVE] })
+    expect(terms.scopes).toEqual([])
+    expect(terms.limits).toEqual([])
+    // An empty list means nothing to spend only where the keychain is told to enforce it.
+    const { data } = authorizeKeyCall(
+      { accessKeyAddress: mandate.agentKey, keyType: 'secp256k1' },
+      terms,
+    )
+    const { args } = decodeFunctionData({ abi: Abis.accountKeychain, data })
+    expect(args?.[2]).toMatchObject({
+      enforceLimits: true,
+      limits: [],
+      allowAnyCalls: false,
+      allowedCalls: [],
+    })
   })
 
   it('binds a different witness on another chain or lock', () => {

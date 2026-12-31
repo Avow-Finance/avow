@@ -8,6 +8,7 @@ import {
   agentPageKeyOf,
   approvalHash,
   approvalKeyOf,
+  asksToSellAlone,
   pairingCode,
   parseAgentRequest,
   parseAgentRequestStatus,
@@ -17,6 +18,7 @@ import {
 } from './agent-connect.js'
 import { API_PATH_PATTERN } from './api-request.js'
 import { SANDBOX_PATHS } from './sandbox.js'
+import type { AgentProposal } from './setup-proposal.js'
 
 const KEY = '0x00000000000000000000000000000000000000AA'
 
@@ -46,6 +48,25 @@ describe('an agent request', () => {
     expect(
       parseAgentRequest({ businessId: 'sandbox-ab', label: 'Seller', signingKey: KEY })?.signingKey,
     ).toBe(KEY.toLowerCase())
+  })
+
+  it("carries a signing key's proof only with the key it proves", () => {
+    const ask = { businessId: 'sandbox-ab', label: 'Seller' }
+    const signingKeyProof = `0x${'11'.repeat(65)}`
+    const read = parseAgentRequest({ ...ask, signingKey: KEY, signingKeyProof })
+    expect(read?.signingKeyProof).toBe(signingKeyProof)
+    expect(parseAgentRequest({ ...ask, signingKeyProof })).toBeNull()
+    expect(parseOpenAgentRequest({ label: 'Seller', signingKeyProof })).toBeNull()
+  })
+
+  it('asks to sell alone when it proposes selling and no buying, and never otherwise', () => {
+    const at = (buyer: unknown, seller: unknown) =>
+      asksToSellAlone({ proposal: { buyer, seller } as unknown as AgentProposal })
+    expect(at(null, {})).toBe(true)
+    expect(at({}, {})).toBe(false)
+    expect(at({}, null)).toBe(false)
+    expect(asksToSellAlone({})).toBe(false)
+    expect(asksToSellAlone({ proposal: null })).toBe(false)
   })
 
   it('refuses a new label with a hidden or direction-changing character, or a double quote', () => {

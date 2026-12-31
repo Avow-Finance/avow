@@ -120,7 +120,11 @@ export function commitmentsTool(o: {
           (r) => r.due,
           () => null,
         ),
-        readAllowance(agent, c.at === 'revoked', now),
+        readAllowance(
+          agent,
+          c.at === 'revoked' ? 'stopped' : c.onlySells ? 'only_sells' : null,
+          now,
+        ),
         namerFrom(() =>
           sandboxTestBusinesses({
             suppliers: agent.suppliers,

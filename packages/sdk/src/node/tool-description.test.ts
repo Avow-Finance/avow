@@ -194,6 +194,7 @@ describe('the texts a model reads on a first run', () => {
       'want: ask your person which, then give the business ID they chose here and in asked_in_words.',
       "set_up_avow: ask your person for the ones they haven't told you.",
       'set_up_avow: take every limit from your person or the task, never a guess.',
+      'connect: ask your person for the ones they left out.',
       'test_sellers: ask your person with request_change to name it.',
     ]
     // These ask Avow, or say what the person may ask the agent, so none is a question to them.

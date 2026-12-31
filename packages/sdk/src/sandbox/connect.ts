@@ -8,6 +8,7 @@ import {
   agentPageHash,
   agentProposalJson,
   approvalHash,
+  asksToSellAlone,
   canonicalJson,
   type Enrollment,
   heldAgentLabelJson,
@@ -17,6 +18,7 @@ import {
   parseOpenAgentRequestStatus,
   type RequestKey,
   SANDBOX_PATHS,
+  setupSigningKeyDigest,
   signingHash,
   toWire,
 } from '@avow-finance/spec'
@@ -32,6 +34,7 @@ import { platformStore } from './agent.js'
 import { loadSandboxDeployment, processFetch, trustedFactoryAddresses } from './deployment.js'
 import { AgentKeyRevoked, folderKeyStanding } from './key-standing.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
+import { takesSellingAlone } from './setup-choices.js'
 import {
   type AgentItem,
   loadAgentItem,
@@ -259,6 +262,7 @@ export async function waitToBeBound(o: {
   label: string
   signingKey: Address | undefined
   proposal?: AgentProposal | undefined
+  signingKeyProof?: Hex | undefined
   send: typeof fetch
   onEvent: ConnectOptions['onEvent']
   pollEvery: number | undefined
@@ -278,6 +282,7 @@ export async function waitToBeBound(o: {
         label: o.label,
         ...(o.signingKey ? { signingKey: o.signingKey } : {}),
         ...(o.proposal ? { proposal: o.proposal } : {}),
+        ...(o.signingKeyProof ? { signingKeyProof: o.signingKeyProof } : {}),
       },
       read: (json) => {
         const read = parseOpenAgentRequestStatus(json)
@@ -383,6 +388,21 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
       )
     }
   }
+  // Avow keeps the mandate signed beside this connection for the signing key, so the key proves the
+  // agent holds it. A deployment that takes no agent that only sells asks for no proof and refuses a
+  // request with one, so it's sent the request without.
+  const signingKeyProof =
+    signingHex && asksToSellAlone({ proposal }) && (await takesSellingAlone(deployment, send))
+      ? await privateKeyToAccount(signingHex).sign({
+          hash: setupSigningKeyDigest(
+            {
+              agentKey: privateKeyToAccount(keyHex).address,
+              signingKey: privateKeyToAccount(signingHex).address,
+            },
+            { chainId: deployment.chainId, verifyingContract: deployment.factory },
+          ),
+        })
+      : undefined
   const remember = (businessId: string | null) =>
     write(store, 'request', {
       agentKey: keyHex,
@@ -412,6 +432,7 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
       label,
       signingKey: signing?.address,
       proposal,
+      signingKeyProof,
       send,
       onEvent: o.onEvent,
       pollEvery: o.pollEvery,
@@ -429,6 +450,7 @@ export async function connectToBusiness(o: ConnectOptions): Promise<AgentItem> {
     businessId,
     label,
     proposal,
+    signingKeyProof,
     supplier: 'agent_completes',
     send,
     onEvent: o.onEvent,
@@ -454,6 +476,8 @@ export async function pickUpAuthority(o: {
   label: string
   /** What the agent proposes, carried in every ask so the card shows it, or none. */
   proposal?: AgentProposal | undefined
+  /** The signing key's proof, from an agent that asks to sell alone. */
+  signingKeyProof?: Hex | undefined
   supplier: 'agent_completes' | 'avow_registered'
   send: typeof fetch
   onEvent: ConnectOptions['onEvent']
@@ -489,6 +513,7 @@ export async function pickUpAuthority(o: {
         label,
         ...(signing ? { signingKey: signing.address } : {}),
         ...(o.proposal ? { proposal: o.proposal } : {}),
+        ...(o.signingKeyProof ? { signingKeyProof: o.signingKeyProof } : {}),
       },
       read: (json) => {
         const read = parseAgentRequestStatus(json)

@@ -65,6 +65,7 @@ import { roundedUpLimit, roundedUpWithin } from './rounded-limit.js'
 import type { SandboxServices, ServiceBuyOutcome } from './services.js'
 import { SANDBOX_SCREEN_URL } from './session.js'
 import {
+  type BuyingSetupProposal,
   cancelSetup,
   prepareSetupKey,
   readSetupBooking,
@@ -72,7 +73,6 @@ import {
   readSetupChoices,
   readSetupStanding,
   type SetupCallOptions,
-  type SetupProposal,
   SetupProposalRefused,
   type SetupStanding,
   savedSetup,
@@ -176,7 +176,7 @@ export type WantSetupChoice =
     } & (
       | {
           /** A budget rides only beside a booking, as `budget` on the proposal when one is offered. */
-          proposal: SetupProposal & { booking: SetupBooking }
+          proposal: BuyingSetupProposal & { booking: SetupBooking }
           /** The booking's order, which the agent sends once the setup is active. */
           booked: BookedWant
           /**
@@ -188,7 +188,7 @@ export type WantSetupChoice =
           picked: WantPicked | null
         }
       | {
-          proposal: SetupProposal & {
+          proposal: BuyingSetupProposal & {
             booking?: undefined
             budget?: undefined
             alternatives?: undefined

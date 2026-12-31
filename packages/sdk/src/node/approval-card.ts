@@ -122,7 +122,7 @@ function render(c) {
   } else if (c.at === 'connected') {
     root.append(
       el('p', 'title', 'Connected'),
-      el('p', 'text', 'It can commit for ' + c.businessId + ' within the limits your administrator set, until ' + day(c.expiry) + '.'),
+      el('p', 'text', (c.onlySells ? 'It can sell for ' + c.businessId + ', and can\\'t buy anything, until ' : 'It can commit for ' + c.businessId + ' within the limits your administrator set, until ') + day(c.expiry) + '.'),
       stateLine('done', 'Approved'),
     );
   } else if (c.at === 'failed') {

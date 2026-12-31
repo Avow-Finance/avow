@@ -131,6 +131,7 @@ import {
   systemClock,
 } from './mailbox-context.js'
 import { type MandateLimits, mandateLimitsOf } from './mandate-limits.js'
+import { AgentOnlySells, onlySells } from './only-sells.js'
 import type { OrderClaim, TakenAs } from './order-claim.js'
 import {
   acceptableOffers,
@@ -1726,12 +1727,20 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
   const unfinished = async () => (await kept()).buying
 
   /**
+   * The key that alone reads this agent's orders and threads, or null for one that may be on either
+   * side of them. An agent that only sells is on one side, and Avow refuses these reads its own key.
+   */
+  const readsAsSeller = () => (onlySells(context.item) ? context.needSupplier().asSupplier : null)
+
+  /**
    * Reads an order with the agent's key, or for a seller with its signing key. With a cursor,
    * Avow holds the read until the order differs from the one the cursor last saw.
    */
   const read = (orderId: string, cursor?: ReadCursor, signal?: AbortSignal) => {
     const path = SANDBOX_PATHS.serviceOrder(orderId)
     const waits = { ...(cursor ? { cursor } : {}), ...(signal ? { signal } : {}) }
+    const seller = readsAsSeller()
+    if (seller) return carried(seller({ domain, path, body: {}, read: orderReader, ...waits }))
     return carried(
       asAgent({ domain, path, body: {}, read: orderReader, ...waits }).catch((error: unknown) => {
         const unknown = error instanceof AvowApiError && error.status === 404
@@ -1851,15 +1860,16 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
     // side from the lock a read is signed under. Under any lock but the buyer's it reads only a
     // seller's signing key, so it answers an agent key there as a signer it doesn't know, and it
     // answers a thread it doesn't hold as an order it doesn't know. Every other refusal stands.
-    const order = await asAgent({ domain, path, body: {}, read, ...waits }).catch(
-      (error: unknown) => {
+    const eitherSide = () =>
+      asAgent({ domain, path, body: {}, read, ...waits }).catch((error: unknown) => {
         const notBuyer =
           error instanceof AvowApiError &&
           (error.status === 404 || error.reason === 'request.signer_unknown')
         if (!notBuyer || !sells) throw error
         return context.needSupplier().asSupplier({ domain, path, body: {}, read, ...waits })
-      },
-    )
+      })
+    const order = await (readsAsSeller()?.({ domain, path, body: {}, read, ...waits }) ??
+      eitherSide())
     const threadDomain = { chainId: order.buyer.chainId, verifyingContract: order.buyer.lock }
     return { order, problem: threadProblem(order.thread, threadDomain) }
   }
@@ -2816,8 +2826,11 @@ export async function sandboxServices(o: MailboxOptions = {}): Promise<SandboxSe
       ? { ok: true as const, value: order }
       : { ok: false as const, reason: 'message.invalid' as const }
   }
-  const buyerAgent = () =>
-    (buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send }))
+  const buyerAgent = async () => {
+    if (onlySells(context.item)) throw new AgentOnlySells()
+    buyerChecks ??= sandboxAgent({ store, deployment, session: null, fetch: context.send })
+    return buyerChecks
+  }
   const checkBuyer = async (o: Parameters<SandboxAgent['checkOrder']>[0]) =>
     (await buyerAgent()).checkOrder(o)
 

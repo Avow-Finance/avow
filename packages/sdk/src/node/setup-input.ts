@@ -17,12 +17,12 @@ import {
 } from '@avow-finance/spec'
 import { zeroAddress } from 'viem'
 import type { SetupProposal } from '../sandbox/setup-request.js'
-import { TRIAL_SENTENCE } from '../sandbox/trial.js'
+import { type ConnectProposal, TRIAL_SENTENCE } from '../sandbox/trial.js'
 
 /**
  * A setup's proposal as a model or a person writes it, for the MCP server's `set_up_avow` and the
- * command's `set-up --proposal`. A buyer's mandate is required for now, and a seller's may come
- * beside it. Amounts are dollars and the end date is a day, and every reason is
+ * command's `set-up --proposal`. A buyer's mandate is required, with a seller's
+ * beside it when the task sells too, except where the deployment takes an agent that only sells. Amounts are dollars and the end date is a day, and every reason is
  * the agent's own line for the limit beside it. Nothing here chooses a limit: each one left out is
  * named, and nothing is asked. The one exception is `try`, which the MCP server answers with Avow's
  * trial proposal in place of a buyer's mandate, with reasons the SDK writes and labels as Avow's.
@@ -49,12 +49,12 @@ export const SETUP_INPUT_SHAPE = {
     },
     buyer: {
       type: 'object',
-      description: `The buyer's mandate to propose, which a setup needs for now: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books a GPU through Avow's GPU adapter alone, such as Avow's demo GPU supplier, compute-job runs jobs, and service orders services, which is what every test seller sells, H100 hours among them; left out, your person chooses them on the setup page), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. askAbove, in dollars with its own reason, is the price above which a booking waits for your person's approval, given only when they told you one. Where this Avow deployment suggests figures, leave out every limit your person didn't give, or the whole of buyer when they gave none. The setup then starts from Avow's figures, labelled as Avow's and never as your words, and your person changes them before they approve. Elsewhere the answer names each limit it still needs. Leave it out when you set try`,
+      description: `The buyer's mandate to propose, for an agent that buys: suppliers (a list of at least one business id; for a test service, a test seller's businessId from test_sellers or npx avow-sandbox test-sellers), optional categories it commits to (any of ${SETUP_CATEGORIES.join(', ')}, each once in that order; compute books a GPU through Avow's GPU adapter alone, such as Avow's demo GPU supplier, compute-job runs jobs, and service orders services, which is what every test seller sells, H100 hours among them; left out, your person chooses them on the setup page), perCommitment and atOnce in dollars, an optional inPeriod in dollars over periodDays, ends as YYYY-MM-DD, and reasons with one line of your own for each of suppliers, categories when you give them, perCommitment, atOnce, inPeriod when you give it, and ends. askAbove, in dollars with its own reason, is the price above which a booking waits for your person's approval, given only when they told you one. Where this Avow deployment suggests figures, leave out every limit your person didn't give, or the whole of buyer when they gave none. The setup then starts from Avow's figures, labelled as Avow's and never as your words, and your person changes them before they approve. Elsewhere the answer names each limit it still needs. Leave it out when you set try`,
     },
     seller: {
       type: 'object',
       description:
-        "The seller's mandate to propose beside the buyer's, when the task sells: terms exactly as a seller's mandate's terms without signingKey, which this agent makes, with amounts as decimal strings of micros and times as decimal strings of seconds, and reason, one line of your own for the whole of it",
+        "The seller's mandate to propose, when the task sells, beside the buyer's, or alone for an agent that only sells, which some Avow deployments don't take yet: terms exactly as a seller's mandate's terms without signingKey, which this agent makes, with amounts as decimal strings of micros and times as decimal strings of seconds, and reason, one line of your own for the whole of it",
     },
     try: {
       type: 'boolean',
@@ -246,6 +246,15 @@ function buyerOf(raw: Record<string, unknown>, suggestion?: SuggestionContext): 
   return { buyer, reasons: suggestedReasons(buyer, own) }
 }
 
+/**
+ * What an agent that only sells proposes when it connects, from the tool's `seller`, read exactly as
+ * a setup's seller is.
+ */
+export function sellingProposal(raw: unknown): ConnectProposal {
+  const { seller, reason } = sellerOf(record(raw, 'seller'))
+  return { buyer: null, seller, reasons: { buyer: null, seller: { terms: reason } } }
+}
+
 function sellerOf(raw: Record<string, unknown>) {
   const terms = record(raw.terms, 'seller.terms')
   if ('signingKey' in terms) {
@@ -267,11 +276,14 @@ function sellerOf(raw: Record<string, unknown>) {
  * can't be read. Avow checks the proposal again in full when it takes it. Given `trial`, the
  * buyer's part of Avow's trial proposal, a call that sets `try` proposes it in place of a buyer.
  * Given `suggestion`, what the deployment suggests, a call may leave out any limit or all of them.
+ * With `sellerOnly`, where the deployment takes an agent that only sells, a call that gives a seller
+ * and no buyer proposes selling alone, and nothing is suggested in the buyer's place.
  */
 export function readSetupInput(
   args: Record<string, unknown>,
   trial?: ReasonedBuyer,
   suggestion?: SuggestionContext,
+  sellerOnly = false,
 ): SetupProposal {
   knownOnly(args, Object.keys(SETUP_INPUT_SHAPE.properties))
   const business = readDraftBusiness(args.businessName, args.country)
@@ -294,7 +306,16 @@ export function readSetupInput(
     }
     if (!trial) throw new RangeError('try is for the set_up_avow tool, which builds the trial')
   }
-  // Avow takes a setup only with a buyer's mandate for now, so one without is refused here first.
+  if (sellerOnly && args.buyer == null && args.seller != null && args.try !== true) {
+    const { seller, reason } = sellerOf(record(args.seller, 'seller'))
+    return {
+      business: business.data,
+      label: args.name,
+      buyer: null,
+      seller,
+      reasons: { buyer: null, seller: { terms: reason } },
+    }
+  }
   if (args.buyer === undefined && !suggestion && !(args.try === true && trial)) {
     throw new RangeError(
       `${describeReason('setup.buyer_required')}. A buyer's mandate is required for now, with a seller's beside it when the task sells.`,

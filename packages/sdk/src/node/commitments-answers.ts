@@ -291,6 +291,8 @@ function leftSentence(a: Allowance): string {
   switch (a.at) {
     case 'stopped':
       return 'It was stopped, so it can reserve nothing more.'
+    case 'only_sells':
+      return "It only sells, so it can't buy or reserve anything."
     case 'ended':
       return 'Its authority has ended, so it can reserve nothing more.'
     case 'unread':
