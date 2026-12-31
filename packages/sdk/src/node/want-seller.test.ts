@@ -85,6 +85,10 @@ const names: Record<string, string> = {
   [PRACTICE]: 'Practice GPU Co',
   [HARBOUR]: 'Harbour Compute',
   [TWIN]: 'practice GPU Co.',
+  'sandbox-cloud': 'Practice Cloud',
+  'sandbox-bare': 'Practice',
+  // Digits that would read as a count beside "8" and "24 hours", were they read.
+  [`sandbox-${'12'.repeat(20)}`]: 'Tinderbrook Compute',
 }
 
 /** The seller's secret lowest price, and the price its agent takes at once. */
@@ -474,6 +478,103 @@ describe('one sentence that names its seller', () => {
       best: { supplier: HARBOUR },
     })
     expect(m.sent).toEqual([])
+  })
+
+  /** The same want from a seller called only by the start of its name. */
+  const byShortName = {
+    seller: 'Practice',
+    asked_in_words: '8 H100s for 24 hours tomorrow under $350 from Practice',
+  }
+
+  it('books nobody by a short name, asks one ready question, and books on the call it gives', async () => {
+    const m = await market({
+      listed: [h100(PRACTICE, 2.2), h100(HARBOUR, 1, false)],
+      suppliers: [PRACTICE, HARBOUR],
+    })
+    const asks = await m.want(byShortName)
+    const question =
+      'Did you mean the sandbox business "Practice GPU Co", which no check has verified?'
+    expect(asks).toMatchObject({
+      isError: true,
+      structured: { status: 'restate', reason: 'want.seller_unclear', question },
+    })
+    expect(asks.text).toContain(`Nothing was booked or sent. Ask your person this, as it is`)
+    expect(asks.text.split(question)).toHaveLength(2)
+    expect(m.sent).toEqual([])
+    expect(commits).not.toHaveBeenCalled()
+
+    // The text and the facts carry the same whole call, with the ID in place of the name.
+    const { call } = asks.structured as {
+      call: { tool: string; arguments: Record<string, unknown> }
+    }
+    expect(asks.text).toContain(JSON.stringify(call.arguments))
+    expect(call).toMatchObject({
+      tool: 'want',
+      arguments: {
+        what: 'H100 hour',
+        quantity: 192,
+        max_total: 350,
+        seller: PRACTICE,
+        asked_in_words: `8 H100s for 24 hours tomorrow under $350 from ${PRACTICE}`,
+      },
+    })
+    const yes = await m.want(call.arguments)
+    expect(yes.structured, yes.text).toMatchObject({
+      status: 'booked',
+      chosen: { supplier: PRACTICE },
+    })
+    expect(m.sent).toEqual([PRACTICE])
+  })
+
+  it("gives a call that holds up though the ID's digits could read as a count", async () => {
+    const id = `sandbox-${'12'.repeat(20)}`
+    const m = await market({ listed: [h100(id, 1, false)], suppliers: [id] })
+    const from = (seller: string) => `8 H100s for 24 hours tomorrow under $350 from ${seller}`
+    const asks = await m.want({ seller: 'Tinderbrook', asked_in_words: from('Tinderbrook') })
+    const { call } = asks.structured as { call: { arguments: Record<string, unknown> } }
+    expect(call.arguments).toMatchObject({ seller: id, asked_in_words: from(id) })
+    expect(m.sent).toEqual([])
+    await m.want(call.arguments).catch(() => null)
+    expect(m.sent).toEqual([id])
+  })
+
+  /** Each asks as it did before short names had a question of their own, naming who it could be. */
+  it.each([
+    ['fits two the rules name', ['sandbox-cloud'], [PRACTICE, 'sandbox-cloud'], 'Practice'],
+    ['fits one outside the rules too', ['sandbox-cloud'], [PRACTICE], 'Practice'],
+    ['is an outside business whole', ['sandbox-bare'], [PRACTICE], 'Practice'],
+    ['fits only one the rules leave out', [], [HARBOUR], 'Practice'],
+    ['is a word many share', [], [PRACTICE], 'GPU'],
+  ])('has no one question for a short name that %s', async (_, others, suppliers, said) => {
+    const m = await market({ listed: [PRACTICE, ...others].map((id) => h100(id, 2.2)), suppliers })
+    const told = await m.want({
+      seller: said,
+      asked_in_words: `8 H100s for 24 hours tomorrow under $350 from ${said}`,
+    })
+    expect(told).toMatchObject({ isError: true, structured: { reason: 'want.seller_unclear' } })
+    expect(told.structured).not.toHaveProperty('question')
+    expect(told.structured).not.toHaveProperty('call')
+    for (const id of [PRACTICE, ...others]) expect(told.text).toContain(`business ID ${id}`)
+    expect(m.sent).toEqual([])
+  })
+
+  /** Each once booked the seller the rules name, in the versions that read the words after a name. */
+  it.each([
+    'Practice Cloud',
+    'Practice One',
+    'Practice compute',
+    'Practice (Storage)',
+    'Practice and Sons',
+  ])('books nobody when the words say %s and the seller given is only its start', async (said) => {
+    const m = await market({ listed: [h100(PRACTICE, 2.2)], suppliers: [PRACTICE] })
+    const told = await m.want({
+      what: 'compute hour',
+      seller: 'Practice',
+      asked_in_words: `8 machines for 24 hours tomorrow under $350 from ${said}`,
+    })
+    expect(told.isError, told.text).toBe(true)
+    expect(m.sent).toEqual([])
+    expect(commits).not.toHaveBeenCalled()
   })
 
   it('runs no tender for a want that names one seller', async () => {

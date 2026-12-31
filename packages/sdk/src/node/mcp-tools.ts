@@ -884,7 +884,11 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        order: { type: 'string', description: 'The id of an order your business sent' },
+        order: {
+          type: 'string',
+          description:
+            'The id of an order your business sent, which an answer about a booking your person is still deciding gives as order',
+        },
       },
       required: ['order'],
       additionalProperties: false,

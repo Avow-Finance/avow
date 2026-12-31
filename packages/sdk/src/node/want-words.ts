@@ -1,12 +1,17 @@
-import { SETUP_ASKED_WORDS_RULE, setupAskedWordsJson, type WantReason } from '@avow-finance/spec'
+import {
+  reasonUrl,
+  SETUP_ASKED_WORDS_RULE,
+  setupAskedWordsJson,
+  type WantReason,
+} from '@avow-finance/spec'
 import { momentWords } from '../sandbox/time-words.js'
 import type { Want } from '../sandbox/want.js'
 import { timeUnitOf } from '../sandbox/want-numbers.js'
 import { pickWordsProblem, type WantPick } from '../sandbox/want-pick.js'
 import { readAskedQuantity, WantWordsRefused } from '../sandbox/want-quantity.js'
 import { computerZoneReading, wantReading } from '../sandbox/want-reading.js'
-import { sellerWordsProblem } from '../sandbox/want-seller.js'
-import { refusedAnswer } from './next-step.js'
+import { meantQuestion, sellerWordsProblem, wordsMeaning } from '../sandbox/want-seller.js'
+import { nextStepFacts, refusedAnswer } from './next-step.js'
 import type { ToolAnswer } from './tool-answer.js'
 
 /**
@@ -96,6 +101,42 @@ export function restateFor(error: unknown): ToolAnswer | null {
   return sellers
     ? { ...told, structured: { ...told.structured, sellers: sellers.map((s) => ({ ...s })) } }
     : told
+}
+
+/**
+ * `restateFor` for a new want called with `args`. Where the seller's name was a short one that fits
+ * one seller alone, it's one question for the person and the whole call to make once they say yes.
+ * Nothing is taken from the short name itself, so the want books nobody until that call.
+ */
+export function restateCall(
+  error: unknown,
+  args: Record<string, unknown>,
+  want: Want,
+): ToolAnswer | null {
+  const told = restateFor(error)
+  const meant = error instanceof WantWordsRefused ? error.problem.meant : undefined
+  if (!told || !meant) return told
+  const words = setupAskedWordsJson.safeParse(wordsMeaning(want, meant))
+  if (!words.success) return told
+  // The ID's own digits must not read as a count the person never said.
+  if (timeUnitOf(want.what) !== null && 'problem' in readAskedQuantity(want, words.data))
+    return told
+  const question = meantQuestion(meant)
+  const call = {
+    tool: 'want',
+    arguments: { ...args, seller: meant.businessId, asked_in_words: words.data },
+  }
+  const whatToDo = `Ask your person this, as it is, and never answer it for them. ${question} Only once they say yes, call want with these arguments. ${JSON.stringify(call.arguments)} If they say no, ask which seller they mean.`
+  return {
+    ...told,
+    text: `Nothing was booked or sent. ${whatToDo} More on want.seller_unclear at ${reasonUrl('want.seller_unclear')}`,
+    structured: {
+      ...told.structured,
+      question,
+      call,
+      nextStep: { ...nextStepFacts('want.seller_unclear'), whatToDo },
+    },
+  }
 }
 
 /**

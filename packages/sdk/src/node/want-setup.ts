@@ -111,6 +111,7 @@ import { folderNamesDemoGpu } from './want-first.js'
 import {
   readWantWords,
   restateAnswer,
+  restateCall,
   restateFor,
   sellerUnanswered,
   unsaidPickWords,
@@ -1196,7 +1197,7 @@ export function wantSetupTool(o: {
       } catch (error) {
         // The want's fits were read and its words don't account for the quantity against what
         // the best one is sold by. Nothing was ordered, proposed or bargained for.
-        const refused = restateFor(error)
+        const refused = restateCall(error, args, words.want)
         if (!refused) throw error
         told = refused
       }

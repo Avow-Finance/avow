@@ -10,7 +10,7 @@ import { recoverAddress } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mcpServed, placeWords } from '../mcp-entry.js'
 import { SANDBOX_CONSOLE_URL } from '../sandbox/connect.js'
-import { openWork } from '../sandbox/open-work.js'
+import { openOrderFor, openWork } from '../sandbox/open-work.js'
 import { wire } from '../test/agent-folder.js'
 import { type AskedChain, askingFolder, keychainAnswers, REQUEST } from '../test/asked-order.js'
 import { approveOnPage } from '../test/passkey-page.js'
@@ -813,6 +813,90 @@ describe("a connected app's tools", () => {
     expect(refused.isError).toBe(true)
     expect(refused.text).toContain('Call want')
     expect(a.seen.orders).toEqual([])
+    await a.served.stop()
+  })
+})
+
+describe('the order behind a booking its person is deciding', () => {
+  /** The id the answer tells the agent to withdraw, which its words give once and nowhere else. */
+  const idIn = (text: string) => {
+    const [, id] = text.match(/call withdraw_order with order ([0-9a-f]{32})\b/) ?? []
+    return id
+  }
+
+  it('is in every answer that leaves one waiting, and withdraws it', async () => {
+    const a = await app()
+    const answers = {
+      want: await a.call('want', want()),
+      'want again': await a.call('want', want()),
+      order: await a.call('order', { offer: wire(a.version), quantity: 2 }),
+      'request_status by id': await a.call('request_status', { id: REQUEST }),
+      request_status: await a.call('request_status'),
+    }
+    const orderId = a.seen.orders[0]?.orderId
+    expect(orderId).toMatch(/^[0-9a-f]{32}$/)
+    for (const [name, answer] of Object.entries(answers)) {
+      expect(answer.structured.order, name).toBe(orderId)
+      expect(idIn(answer.text), name).toBe(orderId)
+      // The id stands only in the calls the agent makes, and in no sentence for its person.
+      const calls = /[Cc]all (?:order again|withdraw_order) with order [0-9a-f]{32}\b/g
+      expect(answer.text.replace(calls, ''), name).not.toContain(orderId)
+      expect(lackingIn(answer.text), name).toEqual([])
+    }
+
+    const withdrawn = await a.call('withdraw_order', { order: idIn(answers.want.text) })
+    expect(withdrawn).toMatchObject({ isError: false, structured: { order: orderId } })
+    expect(a.seen.orders).toHaveLength(1)
+    // Withdrawn, nothing is left to take back.
+    const after = await a.call('request_status', { id: REQUEST })
+    expect(after.structured).not.toHaveProperty('order')
+    expect(idIn(after.text)).toBeUndefined()
+    expect(await a.served.open()).toBe(0)
+    await a.served.stop()
+  })
+
+  it('is in the answer to a call that ran late', async () => {
+    const a = await app()
+    await a.call('want', want())
+    const late = serving(a, { callLimit: 0 })
+    const answer = await late.call('want', want())
+    const orderId = a.seen.orders[0]?.orderId
+    expect(answer.structured).toMatchObject({
+      status: 'still_under_way',
+      orders: [{ request: REQUEST, order: orderId }],
+    })
+    expect(idIn(answer.text)).toBe(orderId)
+    await late.served.stop()
+    await a.served.stop()
+  })
+
+  it('is left out once its person decided, and where no order went out yet', async () => {
+    const a = await app()
+    await a.call('want', want())
+    a.passkeySends('active')
+    const booked = await a.call('request_status', { id: REQUEST, wait_seconds: 5 })
+    expect(idIn(booked.text)).toBeUndefined()
+    await a.served.stop()
+
+    // A key that spends asks its person first and orders once they approve.
+    chain.signsOnly = false
+    chain.onLock = null
+    const spends = await app()
+    const asked = await spends.call('want', want())
+    expect(asked.structured).toMatchObject({ status: 'needs_administrator' })
+    expect(spends.seen.orders).toEqual([])
+    expect(asked.structured.order ?? null).toBeNull()
+    expect(idIn(asked.text)).toBeUndefined()
+    await spends.served.stop()
+  })
+
+  it('is found for a bargain too, and not for a commitment the store keeps nothing of', async () => {
+    const a = await app(undefined, true)
+    const terms = { unitPrice: 45_000_000n }
+    const { orderId, thread } = await a.buying.openThread({ offer: a.version, quantity: 2, terms })
+    const commitmentId = thread.moves[0]?.move.commitmentId as `0x${string}`
+    expect(await openOrderFor(a.store, commitmentId)).toBe(orderId)
+    expect(await openOrderFor(a.store, `0x${'0'.repeat(64)}`)).toBeNull()
     await a.served.stop()
   })
 })

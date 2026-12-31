@@ -26,6 +26,9 @@ import { type WantWordsProblem, WantWordsRefused } from './want-quantity.js'
  *   says which business it took. One whose name only comes close is never taken for it.
  * - Otherwise the want is refused with who they are and their business IDs, so the agent asks its
  *   person. The ID they choose names one business and settles it.
+ * - A short name, such as "Tinderbrook" for "Tinderbrook Compute", settles nothing either. When it
+ *   fits one seller alone and the mandate names that one, the refusal says so, and the agent has one
+ *   question ready for its person.
  * - When nobody comes close, or the seller sells nothing that fits, the want is refused, and no
  *   other seller is looked at in its place.
  *
@@ -157,6 +160,14 @@ function nearly(a: string, b: string): boolean {
 function within(some: string[], all: string[]): boolean {
   const named = some.filter((w) => !COMPANY.has(w))
   return named.length > 0 && named.every((w) => all.includes(w))
+}
+
+/** Whether `said` is a seller's name cut short: its first whole words. */
+function shortens(said: string, s: SeenSeller): boolean {
+  const [name = '', part] = s.testBusiness
+    ? [testBusinessName(s.name), exactly(testBusinessName(said.trim()))]
+    : [s.name, exactly(said)]
+  return part !== '' && exactly(name).startsWith(`${part} `)
 }
 
 /** Whether a name in a script written with no spaces, such as Japanese, stands whole inside another. */
@@ -572,6 +583,37 @@ export interface SellerFacts {
   allowed: boolean | null
 }
 
+/** The one seller a short name fits, for a question the agent's person answers yes or no. */
+export interface MeantSeller {
+  businessId: string
+  name: string
+  testBusiness: boolean
+  /** The name as the want gave it. */
+  said: string
+}
+
+/** What the agent asks its person about a short name. */
+export const meantQuestion = (m: MeantSeller): string =>
+  `Did you mean ${m.testBusiness ? shownText(m.name) : `the sandbox business ${quotedText(m.name)}, which no check has verified`}?`
+
+/**
+ * A want's words with the short name given as the business ID, as the want says it once its person
+ * said yes, or null where the words don't hold the name or can't be written so.
+ */
+export function wordsMeaning(
+  { words, what }: Pick<Want, 'words' | 'what'>,
+  { said, businessId }: MeantSeller,
+): string | null {
+  const parts = said
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const name = new RegExp(`(?<![\\p{L}\\p{N}])${parts.join('\\s+')}(?![\\p{L}\\p{N}])`, 'giu')
+  const meant = words?.replace(name, businessId)
+  if (meant === undefined || meant === words) return null
+  return sellerWordsProblem({ seller: businessId, words: meant, what }) === null ? meant : null
+}
+
 /** What a question says when Avow's answer held only some of the listings. */
 const CUT_SHORT =
   'Avow lists more offers than one answer holds, so one may be among those it left out.'
@@ -592,6 +634,7 @@ function unclear(
   { exact, couldBe }: Extract<NamedSeller, { kind: 'unclear' }>,
   named: readonly string[] | null,
   cut: boolean,
+  meant: MeantSeller | null = null,
 ): WantWordsRefused {
   // The ones the rules name first, so a crowd of copies never pushes one off the list.
   const order = [...couldBe].sort(
@@ -620,6 +663,7 @@ function unclear(
       testBusiness: s.testBusiness,
       allowed: allowed(s),
     })),
+    ...(meant ? { meant } : {}),
   })
 }
 
@@ -680,7 +724,15 @@ export function settleSeller(
     if (sure || (!cut && named?.length !== 0)) return found
     throw unclear(said, { kind: 'unclear', exact: 1, couldBe: [found.seller] }, named, cut)
   }
-  if (found.kind === 'unclear') throw unclear(said, found, named, cut)
+  if (found.kind === 'unclear') {
+    const [only, ...more] = found.couldBe
+    const one = only && more.length === 0 && unseen === null ? only : null
+    const meant =
+      one && named?.includes(one.businessId) && shortens(said, one)
+        ? { businessId: one.businessId, name: one.name, testBusiness: one.testBusiness, said }
+        : null
+    throw unclear(said, found, named, cut, meant)
+  }
   throw new WantWordsRefused({
     code: 'want.seller_unfound',
     detail: `This agent can't see a seller called ${quotedText(said)} with anything for sale. ${NOBODY_ELSE}.${unseen === null ? '' : ` ${unseen.kind === 'cut' ? CUT_SHORT : unseen.notice}`} Tell your person, check the name with them, and ask whether another seller would do.`,
