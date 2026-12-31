@@ -230,6 +230,7 @@ export const MONEY_SAID: Readonly<
       'Nothing was booked',
       'they said it, or nobody named when they named no one, since nothing was booked',
       'Nothing was booked',
+      'Nothing was booked',
     ],
   },
   'node/want.ts': {
