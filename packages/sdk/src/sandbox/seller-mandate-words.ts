@@ -44,7 +44,11 @@ function buyersWords(t: SellerMandateTerms): string {
     t.excludedCountries.length > 0
       ? `, with a self-declared country other than ${t.excludedCountries.join(', ')}`
       : ''
-  const checked = t.requiresBusinessCheck ? ", that passed Avow's simulated business check" : ''
+  // A comma closes a list of names or countries before it, and a bare "Any business" has none.
+  const listed = where !== '' || t.buyers.length > 0 || t.excludedBuyers.length > 0
+  const checked = t.requiresBusinessCheck
+    ? `${listed ? ',' : ''} that passed Avow's simulated business check`
+    : ''
   return `${who}${where}${checked}`
 }
 

@@ -376,6 +376,19 @@ describe("a request's words", () => {
     expect(other['A person decides']).toBe('Sales over $10,000,000,000,000,000')
     expect(other['Longest free cancellation for a service']).toBe('None')
     expect(other.Buyers).toBe('Only biz_a, biz_b')
+    const anyone = { buyers: [], excludedBuyers: [], excludedCountries: [] }
+    expect(after({ ...anyone, requiresBusinessCheck: true }).Buyers).toBe(
+      "Any business that passed Avow's simulated business check",
+    )
+    expect(after({ ...anyone, buyers: ['biz_a'], requiresBusinessCheck: true }).Buyers).toBe(
+      "Only biz_a, that passed Avow's simulated business check",
+    )
+    expect(
+      after({ ...anyone, excludedCountries: ['KP'], requiresBusinessCheck: true }).Buyers,
+    ).toBe(
+      "Any business, with a self-declared country other than KP, that passed Avow's simulated business check",
+    )
+    expect(after({ ...anyone, requiresBusinessCheck: false }).Buyers).toBe('Any business')
     expect(other.Ends).toBe('9999-12-31T23:59:59.000Z')
     expect(after({ approvalRule: { kind: 'always' } })['A person decides']).toBe('Every sale')
     expect(after({ approvalRule: { kind: 'never' } })['A person decides']).toBe('No sale')
